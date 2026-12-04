@@ -1,0 +1,42 @@
+# CGOLS run cost table (H200)
+
+Generated from `cgols_cost_table.json` (updated 2026-12-04) by `python cgols_cost_calc.py build`; do not edit by hand.
+
+One run, box N²×2N, to 75 Myr, H200. M = measured full run, B = benchmarked, E = extrapolated (flag of steps / of s/step). Wall and GPU-h include compile and I/O.
+
+| scheme | model | N | GPUs | steps | s/step | wall | GPU-h | GPU-h/Myr | GiB/GPU | frames GB | ckpt GB | flags | status / note | source |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| FD | A | 128 | 1 | 4,964 | 0.0198 | 2 min | 0.03 | 0.000364 | 0.66 | 0.03 | 0.09 | M/M |  | _A128s1 local, no ckpts: cgols_logs/diagnostics/run_A128s1_console.log (s2, s3 identical) |
+| FD | A | 256 | 1 | 10,306 | 0.112 | 19 min | 0.32 | 0.00428 | 4.79 | 0.25 | 0.71 | M/M |  | _A256s1 local, no ckpts: cgols_logs/diagnostics/run_A256s1_console.log; steps from _A256 (run_A256_console.log) |
+| FD | A | 512 | 1 | 20,831 | 1.003 | 5.8 h | 5.80 | 0.0774 | ~27 | 1.98 | 5.63 | M/M |  | _A512 local, 60 ckpts: run_A512_console.log:20880 (5.81 h) |
+| FD | A | 512 | 2 | 20,831 | 0.559 | 3.2 h | 6.47 | 0.0863 | ~14 | 1.98 | 5.63 | M/M |  | _A512s1 HoreKa job 117181 (1,2,1,1): 3.23 h, 6.46 GPU-h |
+| FD | A | 1024 | 4 | 42,341 | 2.1 | 24.7 h | 98.80 | 1.32 | 75.5 | 7.93 | 45.3 | M/B |  | 40-step bench HoreKa job 78397 (77,348 MiB), memory note only; x measured steps |
+| FD | A | 1024 | 8 | 42,341 | 1.314 | 15.5 h | 123.64 | 1.65 | 69 | 7.93 | 45.3 | M/M |  | _A1024 HoreKa job 93951 (8 GPUs, 1 node): 15.46 h, 123.7 GPU-h; nvidia-smi 66-71 GiB (gpu_93951.csv); seed rerun 127497 (2 nodes) 1.295 s/step |
+| FD | A | 2048 | 32 | 92,826 | 2.777 | 3.0 d | 2,291.36 | 30.6 | ~76 | 31.7 | 362.5 | M/M |  | _A2048 HoreKa legs 96655+96657 (8 nodes, 1,8,4,1): 71.6 h, 2,292 GPU-h (+780 lost to a failed leg); steps cgols_diag_A2048.log, wall from memory note cgols-a2048-plan / cgols_fvfd_synthesis.py:196 |
+| FV | A | 128 | 1 | 3,820 | 0.0094 | 1 min | 0.01 | 0.000133 | 0.62 | 0.03 | 0.08 | M/M |  | _A128fvs1 local, no ckpts: cgols_logs/diagnostics/run_A128fvs1_console.log |
+| FV | A | 256 | 1 | 7,823 | 0.0254 | 3 min | 0.06 | 0.000736 | 4.91 | 0.25 | 0.6 | M/M |  | _A256fvs1 local, no ckpts: cgols_logs/diagnostics/run_A256fvs1_console.log |
+| FV | A | 512 | 1 | 16,281 | 0.219 | 59 min | 0.99 | 0.0132 | ~39 | 1.98 | 4.76 | M/M |  | _A512fvf32 local, 15 ckpts: run_A512fvf32_console.log:16332 (0.99 h) |
+| FV | A | 1024 | 4 | 33,359 | 0.523 | 4.8 h | 19.39 | 0.258 | 89.6 | 7.93 | 38.3 | M/M |  | _A1024fv HoreKa job 106337 (1,2,2,1): 4.85 h, 19.4 GPU-h; reruns 112110/117180/127474/127475 within 1%; memory 91,768 MiB bench |
+| FV | A | 2048 | 32 | 68,952 | 0.572 | 11.0 h | 350.58 | 4.67 | ~90 | 31.7 | 305.6 | M/M |  | _A2048fv HoreKa job 112293 (8 nodes): 10.95 h, 350 GPU-h; seed rerun 127485 11.21 h |
+| FD | B | 128 | 1 | 4,177 | 0.03 | 2 min | 0.03 | 0.000464 | ~1.7 | 0.03 | 0.09 | E/E | pending: costbench _B128cost | placeholder until the costbench run |
+| FD | B | 256 | 1 | 8,672 | 0.52 | 1.3 h | 1.25 | 0.0167 | ~12 | 0.25 | 0.72 | M/B | pending: costbench _B256cost | KI02 dev run (memory note cgols-ki02-cooling-plan); steps cgols_diag_B256.log |
+| FD | B | 512 | 2 | 20,052 | 2.38 | 13.3 h | 26.51 | 0.354 | 26.6 | 1.98 | 5.71 | M/M |  | _B512 (KI02) HoreKa job 127150 (1,2,1,1): 13.23 h, 26.5 GPU-h (memory note only, no log in the repo); s/step rises from ~1.1 to 4-4.8 after 52.5 Myr; memory: Pallas-cooling smoke 27,258 MiB |
+| FD | B | 1024 | 4 | 41,911 | 2.53 | 29.5 h | 117.82 | 1.57 | ~116 | 7.93 | 45.6 | M/M |  | _B1024 (KI02, Pallas cooling) HoreKa job 130591: 29.5 h, ~118 GPU-h (memory note only); memory = 2 x the 8-GPU smoke |
+| FD | B | 1024 | 8 | 41,911 | 1.27 | 14.8 h | 118.28 | 1.58 | 57.8 | 7.93 | 45.6 | M/B |  | 2-node smoke 134332 (1,309 steps to 6.2 Myr, early time only) x measured steps; 59,207 MiB compiled |
+| FD | B | 2048 | 32 | 84,000 | 2.54 | 2.5 d | 1,896.53 | 25.3 | ~116 | 31.7 | 365 | E/E |  | memory note cgols-b2048 |
+| FD | C | 128 | 1 | 5,650 | 0.0198 | 2 min | 0.03 | 0.000414 | ~0.7 | 0.03 | 0.09 | E/E | not recommended | FD-A128 x C/A ratio |
+| FD | C | 256 | 1 | 11,547 | 0.179 | 34 min | 0.57 | 0.00766 | ~5 | 0.25 | 0.73 | M/M |  | _C256 local: steps cgols_diag_C256.log, wall 0.573 h from memory note cgols-model-c-todo |
+| FD | C | 512 | 1 | 24,179 | 0.914 | 6.1 h | 6.14 | 0.0819 | ~28 | 1.98 | 5.73 | M/M |  | _C512 local, 15 ckpts: run_C512_console.log:24280 (6.14 h) |
+| FD | C | 1024 | 4 | 51,737 | 2.48 | 35.6 h | 142.56 | 1.9 | 75.5 | 7.93 | 46 | M/B |  | HoreKa pre-test 133267 (77,307 MiB) x measured steps |
+| FD | C | 1024 | 8 | 51,737 | 1.339 | 19.2 h | 153.95 | 2.05 | ~69 | 7.93 | 46 | M/M |  | _C1024 HoreKa job 112298 (8 GPUs, 1 node): 19.24 h, 153.9 GPU-h; N=1000 local-kernel variant 1.338 s/step |
+| FD | C | 2048 | 32 | 113,400 | 2.83 | 3.7 d | 2,852.64 | 38 | ~76 | 31.7 | 365 | E/E |  | scaled from A2048 and C1024 |
+| FV | B | 128 | 1 | 3,210 | 0.014 | 1 min | 0.01 | 0.000166 | ~0.7 | 0.03 | 0.08 | E/E | never validated; pending: costbench _B128fvcost | placeholder until the costbench run |
+| FV | B | 256 | 1 | 6,580 | 0.038 | 4 min | 0.07 | 0.000926 | ~5 | 0.25 | 0.6 | E/E | never validated; pending: costbench _B256fvcost | placeholder until the costbench run |
+| FV | B | 512 | 1 | 15,670 | 0.33 | 1.4 h | 1.44 | 0.0192 | ~40 | 1.98 | 4.8 | E/E | never validated; pending: costbench _B512fvcost (if 256 is clean) | placeholder until the costbench run |
+| FV | B | 1024 | 4 | 33,020 | 0.63 | 5.8 h | 23.11 | 0.308 | ~90 | 7.93 | 38.3 | E/E | never validated | FV-A1024 x B/A ratio |
+| FV | B | 2048 | 32 | 68,260 | 0.69 | 13.1 h | 418.66 | 5.58 | ~90 | 31.7 | 305.6 | E/E | never validated | FV-A2048 x B/A ratio |
+| FV | C | 128 | 1 | 4,350 | 0.0094 | 1 min | 0.01 | 0.000151 | ~0.7 | 0.03 | 0.08 | E/E | not recommended | FV-A128 x C/A |
+| FV | C | 256 | 1 | 8,760 | 0.0333 | 5 min | 0.08 | 0.00108 | ~5 | 0.25 | 0.6 | E/E | never run | FV-A256 x C/A |
+| FV | C | 512 | 1 | 18,890 | 0.219 | 1.1 h | 1.15 | 0.0153 | ~40 | 1.98 | 4.8 | E/E | never run | FV-A512 x C/A |
+| FV | C | 1024 | 4 | 40,700 | 0.533 | 6.0 h | 24.10 | 0.321 | ~90 | 7.93 | 38.3 | E/E | never run | FV-A1024 x C/A |
+| FV | C | 2048 | 32 | 84,100 | 0.583 | 13.6 h | 435.82 | 5.81 | ~90 | 31.7 | 305.6 | E/E | never run | FV-A2048 x C/A |
