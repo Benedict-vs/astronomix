@@ -19,7 +19,7 @@
   .inputs { display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:12px 16px;
             background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
   .hint { font-size:12px; color:var(--mute); text-transform:none; letter-spacing:0; }
-  .pair { display:flex; gap:6px; } .pair input { width:50%; } .pair select { flex:1; }
+  .pair { display:flex; gap:6px; min-width:0; } .pair input { flex:0 0 5.5em; width:5.5em; min-width:4.5em; } .pair select { flex:1 1 0; min-width:0; }
   label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--mute); text-transform:uppercase; letter-spacing:.04em; }
   select, input { font:inherit; font-size:15px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); text-transform:none; letter-spacing:0; }
   .headline { font-size:20px; margin:22px 0 12px; }
@@ -43,9 +43,14 @@
   tr.sel td { background:var(--warnbg); }
   .src { color:var(--mute); font-size:13px; margin-top:8px; }
   .legend { font-size:13px; color:var(--mute); margin-top:14px; }
-  :root { --s1:#2a78d6; --s2:#eb6834; --s3:#1baf7a; --s4:#eda100; --s5:#e87ba4; --s6:#008300; --s7:#6250d6; --s8:#e34948; }
+  :root { --s1:#2a78d6; --s2:#eb6834; --s3:#1baf7a; --s4:#eda100; --s5:#e87ba4; --s6:#008300; --s7:#6250d6; --s8:#e34948;
+          /* colour groups: FD = blue ramp, FV = orange ramp; dark -> light = A, B, C (A + chem between A and B) */
+          --FD-A:#104281; --FD-Achem:#1c5cab; --FD-B:#2a78d6; --FD-C:#86b6ef;
+          --FV-A:#9a3a0c; --FV-B:#eb6834; --FV-C:#f5a57e; }
   @media (prefers-color-scheme: dark) {
-    :root { --s1:#3987e5; --s2:#d95926; --s3:#199e70; --s4:#c98500; --s5:#d55181; --s6:#0ca30c; --s7:#9085e9; --s8:#e66767; }
+    :root { --s1:#3987e5; --s2:#d95926; --s3:#199e70; --s4:#c98500; --s5:#d55181; --s6:#0ca30c; --s7:#9085e9; --s8:#e66767;
+            --FD-A:#2a78d6; --FD-Achem:#5598e7; --FD-B:#86b6ef; --FD-C:#cde2fb;
+            --FV-A:#c4501f; --FV-B:#f08a5d; --FV-C:#f8c2a6; }
   }
   h2 { font-size:18px; margin:34px 0 6px; } h3 { font-size:15px; margin:24px 0 6px; }
   button { font:inherit; font-size:14px; padding:5px 12px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--fg); cursor:pointer; }
@@ -212,8 +217,7 @@ function render() {
   const gpn = DATA.meta.platforms[plat].gpus_per_node, n = Math.max(1, +$("avail").value || 1);
   const gpus = $("unit").value === "nodes" ? n * gpn : n, runs = Math.max(1, +$("runs").value || 1);
   const gt = DATA.meta.platforms[plat].gpu_type;
-  $("unit").options[0].textContent = `nodes (${gpn} ${gt} each)`;
-  $("availhint").textContent = $("unit").value === "nodes" ? `= ${gpus} ${gt}` : `= ${+(gpus / gpn).toFixed(2)} node(s) of ${gpn}`;
+  $("availhint").textContent = $("unit").value === "nodes" ? `${gpn} ${gt} per node = ${gpus} ${gt}` : `= ${+(gpus / gpn).toFixed(2)} node(s) of ${gpn} ${gt}`;
   const end = Math.min(75, Math.max(1, +$("end").value || 75)), gpr = +$("gpr").value || null;
   const x = estimate(s, m, r, runs, gpus, plat, end, gpr);
   const hasQueue = !!DATA.meta.platforms[plat].max_job_h;
@@ -292,9 +296,9 @@ $("clearpins").addEventListener("click", () => { pins = []; store.set("cgolsCost
 
 // ---------- comparison: cost of one run vs resolution ----------
 const RES = [128, 256, 512, 1024, 2048];
-// colour = scheme (FD slot 1 blue, FV slot 2 orange), marker shape = model
+// colour group = scheme (FD blues, FV oranges; darkest = A, lightest = C), marker shape = model
 const SM = [["FD", "A"], ["FD", "B"], ["FD", "C"], ["FD", "Achem"], ["FV", "A"], ["FV", "B"], ["FV", "C"]];
-const SCHEME_SLOT = { FD: 1, FV: 2 }, HW_SLOT = { H200: 3, B200: 7 };
+const HW_SLOT = { H200: 3, B200: 7 };
 const SHAPE = { A: "circle", B: "square", C: "triangle", Achem: "diamond" };
 function mark(shape, x, y, filled, c, sz = 4.5) {  // filled = measured; hollow = benchmarked/extrapolated
   const st = filled ? `fill="${c}" stroke="var(--card)" stroke-width="1.5"` : `fill="var(--card)" stroke="${c}" stroke-width="2"`;
@@ -313,8 +317,8 @@ const METRIC = {
 function chartSeries(end) {
   const plat = $("platform").value;
   const defs = $("cmode").value === "sm"
-    ? SM.map(([s, m]) => ({ id: `${s}-${m}`, label: `${s} ${MODEL_LABEL[m]}`, slot: SCHEME_SLOT[s], shape: SHAPE[m], s, m, plat }))
-    : [["horeka", "H200"], ["horeka_b200", "B200"]].map(([pl, g]) => ({ id: g, label: g, slot: HW_SLOT[g], shape: SHAPE[$("model").value], s: $("scheme").value, m: $("model").value, plat: pl }));
+    ? SM.map(([s, m]) => ({ id: `${s}-${m}`, label: `${s} ${MODEL_LABEL[m]}`, c: `var(--${s}-${m})`, shape: SHAPE[m], s, m, plat }))
+    : [["horeka", "H200"], ["horeka_b200", "B200"]].map(([pl, g]) => ({ id: g, label: g, c: `var(--s${HW_SLOT[g]})`, shape: SHAPE[$("model").value], s: $("scheme").value, m: $("model").value, plat: pl }));
   for (const d of defs) {
     d.pts = []; d.na = "";
     for (const r of RES) {
@@ -345,7 +349,7 @@ function renderChart() {
     : `Cost of one run to ${end} Myr vs resolution, ${$("scheme").value} model ${MODEL_LABEL[$("model").value]}: H200 vs B200`;
   const defs = chartSeries(end), vis = defs.filter(d => d.pts.length && !hidden.has(d.id));
   $("lg").innerHTML = defs.map(d => d.pts.length
-    ? `<button data-s="${d.id}" class="${hidden.has(d.id) ? "off" : ""}"><svg width="26" height="12"><line x1="1" y1="6" x2="25" y2="6" stroke="var(--s${d.slot})" stroke-width="2"/>${mark(d.shape, 13, 6, true, `var(--s${d.slot})`, 4)}</svg>${d.label}</button>`
+    ? `<button data-s="${d.id}" class="${hidden.has(d.id) ? "off" : ""}"><svg width="26" height="12"><line x1="1" y1="6" x2="25" y2="6" stroke="${d.c}" stroke-width="2"/>${mark(d.shape, 13, 6, true, d.c, 4)}</svg>${d.label}</button>`
     : `<span class="na">${d.label}: ${d.na}</span>`).join("");
   const showIdeal = $("cideal").checked;
   const vals = vis.flatMap(d => d.pts.flatMap(p => showIdeal && d.pts.length > 1 ? [p.v, p.ideal] : [p.v])).filter(v => v > 0);
@@ -363,7 +367,7 @@ function renderChart() {
     `<text x="${(ml + W - mr) / 2}" y="${H - 4}" text-anchor="middle">resolution N (box N²×2N) · y: ${M.label}, log scale</text>`;
   let lines = "", marks = "", hits = "", labels = [];
   vis.forEach(d => {
-    const c = `var(--s${d.slot})`;
+    const c = d.c;
     if (showIdeal && d.pts.length > 1)
       lines += `<polyline points="${d.pts.map(p => `${X(p.r)},${Y(p.ideal)}`).join(" ")}" fill="none" stroke="${c}" stroke-width="1.5" stroke-dasharray="1 4" stroke-linecap="round" opacity=".8"/>`;
     d.pts.forEach((p, i) => {
@@ -384,7 +388,7 @@ function renderChart() {
   $("chart").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${$("ctitle").textContent}">${g}${lines}${marks}${dl}${hits}</svg>`;
   // note: ratio when comparing hardware
   const idealTxt = { gpuH: "GPU-h ∝ N⁴ (N³ cells × N steps)", runWall: "wall ∝ N⁴ / GPUs used", sps: "s/step ∝ N³ / GPUs used" }[$("cmetric").value];
-  let note = (mode === "sm" ? "Colour = scheme (FD blue, FV orange), marker = model (A ●, B ■, C ▲, A + chemistry ◆). " : "") +
+  let note = (mode === "sm" ? "Colour group = scheme (FD blues, FV oranges; darkest = A, lightest = C), marker = model (A ●, B ■, C ▲, A + chemistry ◆). " : "") +
     "Filled marker = measured (steps and s/step); hollow marker / dashed line = benchmarked or extrapolated." +
     (showIdeal ? ` Dotted = ideal scaling, ${idealTxt}, anchored at each line's largest measured one-GPU run (GPU full, no communication); the tooltip gives efficiency = ideal / actual: below 100 % above the anchor = multi-GPU scaling loss, below the anchor = overhead of small runs (compile, I/O, an under-filled GPU). Steps are assumed ∝ N.` : "") +
     " Hover a point for details; click a legend entry to hide it.";
