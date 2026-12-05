@@ -6,6 +6,12 @@ One data file, cgols_cost_table.json, feeds everything:
     python cgols_cost_calc.py estimate -s fd -m a -r 1024 -n 10 -g 16 --platform compgpu12 --end 40
     python cgols_cost_calc.py table           # markdown table of all cells to stdout
     python cgols_cost_calc.py build           # write COST_TABLE.md + embed the JSON in the HTML
+    python cgols_cost_calc.py record LOG... --tag _B2048 --model b --gpu-type H200 --env "CGOLS_..." --job 134333
+    python cgols_cost_calc.py ingest [--apply]   # fold incoming/*.json into the table (dry run by default)
+
+New measurements never go into cgols_cost_table.json by hand: `record` parses a run's own
+logs into incoming/<date>_<tag>_<job>.json, `ingest` shows what would change and, with
+--apply, updates the table, rebuilds the page and moves the record to incoming/ingested/.
 
 The HTML calculator (cgols_cost_calculator.html) carries a copy of the JSON between two
 marker lines; `build` rewrites that copy, so the page and this script never disagree.
@@ -22,7 +28,10 @@ HERE = Path(__file__).resolve().parent
 TABLE = HERE / "cgols_cost_table.json"
 HTML = HERE / "cgols_cost_calculator.html"
 MD = HERE / "COST_TABLE.md"
+INCOMING = HERE / "incoming"
 RESOLUTIONS = (128, 256, 512, 1024, 2048)
+T_END_CODE = 7.670341  # 75 Myr in code units
+PROV_RANK = {"MEASURED": 0, "BENCHMARKED": 1, "EXTRAPOLATED": 2}
 
 
 def load():
@@ -53,10 +62,14 @@ def estimate(data, scheme, model, res, runs=1, gpus=4, platform="horeka", end_my
         out["errors"].append(f"no data for {scheme} model {model} at {res}^3")
         return out
     plat = meta["platforms"][platform]
-    usable = meta["h200_usable_gib"]
+    usable, gt = plat["usable_gib"], plat["gpu_type"]
 
     # layout: the requested GPUs per run, else the cheapest (GPU-h) layout that fits in `gpus`
-    lays = sorted(cell["layouts"], key=lambda L: L["gpus"] * L["s_per_step"])
+    lays = sorted((L for L in cell["layouts"] if L.get("gpu_type", "H200") == gt),
+                  key=lambda L: L["gpus"] * L["s_per_step"])
+    if not lays:
+        out["errors"].append(f"not measured on {gt} yet for {scheme} model {model} at {res}^3")
+        return out
     if gpus_per_run:
         lay = next((L for L in lays if L["gpus"] == gpus_per_run), None)
         if lay is None:
@@ -67,7 +80,7 @@ def estimate(data, scheme, model, res, runs=1, gpus=4, platform="horeka", end_my
         fitting = [L for L in lays if L["gpus"] <= gpus]
         lay = fitting[0] if fitting else min(lays, key=lambda L: L["gpus"])
     if lay["gpus"] > gpus:
-        out["errors"].append(f"does not fit: one run needs {lay['gpus']} H200 "
+        out["errors"].append(f"does not fit: one run needs {lay['gpus']} {gt} "
                              f"({math.ceil(lay['gpus'] / plat['gpus_per_node'])} node(s), {lay['mem_gib']:.0f} GiB each), only {gpus} available")
     if lay["mem_gib"] > usable:
         out["errors"].append(f"does not fit in memory: {lay['mem_gib']:.0f} GiB per GPU > {usable} GiB")
@@ -80,7 +93,7 @@ def estimate(data, scheme, model, res, runs=1, gpus=4, platform="horeka", end_my
     # how many runs at once
     slots = max(gpus // lay["gpus"], 0)
     pack = 1
-    pf = meta["packing"]["factor"].get(str(res), {})
+    pf = meta["packing"]["factor"].get(str(res), {}) if meta["packing"].get("gpu_type", "H200") == gt else {}
     eff, wall_h_packed = 1.0, wall_h
     if lay["gpus"] == 1 and runs > 1:
         # several small runs per GPU: the measured k with the best batch speed-up that fits
@@ -171,7 +184,8 @@ def fmt_h(h):
 
 def print_estimate(r, a):
     nodes = f" = {a.nodes} node(s)" if a.nodes else ""
-    head = f"{a.runs} x {a.scheme.upper()} model {a.model.upper()} {a.res}^3 to {a.end:g} Myr on {a.gpus} H200{nodes} ({a.platform})"
+    gt = load()["meta"]["platforms"][a.platform]["gpu_type"]
+    head = f"{a.runs} x {a.scheme.upper()} model {a.model.upper()} {a.res}^3 to {a.end:g} Myr on {a.gpus} {gt}{nodes} ({a.platform})"
     print(head)
     for e in r["errors"]:
         print(f"  ERROR: {e}")
@@ -204,19 +218,19 @@ def table_markdown(data):
     lines = [f"# {data['meta']['title']}", "",
              f"Generated from `cgols_cost_table.json` (updated {data['meta']['updated']}) by "
              "`python cgols_cost_calc.py build`; do not edit by hand.", "",
-             "One run, box N²×2N, to 75 Myr, H200. M = measured full run, B = benchmarked, "
+             "One run, box N²×2N, to 75 Myr. M = measured full run, B = benchmarked, "
              "E = extrapolated (flag of steps / of s/step). Wall and GPU-h include compile and I/O.", "",
-             "| scheme | model | N | GPUs | steps | s/step | wall | GPU-h | GPU-h/Myr | GiB/GPU | frames GB | ckpt GB | flags | status / note | source |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+             "| scheme | model | N | GPU | GPUs | steps | s/step | wall | GPU-h | GPU-h/Myr | GiB/GPU | frames GB | ckpt GB | flags | status / note | source |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for key, c in data["cells"].items():
         s, m, n = key.split("|")
-        for L in sorted(c["layouts"], key=lambda L: L["gpus"]):
+        for L in sorted(c["layouts"], key=lambda L: (L.get("gpu_type", "H200"), L["gpus"])):
             wall = c["steps"] * L["s_per_step"] / 3600
             flags = f"{c['steps_prov'][0]}/{L['prov'][0]}"
             st = c.get("status", "")
             note = "; ".join(x for x in (st.replace("_", " "), c.get("pending") and f"pending: {c['pending']}") if x)
             mem = f"{'~' if L.get('mem_approx') else ''}{L['mem_gib']:g}"
-            lines.append(f"| {s} | {m} | {n} | {L['gpus']} | {c['steps']:,} | {L['s_per_step']:g} | {fmt_h(wall)} | "
+            lines.append(f"| {s} | {m} | {n} | {L.get('gpu_type', 'H200')} | {L['gpus']} | {c['steps']:,} | {L['s_per_step']:g} | {fmt_h(wall)} | "
                          f"{wall * L['gpus']:,.2f} | {wall * L['gpus'] / 75:.3g} | {mem} | {c['frames_gb']:g} | "
                          f"{c['ckpt_gb']:g} | {flags} | {note} | {L['source']} |")
     return "\n".join(lines) + "\n"
@@ -234,6 +248,193 @@ def build(data):
     print(f"wrote {MD.name} and embedded {len(blob):,} bytes of JSON in {HTML.name}")
 
 
+def _parse_env(env):
+    kv = dict(re.findall(r"(CGOLS_[A-Z0-9_]+)=(\S+)", env or ""))
+    return {k: v.strip("'\"") for k, v in kv.items()}
+
+
+def record(a):
+    """Parse a finished run's console/job logs (+ diag log) into incoming/<date>_<tag>_<job>.json."""
+    env = _parse_env(a.env)
+    ti = 0.0
+    gpus = split = res = crash_t = None
+    mem = []
+    fv = cooling = False
+    nodes, parts, bench_elapsed = set(), set(), 0.0
+    for path in a.logs:
+        for line in open(path, errors="replace"):
+            if m := re.search(r"time_integration wall time: ([0-9.]+) s .*on (\d+) GPU\(s\), split (\([^)]*\))", line):
+                ti += float(m.group(1)); gpus = int(m.group(2)); split = m.group(3)
+            elif m := re.search(r"Rendering in (\d+) x \d+ x \d+ dimensions", line):
+                res = int(m.group(1))
+            elif m := re.search(r"^Total size: ([0-9.]+) MB", line):
+                mem.append(float(m.group(1)))  # the printer says MB but means MiB
+            elif "VL2 scheme" in line:
+                fv = True
+            elif line.startswith("Radiative cooling ON"):
+                cooling = True
+            elif m := re.search(r"stopped at t = ([0-9.eE+-]+), before t_end", line):
+                crash_t = float(m.group(1))
+            elif m := re.search(r"Running on node: (\S+) \(([^)]+)\)", line):
+                nodes.add(m.group(1)); parts.add(m.group(2))
+            elif m := re.search(r"Time elapsed: ([0-9.]+) seconds", line):
+                bench_elapsed += float(m.group(1))
+    if gpus is None:
+        raise SystemExit("no 'time_integration wall time' line in the logs - is the run finished?")
+    scheme = "FV" if fv else "FD"
+    if env.get("CGOLS_SOLVER", scheme.lower()).upper() != scheme:
+        raise SystemExit(f"--env says CGOLS_SOLVER={env['CGOLS_SOLVER']} but the log shows {scheme}")
+    model = a.model.upper()
+    if cooling != (model == "B") and not a.force:
+        raise SystemExit(f"model {model} but the log says radiative cooling {'ON' if cooling else 'OFF'} (--force to override)")
+
+    bench = int(env.get("CGOLS_BENCH_STEPS", "0") or 0)
+    ts = []
+    diag = Path(a.diag) if a.diag else Path(a.logs[0]).resolve().parents[0] / f"cgols_diag_{a.tag.lstrip('_')}.log"
+    if not bench and diag.exists():
+        last = -1.0
+        for line in open(diag, errors="replace"):
+            if m := re.search(r"\[diag\] t=([0-9.eE+-]+)", line):
+                t = float(m.group(1))
+                if t > last:  # drop steps repeated after a restart
+                    ts.append(t); last = t
+    steps = bench or len(ts)
+    if not steps:
+        raise SystemExit(f"no step count: give --diag (looked for {diag}) or CGOLS_BENCH_STEPS in --env")
+    t_end = (ts[-1] if ts else None)
+    if a.status:
+        status = a.status
+    elif bench:
+        status = "bench"
+    elif crash_t is not None:
+        status = "crashed"
+    else:
+        status = "complete" if t_end and abs(t_end - T_END_CODE) < 1e-3 else "partial"
+    gpn = {"H200": 4, "B200": 4, "H100": 4}.get(a.gpu_type, 4) if a.platform != "compgpu12" else 8
+    rec = {
+        "tag": a.tag, "scheme": scheme, "model": model, "res": res, "status": status,
+        "gpu_type": a.gpu_type, "platform": a.platform,
+        "partition": a.partition or (sorted(parts)[0] if parts else None),
+        "job_ids": a.job or [], "code_commit": a.commit,
+        "gpus": gpus, "nodes": len(nodes) if nodes else math.ceil(gpus / gpn), "split": split,
+        "env": env, "config": {
+            "precision": "fp64" if env.get("CGOLS_X64") == "1" else "fp32",
+            "cooling_pallas": env.get("CGOLS_COOLING_PALLAS") == "1" if model == "B" else None,
+            "feedback": env.get("CGOLS_FEEDBACK", "clusters" if model == "C" else "central"),
+            "riemann": env.get("CGOLS_RIEMANN"), "fv_fofc": env.get("CGOLS_FV_FOFC")},
+        "t_end_myr": round(t_end * 75 / T_END_CODE, 3) if t_end else None,
+        "steps": steps, "time_integration_s": round(ti, 1),
+        "s_per_step": round(ti / steps, 5),
+        "bench_elapsed_s": round(bench_elapsed, 2) if bench else None,
+        "mem_compiled_mib_per_gpu": max(mem) if mem else None,
+        "mem_nvidia_smi_gib_peak": a.smi_gib,
+        "ckpt_gb_each": a.ckpt_gb, "frames_gb_total": a.frames_gb,
+        "sources": {"logs": [str(Path(p).resolve()) for p in a.logs],
+                    "diag_log": str(diag.resolve()) if ts else None},
+        "recorded": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
+        "notes": a.notes,
+    }
+    INCOMING.mkdir(exist_ok=True)
+    jid = f"_job{a.job[0]}" if a.job else ""
+    out = INCOMING / f"{rec['recorded'][:10]}_{a.tag.lstrip('_')}{jid}.json"
+    if out.exists() and not a.force:
+        raise SystemExit(f"{out} exists (--force to overwrite)")
+    out.write_text(json.dumps(rec, indent=1) + "\n")
+    print(f"wrote {out}")
+    print(f"  {scheme} model {model} {res}^3, {status}, {gpus} x {a.gpu_type}, {steps:,} steps, "
+          f"{rec['s_per_step']:g} s/step, {ti / 3600:.2f} h, mem {rec['mem_compiled_mib_per_gpu']} MiB/GPU")
+
+
+def _ingest_one(data, rec):
+    """Return (action text, function applying it or None)."""
+    key = f"{rec['scheme']}|{rec['model']}|{rec['res']}"
+    cell = data["cells"].get(key)
+    tag = f"{rec['tag']} ({rec['status']}, {rec['gpus']} x {rec['gpu_type']}, jobs {rec['job_ids'] or '-'})"
+    if cell is None:
+        return f"SKIP {tag}: no cell {key} in the table", None
+    if rec["status"] in ("crashed", "partial"):
+        return (f"REPORT ONLY {tag}: {rec['status']} at {rec['t_end_myr']} Myr after {rec['steps']:,} steps - "
+                "decide by hand (e.g. status 'fails' or a note)"), None
+    if rec["model"] == "B" and rec["config"].get("cooling_pallas") is False:
+        return f"SKIP {tag}: model B without Pallas cooling (the table assumes CGOLS_COOLING_PALLAS=1)", None
+    if rec["config"].get("precision") == "fp64":
+        return f"SKIP {tag}: fp64 run (the table is fp32)", None
+    prov = "MEASURED" if rec["status"] == "complete" else "BENCHMARKED"
+    mem = rec["mem_compiled_mib_per_gpu"] / 1024 if rec["mem_compiled_mib_per_gpu"] else rec["mem_nvidia_smi_gib_peak"]
+    gt = rec["gpu_type"]
+    new = {"gpus": rec["gpus"], "gpu_type": gt, "s_per_step": rec["s_per_step"],
+           "mem_gib": round(mem, 1) if mem else None, "mem_approx": mem is None, "prov": prov,
+           "source": f"{rec['tag']} {rec['platform']} jobs {rec['job_ids'] or '-'} ({rec['code_commit'] or '?'}), "
+                     f"{rec['time_integration_s']:,} s / {rec['steps']:,} steps; record {rec['_file']}"}
+    old = next((L for L in cell["layouts"] if L["gpus"] == rec["gpus"] and L.get("gpu_type", "H200") == gt), None)
+    msgs = []
+    if old is None:
+        msgs.append(f"ADD layout {rec['gpus']} x {gt}: {rec['s_per_step']:g} s/step [{prov}]")
+    elif PROV_RANK[prov] < PROV_RANK[old["prov"]]:
+        msgs.append(f"REPLACE {rec['gpus']} x {gt}: {old['s_per_step']:g} [{old['prov']}] -> {rec['s_per_step']:g} [{prov}]")
+    else:
+        d = (rec["s_per_step"] / old["s_per_step"] - 1) * 100
+        return (f"KEEP {tag}: {key} already has a {old['prov']} {rec['gpus']} x {gt} layout "
+                f"({old['s_per_step']:g} s/step; this one {rec['s_per_step']:g}, {d:+.0f}%)"), None
+    set_steps = prov == "MEASURED" and cell["steps_prov"] != "MEASURED"
+    if set_steps:
+        msgs.append(f"steps {cell['steps']:,} [{cell['steps_prov']}] -> {rec['steps']:,} [MEASURED]")
+    if new["mem_gib"] is None:
+        msgs.append("memory unknown - kept from the old layout" if old else "WARNING memory unknown")
+
+    def apply():
+        if old is not None:
+            cell["layouts"].remove(old)
+            if new["mem_gib"] is None:
+                new["mem_gib"], new["mem_approx"] = old["mem_gib"], True
+        if new["mem_gib"] is None:
+            new["mem_gib"], new["mem_approx"] = 0.0, True
+        cell["layouts"].append(new)
+        if old is not None:
+            cell["note"] = (cell.get("note", "") + f" | {rec['gpus']} x {gt} s/step now {prov} from "
+                            f"{rec['tag']} ({rec['recorded'][:10]})").lstrip(" |")
+        if set_steps:
+            cell["steps"], cell["steps_prov"] = rec["steps"], "MEASURED"
+        if rec.get("frames_gb_total"):
+            cell["frames_gb"] = rec["frames_gb_total"]
+        if rec.get("ckpt_gb_each"):
+            cell["ckpt_gb"] = rec["ckpt_gb_each"]
+        if prov == "MEASURED" and cell.get("status") in ("never_validated", "never_run"):
+            cell.pop("status")
+    return f"{key} <- {tag}: " + "; ".join(msgs), apply
+
+
+def ingest(a):
+    files = sorted(INCOMING.glob("*.json"))
+    if not files:
+        print("incoming/ is empty - nothing to ingest")
+        return
+    data = load()
+    todo = []
+    for f in files:
+        rec = json.loads(f.read_text())
+        rec["_file"] = f"incoming/ingested/{f.name}"
+        text, fn = _ingest_one(data, rec)
+        print(("  " if fn else "  ! ") + text)
+        todo.append((f, fn))
+    if not a.apply:
+        print("dry run - re-run with --apply to update the table, rebuild the page and archive the records")
+        return
+    for f, fn in todo:
+        if fn:
+            fn()
+    data["meta"]["updated"] = __import__("datetime").date.today().isoformat()
+    TABLE.write_text(json.dumps(data, indent=1) + "\n")
+    build(data)
+    (INCOMING / "ingested").mkdir(exist_ok=True)
+    for f, fn in todo:
+        if fn or a.archive_all:
+            f.rename(INCOMING / "ingested" / f.name)
+    left = [f.name for f, fn in todo if not fn and not a.archive_all]
+    if left:
+        print("left in incoming/ (not applied; --archive-all to move them anyway):", ", ".join(left))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -248,12 +449,36 @@ def main():
     e.add_argument("--gpus-per-run", type=int, default=None,
                    help="H200s ONE simulation is split across (domain decomposition); default = the "
                         "cheapest measured layout that fits. Only measured layouts exist")
-    e.add_argument("--platform", default="horeka", choices=["horeka", "compgpu12"])
+    e.add_argument("--platform", default="horeka", choices=["horeka", "horeka_b200", "compgpu12"])
     e.add_argument("--end", type=float, default=75.0, help="end time in Myr")
     e.add_argument("--json", action="store_true", help="machine-readable output")
     sub.add_parser("table", help="markdown table to stdout")
     sub.add_parser("build", help="write COST_TABLE.md and embed the JSON in the HTML")
+    rc = sub.add_parser("record", help="parse a finished run's logs into incoming/*.json")
+    rc.add_argument("logs", nargs="+", help="console log / Slurm .out of every leg, in order")
+    rc.add_argument("--tag", required=True, help="CGOLS_RUN_TAG, e.g. _B2048")
+    rc.add_argument("-m", "--model", required=True, choices=list("abcABC"))
+    rc.add_argument("--gpu-type", required=True, choices=["H200", "B200", "H100"])
+    rc.add_argument("--platform", required=True, choices=["horeka", "horeka_b200", "compgpu12"])
+    rc.add_argument("--env", default="", help="the CGOLS_* settings of the run, as one string")
+    rc.add_argument("--diag", help="cgols_diag_<tag>.log (default: next to the first log)")
+    rc.add_argument("--job", type=int, nargs="*", help="Slurm job id(s), one per leg")
+    rc.add_argument("--commit", help="code commit the run used")
+    rc.add_argument("--partition")
+    rc.add_argument("--status", choices=["complete", "crashed", "partial", "bench"], help="override the detected status")
+    rc.add_argument("--smi-gib", type=float, help="peak nvidia-smi memory per GPU, GiB")
+    rc.add_argument("--ckpt-gb", type=float, help="one checkpoint, decimal GB")
+    rc.add_argument("--frames-gb", type=float, help="all frames of the run, decimal GB")
+    rc.add_argument("--notes")
+    rc.add_argument("--force", action="store_true")
+    ig = sub.add_parser("ingest", help="fold incoming/*.json into the table (dry run unless --apply)")
+    ig.add_argument("--apply", action="store_true")
+    ig.add_argument("--archive-all", action="store_true", help="also archive records that were only reported")
     a = p.parse_args()
+    if a.cmd == "record":
+        return record(a)
+    if a.cmd == "ingest":
+        return ingest(a)
     data = load()
     if a.cmd == "table":
         print(table_markdown(data))

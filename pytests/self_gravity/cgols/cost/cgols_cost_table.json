@@ -13,9 +13,9 @@
    "mem_gib": "per-GPU memory in GiB (compiled report or nvidia-smi); 'approx' when scaled from another size",
    "frames_gb": "61 frames (in-run frames/maps) per run, decimal GB",
    "ckpt_gb": "one Orbax checkpoint, decimal GB (a run writes 60 if all are kept)",
-   "end_time": "75 Myr = code time 7.670341"
+   "end_time": "75 Myr = code time 7.670341",
+   "gpu_type": "layouts without gpu_type are H200; the calculator only uses layouts of the chosen platform's GPU type"
   },
-  "h200_usable_gib": 130,
   "steps_profile": {
    "doc": "fraction of the 75-Myr step count reached at t = 0, 5, ..., 75 Myr (from one full run per family; the families agree to a few %)",
    "myr": [
@@ -135,7 +135,22 @@
      1,
      2
     ],
-    "restart_overhead_h": 0.1
+    "restart_overhead_h": 0.1,
+    "gpu_type": "H200",
+    "usable_gib": 130
+   },
+   "horeka_b200": {
+    "label": "HoreKa B200 (Jade)",
+    "gpu_type": "B200",
+    "usable_gib": 172,
+    "gpus_per_node": 4,
+    "max_job_h": 48,
+    "queue_wait_days": [
+     0,
+     1
+    ],
+    "restart_overhead_h": 0.1,
+    "note": "aarch64 nodes; CGOLS untested on B200 (jax 0.9.2 envs) - no layouts until measured; queue wait is a guess from 12-05 (starts within ~1 h)"
    },
    "compgpu12": {
     "label": "compgpu12 (local, shared)",
@@ -146,7 +161,9 @@
      0
     ],
     "restart_overhead_h": 0,
-    "note": "shared machine: only fully free GPUs; nothing is guaranteed"
+    "note": "shared machine: only fully free GPUs; nothing is guaranteed",
+    "gpu_type": "H200",
+    "usable_gib": 130
    }
   },
   "packing": {
@@ -161,7 +178,8 @@
      "4": 1.18
     }
    },
-   "source": "FD-A128 x4: 212.7 s vs 76.9 s alone (3000 steps); FV-A256 x4: 402.1 s vs 118.8 s (3000 steps); FD-A256 x2: 334.3 s vs 198.3 s (1000 steps); log ~/.gpuq/costbench/logs/050_throughput.log, per-copy logs cgols_logs/diagnostics/costbench_tp*"
+   "source": "FD-A128 x4: 212.7 s vs 76.9 s alone (3000 steps); FV-A256 x4: 402.1 s vs 118.8 s (3000 steps); FD-A256 x2: 334.3 s vs 198.3 s (1000 steps); log ~/.gpuq/costbench/logs/050_throughput.log, per-copy logs cgols_logs/diagnostics/costbench_tp*",
+   "gpu_type": "H200"
   }
  },
  "cells": {

@@ -1,0 +1,93 @@
+---
+name: cgols-cost-record
+description: Save the cost of a finished CGOLS run or benchmark (steps, s/step, wall time, GPU type and count, memory per GPU, checkpoint/frame sizes) so the CGOLS run-cost table and calculator (pytests/self_gravity/cgols/cost/) can use it. Use whenever a CGOLS run, leg series or fixed-step benchmark finishes, crashes or is abandoned on any machine (HoreKa H200/B200, compgpu12, JUPITER), or when the user asks to "record the run cost", "save the timing / s/step / memory", "add this run to the cost table", or to ingest pending cost records.
+---
+
+# Record a CGOLS run's cost
+
+The cost table `pytests/self_gravity/cgols/cost/cgols_cost_table.json` feeds the
+command-line calculator (`cgols_cost_calc.py`) and the single-file page
+(`cgols_cost_calculator.html`). Every number in it carries a flag (MEASURED /
+BENCHMARKED / EXTRAPOLATED) and a source. To keep it that way:
+
+- **Never edit `cgols_cost_table.json`, `COST_TABLE.md` or the HTML by hand.**
+- Every session that finishes a run **records** it: one JSON file per run in
+  `pytests/self_gravity/cgols/cost/incoming/`, written by `cgols_cost_calc.py record`
+  from the run's own logs. Separate files, so sessions never clash.
+- **Ingesting** (folding records into the table) happens only when the user asks.
+
+Run everything on compgpu12 (CPU only, seconds). HoreKa logs must be pulled to compgpu12 first,
+never parse them on a HoreKa login node (one-shot rsync only, see the memory note
+`horeka-login-node-ai-policy`).
+
+## 1. Record (after every finished, crashed or benchmark run)
+
+Collect:
+- **Logs**: the console log (`cgols_logs/run<tag>_console.log`) or the Slurm `.out` of
+  **every leg, in order**. The parser sums `time_integration wall time` over them and takes
+  GPU count, split, resolution, scheme (VL2 line = FV), cooling on/off and compiled memory per
+  GPU (`Total size: ... MB`, which is MiB) from them.
+- **Diag log** `cgols_logs/cgols_diag_<tag without leading _>.log`, one `[diag] t=` line per
+  step (the console prints only every 1 %). It is found automatically when it sits next to the
+  first log; otherwise pass `--diag`. Steps repeated after a restart are dropped.
+- **The CGOLS_* settings** of the run as one string (`--env`), from the sbatch/queue line:
+  at least `CGOLS_SOLVER`, `CGOLS_COOLING`, `CGOLS_COOLING_PALLAS`, `CGOLS_FEEDBACK`,
+  `CGOLS_X64`, `CGOLS_RIEMANN`/`CGOLS_FV_FOFC` if set, and `CGOLS_BENCH_STEPS` for a
+  benchmark (the step count then comes from it; no diag log is needed).
+- **Model** (`-m a|b|c`): not printed in the logs. Model C = cluster feedback. The parser
+  refuses a model that contradicts the cooling line (B = cooling on).
+- **GPU type** (`H200`, `B200`, `H100`) and **platform** (`horeka`, `horeka_b200`, `compgpu12`).
+- Optional but valuable: `--job` (all leg ids), `--commit` (code commit/copy the run used),
+  `--smi-gib` (peak nvidia-smi GiB per GPU, e.g. from a gpu_<job>.csv), `--ckpt-gb` (one
+  checkpoint, decimal GB, e.g. from `du -sb` or a transfer manifest), `--frames-gb` (all frames),
+  `--notes` (anything unusual: restarts, shared GPU, variant config).
+
+```bash
+cd /export/home/bschuber/astronomix/pytests/self_gravity/cgols/cost
+python cgols_cost_calc.py record \
+    ../cgols_logs/horeka/cgols_134333.out ../cgols_logs/horeka/cgols_134334.out \
+    --diag ../cgols_logs/cgols_diag_B2048.log \
+    --tag _B2048 -m b --gpu-type H200 --platform horeka \
+    --env "CGOLS_SOLVER=fd CGOLS_COOLING=1 CGOLS_COOLING_PALLAS=1 CGOLS_COOLING_SUBCYCLES=32" \
+    --job 134333 134334 --commit 20abca6 --ckpt-gb 365.2 --notes "8 nodes, split (1,8,4,1)"
+```
+
+It prints a one-line summary (status, GPUs, steps, s/step, hours, memory) and writes
+`incoming/<date>_<tag>_job<id>.json`. Check the summary against what you know of the run:
+- status is detected: `complete` (reached 75 Myr), `crashed` (the "stopped at t = ..." warning),
+  `partial` (stopped earlier, e.g. timeout or CGOLS_END_FRACTION), `bench`. Override with
+  `--status` if the detection is wrong.
+- A run that **shared its GPU** with another job has spoiled timings: record it with
+  `--notes "shared GPU"` and tell the user instead of ingesting it.
+
+Then commit the record on main (the user's usual rules: main only, the session's commit
+trailers):
+```bash
+git add pytests/self_gravity/cgols/cost/incoming/<file>.json
+git commit -m "cgols cost: record <tag> (<status>, <gpus> x <gpu type>)"
+```
+Tell the user in one line what was recorded. Do not ingest unless asked.
+
+## 2. Ingest (only when the user asks)
+
+```bash
+cd /export/home/bschuber/astronomix/pytests/self_gravity/cgols/cost
+python cgols_cost_calc.py ingest           # dry run: one line per record
+python cgols_cost_calc.py ingest --apply   # update table, rebuild COST_TABLE.md + HTML, archive
+```
+
+What the rules do (show the dry run to the user before `--apply`):
+- `complete` -> MEASURED layout (GPU count x GPU type); `bench` -> BENCHMARKED.
+- A new layout is ADDED; an existing one is REPLACED only if the new flag is better
+  (MEASURED beats BENCHMARKED beats EXTRAPOLATED); otherwise KEEP with the % difference, worth
+  mentioning if it is large (>10 %).
+- A MEASURED record also sets the cell's step count if that was not measured yet.
+- SKIPPED automatically: fp64 runs, model B without Pallas cooling, cells not in the table.
+- `crashed`/`partial`: REPORT ONLY; stays in `incoming/`. Changing a cell's status (e.g.
+  `fails`) or note is a decision for the user.
+- B200/H100 layouts only show up when that platform is chosen in the calculator; the H200
+  packing factors (several small runs per GPU) are not applied to other GPU types.
+
+After `--apply`: commit `cgols_cost_table.json`, `COST_TABLE.md`, `cgols_cost_calculator.html`
+and the moved records together, then offer to report the change to the status-page manager
+(`/cgols-status-report`).
