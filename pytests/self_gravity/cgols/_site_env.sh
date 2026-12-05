@@ -4,7 +4,7 @@
 #   source "$(dirname "${BASH_SOURCE[0]}")/_site_env.sh"
 #
 # Everything that differs between clusters lives behind CGOLS_SITE
-# (horeka2 | horeka | jupiter | local), so run_cgols_multinode.sh /
+# (horeka2 | horeka2arm | horeka | jupiter | local), so run_cgols_multinode.sh /
 # run_cgols_bench.sh stay portable and a new machine is a ~15-line branch here
 # plus a different SBATCH header. Defaults to `horeka2` (HoreKa 2, x86 side:
 # Ruby gpu-h200 / Teal gpu-h100); `horeka` is the legacy system, retired 12/2026.
@@ -75,6 +75,27 @@ case "$CGOLS_SITE" in
     _cgols_pip_nvidia_libs
     ;;
 
+  horeka2arm)
+    # HoreKa 2 Jade (gpu-b200 / dev-gpu-b200): 4x GB200 per node, Grace ARM
+    # CPUs, aarch64. Needs its own env: the x86 micromamba binary and the x86
+    # `astro` env do not run here. The aarch64 micromamba lives at
+    # ~/.local/bin/aarch64/micromamba (same root prefix ~/micromamba), and
+    # ~/.bashrc may set up the x86 binary, so the hook is taken directly from
+    # the aarch64 binary instead of sourcing ~/.bashrc. Env astro-arm =
+    # jax[cuda13]==0.10.1 + orbax 0.12.1 (cuda13 wheels: cuBLAS >= 13.2 is
+    # required on Blackwell; older cuBLAS warns of silent data corruption).
+    if [ "$(uname -m)" != aarch64 ] || [ ! -d /hfs2 ]; then
+        echo "ERROR: CGOLS_SITE=horeka2arm but $(hostname) is $(uname -m) / has no /hfs2" >&2
+        return 1 2>/dev/null || exit 1
+    fi
+    module purge 2>/dev/null
+    export MAMBA_EXE="$HOME/.local/bin/aarch64/micromamba"
+    export MAMBA_ROOT_PREFIX="$HOME/micromamba"
+    eval "$("$MAMBA_EXE" shell hook --shell bash)"
+    micromamba activate "${CGOLS_ENV:-astro-arm}"
+    _cgols_pip_nvidia_libs
+    ;;
+
   horeka)
     # Legacy HoreKa (decommissioned 12/2026).
     module purge
@@ -110,7 +131,7 @@ case "$CGOLS_SITE" in
     ;;
 
   *)
-    echo "ERROR: unknown CGOLS_SITE='$CGOLS_SITE' (horeka2 | horeka | jupiter | local)" >&2
+    echo "ERROR: unknown CGOLS_SITE='$CGOLS_SITE' (horeka2 | horeka2arm | horeka | jupiter | local)" >&2
     return 1 2>/dev/null || exit 1
     ;;
 esac
