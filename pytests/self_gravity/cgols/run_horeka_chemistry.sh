@@ -30,13 +30,17 @@
 #   krome_data/                               the data folder of KROME
 #   krome_networks/                           the network files
 #
-# Tests (tags: _chem<dim><gpu><gpus>t<k>):
+# Tests (tags: _chem<dim><gpu>x<gpus>t<k>): 2.5 Myr on the frame grid of a full
+# run (frames 1.25 Myr apart: NUM_SNAPSHOTS 2 for END_FRACTION 1/30), no
+# checkpoints. Passed 2026-12-05 on 4 GB200 (dev-gpu-b200): 256^3 job 144016,
+# 81 s, frames at 2.5 Myr equal to the 1-GPU local run _chem256fuv_v3 in 99 %
+# of the cells to 1e-4; 512^3 job 144019, 107 steps in 624 s.
 #   sbatch --partition=dev-gpu-b200 \
-#          --export=ALL,CGOLS_DIM=256,SPLIT=1-2-2-1,CGOLS_END_FRACTION=0.04,CGOLS_RUN_TAG=_chem256b200x4t1 \
+#          --export=ALL,CGOLS_DIM=512,SPLIT=1-2-2-1,CGOLS_END_FRACTION=0.03333333333333333,CGOLS_NUM_SNAPSHOTS=2,CGOLS_CHECKPOINT_EVERY=0,CGOLS_RUN_TAG=_chem512b200x4t1 \
 #          run_horeka_chemistry.sh
-#   sbatch --partition=gpu-b200 --time=02:00:00 \
-#          --export=ALL,CGOLS_DIM=512,SPLIT=1-2-2-1,CGOLS_END_FRACTION=0.02,CGOLS_RUN_TAG=_chem512b200x4t1 \
-#          run_horeka_chemistry.sh
+# A full run (75 Myr, 60 frames, every 4th checkpoint kept):
+#   sbatch --partition=gpu-b200 --time=48:00:00 \
+#          --export=ALL,CGOLS_DIM=512,SPLIT=1-2-2-1,CGOLS_RUN_TAG=_chem512 run_horeka_chemistry.sh
 # x86: --partition=dev-gpu-h100 (94 GB: 256^3 only) or gpu-h200 (141 GB).
 #
 # Memory: the Warp kernel allocates outside XLA's pool, so XLA gets a cap
@@ -107,5 +111,5 @@ SAMPLER=$!
 python cgols.py
 rc=$?
 kill "$SAMPLER" 2>/dev/null
-echo "exit $rc; peak GPU memory [MiB]: $(awk -F', ' 'NR > 1 {gsub(/ MiB/, "", $3); if ($3 > m) m = $3} END {print m}' "gpu_${SLURM_JOB_ID}.csv")"
+echo "exit $rc; peak GPU memory [MiB]: $(awk -F', ' 'NR > 1 {v = $3; sub(/ MiB/, "", v); v += 0; if (v > m) m = v} END {print m}' "gpu_${SLURM_JOB_ID}.csv")"
 exit $rc

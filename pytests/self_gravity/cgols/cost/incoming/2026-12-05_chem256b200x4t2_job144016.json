@@ -1,0 +1,55 @@
+{
+ "tag": "_chem256b200x4t2",
+ "scheme": "FD",
+ "model": "A",
+ "res": 256,
+ "status": "partial",
+ "gpu_type": "B200",
+ "platform": "horeka_b200",
+ "partition": "dev-gpu-b200",
+ "job_ids": [
+  144016
+ ],
+ "code_commit": "b8c84e4",
+ "gpus": 4,
+ "nodes": 1,
+ "split": "(1, 2, 2, 1)",
+ "env": {
+  "CGOLS_SOLVER": "fd",
+  "CGOLS_X64": "1",
+  "CGOLS_CHEMISTRY": "1",
+  "CGOLS_CHEM_FUV": "1",
+  "CGOLS_CHEM_NETWORK": "react_galaxy_ism_plus_cr_fuv_savin",
+  "CGOLS_IC_MODE": "insitu",
+  "CGOLS_CHECKPOINT_EVERY": "0",
+  "CGOLS_END_FRACTION": "0.0333"
+ },
+ "config": {
+  "precision": "fp64",
+  "cooling_pallas": null,
+  "feedback": "central",
+  "riemann": null,
+  "fv_fofc": null,
+  "chemistry": {
+   "network": "react_galaxy_ism_plus_cr_fuv_savin",
+   "field_per_cell": true
+  }
+ },
+ "t_end_myr": 2.5,
+ "steps": 51,
+ "time_integration_s": 81.4,
+ "s_per_step": 1.59608,
+ "bench_elapsed_s": null,
+ "mem_compiled_mib_per_gpu": 10550.56,
+ "mem_nvidia_smi_gib_peak": 33.2,
+ "ckpt_gb_each": null,
+ "frames_gb_total": null,
+ "sources": {
+  "logs": [
+   "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/horeka/cgols_144016.out"
+  ],
+  "diag_log": "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/horeka/cgols_diag_chem256b200x4t2.log"
+ },
+ "recorded": "2026-12-05T23:42:38",
+ "notes": "chemistry test to 2.5 Myr (early phase, no wind yet: s/step below the full-run mean); env astro-arm + chemistry wheels; frames at 2.5 Myr equal to _chem256fuv_v3 (1 H200) to 1e-4 in 99 % of cells; smi peak from the 3 Myr test 144003 (BFC pool, cap 0.8)"
+}
