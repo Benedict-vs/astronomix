@@ -292,7 +292,18 @@ $("clearpins").addEventListener("click", () => { pins = []; store.set("cgolsCost
 
 // ---------- comparison: cost of one run vs resolution ----------
 const RES = [128, 256, 512, 1024, 2048];
-const SM = [["FD", "A"], ["FV", "A"], ["FD", "B"], ["FV", "B"], ["FD", "C"], ["FV", "C"], ["FD", "Achem"]];
+// colour = scheme (FD slot 1 blue, FV slot 2 orange), marker shape = model
+const SM = [["FD", "A"], ["FD", "B"], ["FD", "C"], ["FD", "Achem"], ["FV", "A"], ["FV", "B"], ["FV", "C"]];
+const SCHEME_SLOT = { FD: 1, FV: 2 }, HW_SLOT = { H200: 3, B200: 7 };
+const SHAPE = { A: "circle", B: "square", C: "triangle", Achem: "diamond" };
+function mark(shape, x, y, filled, c, sz = 4.5) {  // filled = measured; hollow = benchmarked/extrapolated
+  const st = filled ? `fill="${c}" stroke="var(--card)" stroke-width="1.5"` : `fill="var(--card)" stroke="${c}" stroke-width="2"`;
+  const r = filled ? sz : sz - 0.5;
+  if (shape === "square") return `<rect x="${x - r * 0.9}" y="${y - r * 0.9}" width="${r * 1.8}" height="${r * 1.8}" rx="1" ${st}/>`;
+  if (shape === "triangle") return `<path d="M${x},${y - r * 1.15} L${x + r * 1.05},${y + r * 0.75} L${x - r * 1.05},${y + r * 0.75}Z" ${st}/>`;
+  if (shape === "diamond") return `<path d="M${x},${y - r * 1.25} L${x + r * 1.05},${y} L${x},${y + r * 1.25} L${x - r * 1.05},${y}Z" ${st}/>`;
+  return `<circle cx="${x}" cy="${y}" r="${r}" ${st}/>`;
+}
 const hidden = new Set(store.get("cgolsCostHidden", []));
 const METRIC = {
   gpuH: { label: "GPU-h per run", get: x => x.gpuH, fmt: v => v >= 100 ? num(v, 0) : String(+v.toPrecision(2)) },
@@ -302,8 +313,8 @@ const METRIC = {
 function chartSeries(end) {
   const plat = $("platform").value;
   const defs = $("cmode").value === "sm"
-    ? SM.map(([s, m], i) => ({ id: `${s}-${m}`, label: `${s} ${MODEL_LABEL[m]}`, slot: i + 1, s, m, plat }))
-    : [["horeka", "H200"], ["horeka_b200", "B200"]].map(([pl, g], i) => ({ id: g, label: g, slot: i + 1, s: $("scheme").value, m: $("model").value, plat: pl }));
+    ? SM.map(([s, m]) => ({ id: `${s}-${m}`, label: `${s} ${MODEL_LABEL[m]}`, slot: SCHEME_SLOT[s], shape: SHAPE[m], s, m, plat }))
+    : [["horeka", "H200"], ["horeka_b200", "B200"]].map(([pl, g]) => ({ id: g, label: g, slot: HW_SLOT[g], shape: SHAPE[$("model").value], s: $("scheme").value, m: $("model").value, plat: pl }));
   for (const d of defs) {
     d.pts = []; d.na = "";
     for (const r of RES) {
@@ -334,7 +345,7 @@ function renderChart() {
     : `Cost of one run to ${end} Myr vs resolution, ${$("scheme").value} model ${MODEL_LABEL[$("model").value]}: H200 vs B200`;
   const defs = chartSeries(end), vis = defs.filter(d => d.pts.length && !hidden.has(d.id));
   $("lg").innerHTML = defs.map(d => d.pts.length
-    ? `<button data-s="${d.id}" class="${hidden.has(d.id) ? "off" : ""}"><svg width="26" height="10"><line x1="1" y1="5" x2="25" y2="5" stroke="var(--s${d.slot})" stroke-width="2"/><circle cx="13" cy="5" r="4" fill="var(--s${d.slot})"/></svg>${d.label}</button>`
+    ? `<button data-s="${d.id}" class="${hidden.has(d.id) ? "off" : ""}"><svg width="26" height="12"><line x1="1" y1="6" x2="25" y2="6" stroke="var(--s${d.slot})" stroke-width="2"/>${mark(d.shape, 13, 6, true, `var(--s${d.slot})`, 4)}</svg>${d.label}</button>`
     : `<span class="na">${d.label}: ${d.na}</span>`).join("");
   const showIdeal = $("cideal").checked;
   const vals = vis.flatMap(d => d.pts.flatMap(p => showIdeal && d.pts.length > 1 ? [p.v, p.ideal] : [p.v])).filter(v => v > 0);
@@ -358,9 +369,7 @@ function renderChart() {
     d.pts.forEach((p, i) => {
       if (i) { const q = d.pts[i - 1], dash = p.p !== "MEASURED" || q.p !== "MEASURED";
         lines += `<line x1="${X(q.r)}" y1="${Y(q.v)}" x2="${X(p.r)}" y2="${Y(p.v)}" stroke="${c}" stroke-width="2"${dash ? ' stroke-dasharray="5 4"' : ""}/>`; }
-      marks += p.p === "MEASURED"
-        ? `<circle cx="${X(p.r)}" cy="${Y(p.v)}" r="4.5" fill="${c}" stroke="var(--card)" stroke-width="2"/>`
-        : `<circle cx="${X(p.r)}" cy="${Y(p.v)}" r="4" fill="var(--card)" stroke="${c}" stroke-width="2"/>`;
+      marks += mark(d.shape, X(p.r), Y(p.v), p.p === "MEASURED", c);
       hits += `<circle cx="${X(p.r)}" cy="${Y(p.v)}" r="11" fill="transparent" data-t="${encodeURIComponent(JSON.stringify([d.label, p.r, M.fmt(p.v), p.x.lay.gpus, p.x.lay.gpu_type || "H200", p.p, fmtH(p.x.runWall), p.x.gpuH.toPrecision(3),
         d.pts.length > 1 && !p.anchor ? [M.fmt(p.ideal), Math.round(100 * p.ideal / p.v)] : p.anchor && d.pts.length > 1 ? "anchor" : null]))}"/>`;
     });
@@ -375,7 +384,8 @@ function renderChart() {
   $("chart").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${$("ctitle").textContent}">${g}${lines}${marks}${dl}${hits}</svg>`;
   // note: ratio when comparing hardware
   const idealTxt = { gpuH: "GPU-h ∝ N⁴ (N³ cells × N steps)", runWall: "wall ∝ N⁴ / GPUs used", sps: "s/step ∝ N³ / GPUs used" }[$("cmetric").value];
-  let note = "Filled marker = measured (steps and s/step); hollow marker / dashed line = benchmarked or extrapolated." +
+  let note = (mode === "sm" ? "Colour = scheme (FD blue, FV orange), marker = model (A ●, B ■, C ▲, A + chemistry ◆). " : "") +
+    "Filled marker = measured (steps and s/step); hollow marker / dashed line = benchmarked or extrapolated." +
     (showIdeal ? ` Dotted = ideal scaling, ${idealTxt}, anchored at each line's largest measured one-GPU run (GPU full, no communication); the tooltip gives efficiency = ideal / actual: below 100 % above the anchor = multi-GPU scaling loss, below the anchor = overhead of small runs (compile, I/O, an under-filled GPU). Steps are assumed ∝ N.` : "") +
     " Hover a point for details; click a legend entry to hide it.";
   if (mode === "hw") {
