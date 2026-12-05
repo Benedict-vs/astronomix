@@ -80,17 +80,17 @@ def estimate(data, scheme, model, res, runs=1, gpus=4, platform="horeka", end_my
     # how many runs at once
     slots = max(gpus // lay["gpus"], 0)
     pack = 1
-    pf = meta["packing"]["factor"]
-    if lay["gpus"] == 1 and len(pf) > 1:
-        # several small runs per GPU, only where a measured factor exists and memory allows
-        for k_str, f in sorted(pf.items(), key=lambda kv: -int(kv[0])):
-            k = int(k_str)
-            if k > 1 and k * lay["mem_gib"] <= 0.9 * usable:
-                pack, slots, eff = k, slots * k, f
-                wall_h_packed = wall_h * k / f  # each run is slower, the batch is faster
-                break
+    pf = meta["packing"]["factor"].get(str(res), {})
+    eff, wall_h_packed = 1.0, wall_h
+    if lay["gpus"] == 1 and runs > 1:
+        # several small runs per GPU: the measured k with the best batch speed-up that fits
+        fits = [(f, int(k)) for k, f in pf.items() if int(k) * lay["mem_gib"] <= 0.9 * usable]
+        if fits:
+            eff, pack = max(fits)
+            slots *= pack
+            wall_h_packed = wall_h * pack / eff  # each run is slower, the batch is faster
     run_wall = wall_h if pack == 1 else wall_h_packed
-    batch_gpu_h = runs * (gpu_h if pack == 1 else gpu_h / eff)
+    batch_gpu_h = runs * gpu_h / eff
 
     # Every slot (GPU group) works through its share of the runs back to back.
     # HoreKa: that chain is cut into <= max_job_h jobs (a run longer than that is
@@ -140,6 +140,8 @@ def estimate(data, scheme, model, res, runs=1, gpus=4, platform="horeka", end_my
     if lay.get("mem_approx"):
         out["warnings"].append("memory per GPU is approximate (scaled from another size)")
     status = cell.get("status")
+    if status == "fails":
+        out["errors"].append("NOT USABLE: this scheme/model combination crashed in testing - the numbers assume it worked")
     if status == "never_validated":
         out["warnings"].append("NEVER VALIDATED: this scheme/model combination has not been run to 75 Myr")
     elif status == "never_run":
@@ -177,6 +179,8 @@ def print_estimate(r, a):
     L = r["layout"]
     if r["errors"]:
         print(f"  (a run needs {L['gpus']} GPU(s) and {fmt_h(r['run_wall_h'])}, {r['run_gpu_h']:.1f} GPU-h)")
+        for w in r["warnings"]:
+            print(f"  note: {w}")
         return
     print(f"  per run   : {L['gpus']} GPU(s), {r['steps']:,.0f} steps x {L['s_per_step']:g} s/step"
           f" = {fmt_h(r['run_wall_h'])} wall, {r['run_gpu_h']:.2f} GPU-h ({r['gpu_h_per_myr']:.3g} GPU-h/Myr)")

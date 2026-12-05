@@ -1,7 +1,7 @@
 {
  "meta": {
   "title": "CGOLS run cost table (H200)",
-  "updated": "2026-12-04",
+  "updated": "2026-12-05",
   "description": "Time and cost of one CGOLS run (box N^2 x 2N, to 75 Myr) per scheme, model and resolution on NVIDIA H200 (HoreKa gpu-h200 and compgpu12). Single source of truth for cgols_cost_calc.py (CLI + markdown table) and cgols_cost_calculator.html (embedded copy, rebuilt by `python cgols_cost_calc.py build`).",
   "provenance_flags": {
    "MEASURED": "full run to 75 Myr; s/step = time_integration wall (incl. JIT compile + frame/checkpoint I/O) / number of steps",
@@ -150,11 +150,18 @@
    }
   },
   "packing": {
-   "doc": "aggregate throughput when k independent small runs share one H200 (speed-up of the whole batch vs running them one after another). PENDING: costbench throughput test.",
-   "prov": "EXTRAPOLATED",
+   "doc": "aggregate throughput when k independent runs share one H200 (batch speed-up vs one after another), by resolution. Bench mode (fixed steps, no I/O), each copy incl. its own IC build + compile; costbench 2026-12-05 on compgpu12 GPU 3.",
+   "prov": "BENCHMARKED",
    "factor": {
-    "1": 1.0
-   }
+    "128": {
+     "4": 1.45
+    },
+    "256": {
+     "2": 1.19,
+     "4": 1.18
+    }
+   },
+   "source": "FD-A128 x4: 212.7 s vs 76.9 s alone (3000 steps); FV-A256 x4: 402.1 s vs 118.8 s (3000 steps); FD-A256 x2: 334.3 s vs 198.3 s (1000 steps); log ~/.gpuq/costbench/logs/050_throughput.log, per-copy logs cgols_logs/diagnostics/costbench_tp*"
   }
  },
  "cells": {
@@ -328,38 +335,34 @@
    ]
   },
   "FD|B|128": {
-   "steps": 4177,
-   "steps_prov": "EXTRAPOLATED",
+   "steps": 2151,
+   "steps_prov": "MEASURED",
    "frames_gb": 0.03,
    "ckpt_gb": 0.09,
-   "pending": "costbench _B128cost",
-   "note": "steps = B256 x (A128/A256); s/step = A128 x 1.5 (placeholder, Pallas cooling)",
+   "note": "KI02 + Pallas cooling: fewer steps than A128 (4,964) - the cooled wind is slower",
    "layouts": [
     {
      "gpus": 1,
-     "s_per_step": 0.03,
-     "mem_gib": 1.7,
-     "mem_approx": true,
-     "prov": "EXTRAPOLATED",
-     "source": "placeholder until the costbench run"
+     "s_per_step": 0.0272,
+     "mem_gib": 0.66,
+     "prov": "MEASURED",
+     "source": "_B128cost compgpu12 2026-12-05, Pallas cooling, no ckpts: 58.5 s / 2,151 steps; cgols_logs/run_B128cost_console.log, cgols_diag_B128cost.log"
     }
    ]
   },
   "FD|B|256": {
-   "steps": 8672,
+   "steps": 8534,
    "steps_prov": "MEASURED",
    "frames_gb": 0.25,
    "ckpt_gb": 0.72,
-   "pending": "costbench _B256cost",
-   "note": "the logged _B256 timing (6.8 s/step) is spoiled by GPU sharing and used CPU-path cooling; placeholder from the KI02 dev run (no Pallas cooling)",
+   "note": "with Pallas cooling B costs the same per step as A (0.116 vs 0.112 s/step); production _B256 took 8,672 steps",
    "layouts": [
     {
      "gpus": 1,
-     "s_per_step": 0.52,
-     "mem_gib": 12,
-     "mem_approx": true,
-     "prov": "BENCHMARKED",
-     "source": "KI02 dev run (memory note cgols-ki02-cooling-plan); steps cgols_diag_B256.log"
+     "s_per_step": 0.1157,
+     "mem_gib": 4.8,
+     "prov": "MEASURED",
+     "source": "_B256cost compgpu12 2026-12-05, Pallas cooling, no ckpts: 987.2 s / 8,534 steps; cgols_logs/run_B256cost_console.log"
     }
    ]
   },
@@ -375,8 +378,25 @@
      "mem_gib": 26.6,
      "prov": "MEASURED",
      "source": "_B512 (KI02) HoreKa job 127150 (1,2,1,1): 13.23 h, 26.5 GPU-h (memory note only, no log in the repo); s/step rises from ~1.1 to 4-4.8 after 52.5 Myr; memory: Pallas-cooling smoke 27,258 MiB"
+    },
+    {
+     "gpus": 1,
+     "s_per_step": 1.03,
+     "mem_gib": 38,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "source": "Pallas cooling: FD-A512 1-GPU (1.003 s/step) x B256cost/A256 per step (1.03); memory = B256cost x 8"
+    },
+    {
+     "gpus": 2,
+     "s_per_step": 0.576,
+     "mem_gib": 19,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "source": "Pallas cooling: FD-A512 2-GPU (0.559 s/step, job 117181) x 1.03"
     }
-   ]
+   ],
+   "note": "the measured run (job 127150) used the slower non-Pallas cooling path; the Pallas-cooling layouts (production default since B1024) scale FD-A512 by the measured B256/A256 per-step ratio (1.03) and B/A step ratio"
   },
   "FD|B|1024": {
    "steps": 41911,
@@ -509,40 +529,36 @@
    ]
   },
   "FV|B|128": {
-   "steps": 3210,
+   "steps": 6899,
    "steps_prov": "EXTRAPOLATED",
    "frames_gb": 0.03,
    "ckpt_gb": 0.08,
-   "status": "never_validated",
-   "pending": "costbench _B128fvcost",
-   "note": "FV with cooling has never been run; placeholder = FV-A steps x FD (B/A) step ratio, s/step x 1.5",
+   "status": "fails",
+   "note": "FV + KI02 cooling CRASHED in the costbench test: dt collapsed to zero at 47 Myr after 4,351 steps (runaway temperature / velocity in the disk, min P at the FV floor). Steps to 75 Myr = steps to the crash scaled linearly - meaningless until FV-B is fixed",
    "layouts": [
     {
      "gpus": 1,
-     "s_per_step": 0.014,
-     "mem_gib": 0.7,
-     "mem_approx": true,
-     "prov": "EXTRAPOLATED",
-     "source": "placeholder until the costbench run"
+     "s_per_step": 0.0109,
+     "mem_gib": 0.62,
+     "prov": "MEASURED",
+     "source": "_B128fvcost compgpu12 2026-12-05 (Pallas cooling): 47.4 s / 4,351 steps to 47 Myr; cgols_logs/run_B128fvcost_console.log"
     }
    ]
   },
   "FV|B|256": {
-   "steps": 6580,
+   "steps": 25996,
    "steps_prov": "EXTRAPOLATED",
    "frames_gb": 0.25,
    "ckpt_gb": 0.6,
-   "status": "never_validated",
-   "pending": "costbench _B256fvcost",
-   "note": "FV with cooling has never been run; placeholder = FV-A steps x FD (B/A) step ratio, s/step x 1.5",
+   "status": "fails",
+   "note": "FV + KI02 cooling CRASHED in the costbench test: dt collapsed to zero at 45 Myr after 15,632 steps (runaway temperature / velocity in the disk, min P at the FV floor). Steps to 75 Myr = steps to the crash scaled linearly - meaningless until FV-B is fixed",
    "layouts": [
     {
      "gpus": 1,
-     "s_per_step": 0.038,
-     "mem_gib": 5,
-     "mem_approx": true,
-     "prov": "EXTRAPOLATED",
-     "source": "placeholder until the costbench run"
+     "s_per_step": 0.0325,
+     "mem_gib": 4.91,
+     "prov": "MEASURED",
+     "source": "_B256fvcost compgpu12 2026-12-05 (Pallas cooling): 507.3 s / 15,632 steps to 45 Myr; cgols_logs/run_B256fvcost_console.log"
     }
    ]
   },
@@ -551,9 +567,8 @@
    "steps_prov": "EXTRAPOLATED",
    "frames_gb": 1.98,
    "ckpt_gb": 4.8,
-   "status": "never_validated",
-   "pending": "costbench _B512fvcost (if 256 is clean)",
-   "note": "FV with cooling has never been run; placeholder = FV-A steps x FD (B/A) step ratio, s/step x 1.5",
+   "status": "fails",
+   "note": "never run: FV + cooling crashed at 128 and 256 (45-47 Myr); placeholder = FV-A x FD (B/A) ratios",
    "layouts": [
     {
      "gpus": 1,
@@ -561,7 +576,7 @@
      "mem_gib": 40,
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
-     "source": "placeholder until the costbench run"
+     "source": "placeholder (FV-A x FD B/A ratios); FV-B never ran this far - it crashed at 128/256"
     }
    ]
   },
@@ -570,8 +585,8 @@
    "steps_prov": "EXTRAPOLATED",
    "frames_gb": 7.93,
    "ckpt_gb": 38.3,
-   "status": "never_validated",
-   "note": "FV-A1024 x FD-B1024/FD-A1024 (0.99 steps, 1.2 per step on 4 GPUs); to be rescaled with the measured FV-B/FV-A ratio at 512",
+   "status": "fails",
+   "note": "never run: FV + cooling crashed at 128 and 256 (45-47 Myr); placeholder = FV-A x FD (B/A) ratios",
    "layouts": [
     {
      "gpus": 4,
@@ -579,7 +594,7 @@
      "mem_gib": 90,
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
-     "source": "FV-A1024 x B/A ratio"
+     "source": "placeholder (FV-A x FD B/A ratios); FV-B never ran this far - it crashed at 128/256"
     }
    ]
   },
@@ -588,8 +603,8 @@
    "steps_prov": "EXTRAPOLATED",
    "frames_gb": 31.7,
    "ckpt_gb": 305.6,
-   "status": "never_validated",
-   "note": "FV-A2048 x the same ratios as FV-B1024",
+   "status": "fails",
+   "note": "never run: FV + cooling crashed at 128 and 256 (45-47 Myr); placeholder = FV-A x FD (B/A) ratios",
    "layouts": [
     {
      "gpus": 32,
@@ -597,7 +612,7 @@
      "mem_gib": 90,
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
-     "source": "FV-A2048 x B/A ratio"
+     "source": "placeholder (FV-A x FD B/A ratios); FV-B never ran this far - it crashed at 128/256"
     }
    ]
   },
