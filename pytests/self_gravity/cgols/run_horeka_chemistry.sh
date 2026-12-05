@@ -44,8 +44,13 @@
 # x86: --partition=dev-gpu-h100 (94 GB: 256^3 only) or gpu-h200 (141 GB).
 #
 # Memory: the Warp kernel allocates outside XLA's pool, so XLA gets a cap
-# (CHEM_MEM_FRACTION, default 0.8 of the card) and no preallocation; the BFC
-# allocator as in the local runs. GPU memory and load are logged every 10 s to
+# (CHEM_MEM_FRACTION, default 0.8 of the card) and no preallocation. Allocator
+# cuda_async (CHEM_XLA_ALLOCATOR): 512^3 on 4 GPUs compiles to 87 GiB per GPU
+# with a 71 GiB temp arena, which the BFC allocator wants in one piece - under
+# a 101 GiB cap (H200 size) it found none (job 144028). cuda_async ran it under
+# the same cap at 92 GiB per GPU (nvidia-smi peak), the same speed and with
+# frames bit-identical to the BFC run (jobs 144040, 144019). So 512^3 fits 4
+# H200 as well as 4 B200. GPU memory and load are logged every 10 s to
 # gpu_<job>.csv.
 
 export CGOLS_SOLVER=fd
@@ -69,7 +74,7 @@ esac
 
 source "$SLURM_SUBMIT_DIR/_site_env.sh" || exit 1
 export XLA_PYTHON_CLIENT_PREALLOCATE=false
-export XLA_PYTHON_CLIENT_ALLOCATOR=bfc
+export XLA_PYTHON_CLIENT_ALLOCATOR="${CHEM_XLA_ALLOCATOR:-cuda_async}"
 export XLA_PYTHON_CLIENT_MEM_FRACTION="${CHEM_MEM_FRACTION:-0.8}"
 
 cgols_preflight
