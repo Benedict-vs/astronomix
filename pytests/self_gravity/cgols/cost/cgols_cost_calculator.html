@@ -94,6 +94,7 @@
   <div class="bar">
     <label class="hint">Lines <select id="cmode"><option value="sm">schemes &amp; models</option><option value="hw">hardware: H200 vs B200</option></select></label>
     <label class="hint">Metric <select id="cmetric"><option value="gpuH">GPU-h per run</option><option value="runWall">wall time per run</option><option value="sps">seconds per step</option></select></label>
+    <label class="hint"><input type="checkbox" id="cideal" checked> ideal scaling</label>
   </div>
   <div class="chart"><div id="lg" class="lg"></div><div id="chart"></div><div id="tip" class="tip"></div></div>
   <p class="cnote" id="cnote"></p>
@@ -312,6 +313,16 @@ function chartSeries(end) {
       d.pts.push({ r, x, v: METRIC[$("cmetric").value].get(x), p: worst(x.lay.prov, x.cell.steps_prov) });
     }
     if (!d.pts.length && !d.na) d.na = "no data";
+    // ideal = perfect efficiency from the anchor: the largest measured run on ONE GPU (the GPU is
+    // full, nothing to communicate), else the lowest-N measured point, else the lowest N.
+    // Work per run ~ N^3 cells x N steps; per step ~ N^3; wall and s/step divided by the GPUs used.
+    const a = [...d.pts].reverse().find(p => p.p === "MEASURED" && p.x.lay.gpus === 1) || d.pts.find(p => p.p === "MEASURED") || d.pts[0], met = $("cmetric").value;
+    for (const p of d.pts) {
+      const k = met === "sps" ? 3 : 4, g = met === "gpuH" ? 1 : a.x.lay.gpus / p.x.lay.gpus;
+      p.ideal = a ? a.v * (p.r / a.r) ** k * g : null;
+      p.anchor = p === a;
+    }
+    d.anchor = a;
   }
   return defs;
 }
@@ -325,7 +336,8 @@ function renderChart() {
   $("lg").innerHTML = defs.map(d => d.pts.length
     ? `<button data-s="${d.id}" class="${hidden.has(d.id) ? "off" : ""}"><svg width="26" height="10"><line x1="1" y1="5" x2="25" y2="5" stroke="var(--s${d.slot})" stroke-width="2"/><circle cx="13" cy="5" r="4" fill="var(--s${d.slot})"/></svg>${d.label}</button>`
     : `<span class="na">${d.label}: ${d.na}</span>`).join("");
-  const vals = vis.flatMap(d => d.pts.map(p => p.v)).filter(v => v > 0);
+  const showIdeal = $("cideal").checked;
+  const vals = vis.flatMap(d => d.pts.flatMap(p => showIdeal && d.pts.length > 1 ? [p.v, p.ideal] : [p.v])).filter(v => v > 0);
   if (!vals.length) { $("chart").innerHTML = '<p class="hint" style="padding:30px 4px">Nothing to plot for this choice.</p>'; $("cnote").textContent = ""; return; }
   const W = 720, H = 330, ml = 58, mr = vis.length <= 4 ? 96 : 18, mt = 12, mb = 40;
   let y0 = Math.floor(Math.log10(Math.min(...vals))), y1 = Math.ceil(Math.log10(Math.max(...vals)));
@@ -341,13 +353,16 @@ function renderChart() {
   let lines = "", marks = "", hits = "", labels = [];
   vis.forEach(d => {
     const c = `var(--s${d.slot})`;
+    if (showIdeal && d.pts.length > 1)
+      lines += `<polyline points="${d.pts.map(p => `${X(p.r)},${Y(p.ideal)}`).join(" ")}" fill="none" stroke="${c}" stroke-width="1.5" stroke-dasharray="1 4" stroke-linecap="round" opacity=".8"/>`;
     d.pts.forEach((p, i) => {
       if (i) { const q = d.pts[i - 1], dash = p.p !== "MEASURED" || q.p !== "MEASURED";
         lines += `<line x1="${X(q.r)}" y1="${Y(q.v)}" x2="${X(p.r)}" y2="${Y(p.v)}" stroke="${c}" stroke-width="2"${dash ? ' stroke-dasharray="5 4"' : ""}/>`; }
       marks += p.p === "MEASURED"
         ? `<circle cx="${X(p.r)}" cy="${Y(p.v)}" r="4.5" fill="${c}" stroke="var(--card)" stroke-width="2"/>`
         : `<circle cx="${X(p.r)}" cy="${Y(p.v)}" r="4" fill="var(--card)" stroke="${c}" stroke-width="2"/>`;
-      hits += `<circle cx="${X(p.r)}" cy="${Y(p.v)}" r="11" fill="transparent" data-t="${encodeURIComponent(JSON.stringify([d.label, p.r, M.fmt(p.v), p.x.lay.gpus, p.x.lay.gpu_type || "H200", p.p, fmtH(p.x.runWall), p.x.gpuH.toPrecision(3)]))}"/>`;
+      hits += `<circle cx="${X(p.r)}" cy="${Y(p.v)}" r="11" fill="transparent" data-t="${encodeURIComponent(JSON.stringify([d.label, p.r, M.fmt(p.v), p.x.lay.gpus, p.x.lay.gpu_type || "H200", p.p, fmtH(p.x.runWall), p.x.gpuH.toPrecision(3),
+        d.pts.length > 1 && !p.anchor ? [M.fmt(p.ideal), Math.round(100 * p.ideal / p.v)] : p.anchor && d.pts.length > 1 ? "anchor" : null]))}"/>`;
     });
     const last = d.pts[d.pts.length - 1];
     labels.push({ y: Y(last.v), x: X(last.r), t: d.label });
@@ -359,7 +374,10 @@ function renderChart() {
   const dl = labels.map(l => `<text class="dl" x="${l.x + 9}" y="${l.y + 4}">${l.t}</text>`).join("");
   $("chart").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${$("ctitle").textContent}">${g}${lines}${marks}${dl}${hits}</svg>`;
   // note: ratio when comparing hardware
-  let note = "Filled marker = measured (steps and s/step); hollow marker / dashed line = benchmarked or extrapolated. Hover a point for details; click a legend entry to hide it.";
+  const idealTxt = { gpuH: "GPU-h ∝ N⁴ (N³ cells × N steps)", runWall: "wall ∝ N⁴ / GPUs used", sps: "s/step ∝ N³ / GPUs used" }[$("cmetric").value];
+  let note = "Filled marker = measured (steps and s/step); hollow marker / dashed line = benchmarked or extrapolated." +
+    (showIdeal ? ` Dotted = ideal scaling, ${idealTxt}, anchored at each line's largest measured one-GPU run (GPU full, no communication); the tooltip gives efficiency = ideal / actual: below 100 % above the anchor = multi-GPU scaling loss, below the anchor = overhead of small runs (compile, I/O, an under-filled GPU). Steps are assumed ∝ N.` : "") +
+    " Hover a point for details; click a legend entry to hide it.";
   if (mode === "hw") {
     const [a, b] = defs, both = RES.filter(r => a.pts.some(p => p.r === r) && b.pts.some(p => p.r === r));
     if (both.length) note = both.map(r => { const pa = a.pts.find(p => p.r === r), pb = b.pts.find(p => p.r === r);
@@ -376,15 +394,16 @@ $("lg").addEventListener("click", e => {
 $("chart").addEventListener("mousemove", e => {
   const t = e.target.closest("[data-t]"), tip = $("tip");
   if (!t) { tip.style.display = "none"; return; }
-  const [lab, r, v, gp, gty, p, w, gh] = JSON.parse(decodeURIComponent(t.dataset.t));
-  tip.innerHTML = `<b>${lab}</b> · ${r}³<br>${v} · ${gp} × ${gty}<br>run: ${w}, ${gh} GPU-h<br>${flag(p)}`;
+  const [lab, r, v, gp, gty, p, w, gh, id] = JSON.parse(decodeURIComponent(t.dataset.t));
+  const il = Array.isArray(id) ? `<br>ideal: ${id[0]} → efficiency ${id[1]}%` : id === "anchor" ? "<br>anchor of the ideal line" : "";
+  tip.innerHTML = `<b>${lab}</b> · ${r}³<br>${v} · ${gp} × ${gty}<br>run: ${w}, ${gh} GPU-h${il}<br>${flag(p)}`;
   const box = $("chart").parentElement.getBoundingClientRect();
   tip.style.display = "block";
   tip.style.left = Math.min(e.clientX - box.left + 14, box.width - tip.offsetWidth - 4) + "px";
   tip.style.top = (e.clientY - box.top + 14) + "px";
 });
 $("chart").addEventListener("mouseleave", () => { $("tip").style.display = "none"; });
-for (const id of ["cmode", "cmetric"]) $(id).addEventListener("change", renderChart);
+for (const id of ["cmode", "cmetric", "cideal"]) $(id).addEventListener("change", renderChart);
 
 function renderTable(selKey) {
   let rows = "";
