@@ -1,0 +1,50 @@
+{
+ "tag": "_B256b200t1",
+ "scheme": "FD",
+ "model": "B",
+ "res": 256,
+ "status": "complete",
+ "gpu_type": "B200",
+ "platform": "horeka_b200",
+ "partition": null,
+ "job_ids": [
+  143854
+ ],
+ "code_commit": "20abca6 (astronomix-bseries-b200 copy)",
+ "gpus": 1,
+ "nodes": 1,
+ "split": "(1, 1, 1, 1)",
+ "env": {
+  "CGOLS_SOLVER": "fd",
+  "CGOLS_COOLING": "1",
+  "CGOLS_COOLING_PALLAS": "1",
+  "CGOLS_COOLING_SUBCYCLES": "32",
+  "CGOLS_COOLING_DT_LIMIT": "0",
+  "CGOLS_IC_MODE": "insitu",
+  "CGOLS_CHECKPOINT_EVERY": "0"
+ },
+ "config": {
+  "precision": "fp32",
+  "cooling_pallas": true,
+  "feedback": "central",
+  "riemann": null,
+  "fv_fofc": null
+ },
+ "t_end_myr": 75.0,
+ "steps": 8534,
+ "time_integration_s": 647.2,
+ "s_per_step": 0.07584,
+ "bench_elapsed_s": null,
+ "mem_compiled_mib_per_gpu": 5183.24,
+ "mem_nvidia_smi_gib_peak": 5.95,
+ "ckpt_gb_each": null,
+ "frames_gb_total": null,
+ "sources": {
+  "logs": [
+   "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/horeka/cgols_143854.out"
+  ],
+  "diag_log": "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/horeka/cgols_diag_B256b200t1.log"
+ },
+ "recorded": "2026-12-05T22:37:18",
+ "notes": "Jade test 1: 1x GB200 (dev-gpu-b200, hk2n0101), env astro-arm (jax 0.10.1 cuda13, orbax 0.12.1), no checkpoints written; full 75 Myr"
+}
