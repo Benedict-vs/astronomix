@@ -82,11 +82,18 @@ What the rules do (show the dry run to the user before `--apply`):
   (MEASURED beats BENCHMARKED beats EXTRAPOLATED); otherwise KEEP with the % difference, worth
   mentioning if it is large (>10 %).
 - A MEASURED record also sets the cell's step count if that was not measured yet.
-- SKIPPED automatically: fp64 runs, model B without Pallas cooling, cells not in the table.
+- Chemistry runs (KROME, `CGOLS_CHEMISTRY=1`, fp64) are their own model `<model>chem` (e.g.
+  `FD|Achem|256`, shown as "A + chemistry"); a complete one creates its cell if missing. Fill in
+  memory if the record has none (it prints `WARNING memory unknown`) - ask the recording session.
+- SKIPPED automatically: other fp64 runs, model B without Pallas cooling, cells not in the table.
 - `crashed`/`partial`: REPORT ONLY; stays in `incoming/`. Changing a cell's status (e.g.
   `fails`) or note is a decision for the user.
 - B200/H100 layouts only show up when that platform is chosen in the calculator; the H200
   packing factors (several small runs per GPU) are not applied to other GPU types.
+
+To look at the result: `python cgols_cost_calc.py compare -s fd fv -m b -r 256 512 --platform horeka
+horeka_b200 -n 100 -N 8 --sort` (all combinations side by side), or the "Compare" section of the
+HTML page (pinned setups + cost-vs-resolution chart, H200 vs B200 view).
 
 After `--apply`: commit `cgols_cost_table.json`, `COST_TABLE.md`, `cgols_cost_calculator.html`
 and the moved records together, then offer to report the change to the status-page manager

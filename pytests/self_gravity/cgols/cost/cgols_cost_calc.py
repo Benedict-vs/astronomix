@@ -4,6 +4,7 @@ One data file, cgols_cost_table.json, feeds everything:
 
     python cgols_cost_calc.py estimate --scheme fv --model b --res 512 --runs 100 --nodes 8
     python cgols_cost_calc.py estimate -s fd -m a -r 1024 -n 10 -g 16 --platform compgpu12 --end 40
+    python cgols_cost_calc.py compare -s fd fv -m b -r 256 512 --platform horeka horeka_b200 -n 100 -N 8
     python cgols_cost_calc.py table           # markdown table of all cells to stdout
     python cgols_cost_calc.py build           # write COST_TABLE.md + embed the JSON in the HTML
     python cgols_cost_calc.py record LOG... --tag _B2048 --model b --gpu-type H200 --env "CGOLS_..." --job 134333
@@ -54,7 +55,8 @@ def step_fraction(data, scheme, model, end_myr):
 def estimate(data, scheme, model, res, runs=1, gpus=4, platform="horeka", end_myr=75.0,
              gpus_per_run=None):
     """Return a dict with the answer, the provenance flags used, and warnings/errors."""
-    scheme, model = scheme.upper(), model.upper()
+    scheme = scheme.upper()
+    model = model[0].upper() + model[1:].lower()  # a -> A, achem -> Achem
     meta = data["meta"]
     out = {"errors": [], "warnings": [], "prov": {}}
     cell = data["cells"].get(f"{scheme}|{model}|{res}")
@@ -95,8 +97,9 @@ def estimate(data, scheme, model, res, runs=1, gpus=4, platform="horeka", end_my
     pack = 1
     pf = meta["packing"]["factor"].get(str(res), {}) if meta["packing"].get("gpu_type", "H200") == gt else {}
     eff, wall_h_packed = 1.0, wall_h
-    if lay["gpus"] == 1 and runs > 1:
-        # several small runs per GPU: the measured k with the best batch speed-up that fits
+    if lay["gpus"] == 1 and runs > slots and "chem" not in model:
+        # more runs than GPUs: pack several small runs per GPU (the measured k with the best
+        # batch speed-up that fits); hydro only - measured for hydro runs
         fits = [(f, int(k)) for k, f in pf.items() if int(k) * lay["mem_gib"] <= 0.9 * usable]
         if fits:
             eff, pack = max(fits)
@@ -185,7 +188,8 @@ def fmt_h(h):
 def print_estimate(r, a):
     nodes = f" = {a.nodes} node(s)" if a.nodes else ""
     gt = load()["meta"]["platforms"][a.platform]["gpu_type"]
-    head = f"{a.runs} x {a.scheme.upper()} model {a.model.upper()} {a.res}^3 to {a.end:g} Myr on {a.gpus} {gt}{nodes} ({a.platform})"
+    mod = {"achem": "A + chemistry"}.get(a.model.lower(), a.model.upper())
+    head = f"{a.runs} x {a.scheme.upper()} model {mod} {a.res}^3 to {a.end:g} Myr on {a.gpus} {gt}{nodes} ({a.platform})"
     print(head)
     for e in r["errors"]:
         print(f"  ERROR: {e}")
@@ -212,6 +216,32 @@ def print_estimate(r, a):
     print("  provenance: " + ", ".join(f"{k} {v}" for k, v in r["prov"].items()))
     for w in r["warnings"]:
         print(f"  note: {w}")
+
+
+def compare(data, a):
+    """Every combination of the given schemes/models/resolutions/platforms, one row each."""
+    import itertools
+    rows = []
+    for s, m, r, pl in itertools.product(a.scheme, a.model, a.res, a.platform):
+        P = data["meta"]["platforms"][pl]
+        g = a.nodes * P["gpus_per_node"] if a.nodes else (a.gpus or P["gpus_per_node"])
+        x = estimate(data, s, m, r, a.runs, g, pl, a.end)
+        mod = {"achem": "A+chem"}.get(m.lower(), m.upper())
+        head = f"| {s.upper()} {mod} {r}³ | {g} {P['gpu_type']} ({pl}) |"
+        if x["errors"] or "run_wall_h" not in x:
+            rows.append((float("inf"), head + f" {'; '.join(x['errors'])} | | | | | |"))
+            continue
+        q = x["queue_wall_h"]
+        flag = max(x["prov"].values(), key=lambda v: PROV_RANK[v])
+        rows.append((x["batch_gpu_h"], head + f" {x['gpus_per_run']} | {fmt_h(x['run_wall_h'])} · {x['run_gpu_h']:.3g} | "
+                     f"{x['batch_gpu_h']:,.1f} | {fmt_h(x['best_wall_h'])} | {fmt_h(q[0])}–{fmt_h(q[1])} | {flag} |"))
+    if a.sort:
+        rows.sort(key=lambda t: t[0])
+    print(f"{a.runs} run(s) each, to {a.end:g} Myr")
+    print("| setup | hardware | GPUs/run | per run: wall · GPU-h | batch GPU-h | best wall | with queue | worst flag |")
+    print("|---|---|---|---|---|---|---|---|")
+    for _, row in rows:
+        print(row)
 
 
 def table_markdown(data):
@@ -352,9 +382,20 @@ def record(a):
 
 def _ingest_one(data, rec):
     """Return (action text, function applying it or None)."""
-    key = f"{rec['scheme']}|{rec['model']}|{rec['res']}"
+    chem = rec["config"].get("chemistry")
+    # chemistry runs (KROME network, float64) are their own model: "<model>chem", e.g. Achem
+    key = f"{rec['scheme']}|{rec['model']}{'chem' if chem else ''}|{rec['res']}"
     cell = data["cells"].get(key)
     tag = f"{rec['tag']} ({rec['status']}, {rec['gpus']} x {rec['gpu_type']}, jobs {rec['job_ids'] or '-'})"
+    new_cell = None
+    if cell is None and chem and rec["status"] == "complete":
+        new_cell = cell = {
+            "steps": rec["steps"], "steps_prov": "MEASURED",
+            "frames_gb": rec.get("frames_gb_total") or 0.0, "ckpt_gb": rec.get("ckpt_gb_each") or 0.0,
+            "note": (f"model {rec['model']} hydro + KROME chemistry ({chem.get('network')}, "
+                     f"{'radiation field per cell' if chem.get('field_per_cell') else 'one radiation field'}), "
+                     f"{rec['config'].get('precision')}; only this resolution measured"),
+            "layouts": []}
     if cell is None:
         return f"SKIP {tag}: no cell {key} in the table", None
     if rec["status"] in ("crashed", "partial"):
@@ -362,9 +403,7 @@ def _ingest_one(data, rec):
                 "decide by hand (e.g. status 'fails' or a note)"), None
     if rec["model"] == "B" and rec["config"].get("cooling_pallas") is False:
         return f"SKIP {tag}: model B without Pallas cooling (the table assumes CGOLS_COOLING_PALLAS=1)", None
-    if rec["config"].get("chemistry"):
-        return f"SKIP {tag}: chemistry run (the table has no chemistry cells yet)", None
-    if rec["config"].get("precision") == "fp64":
+    if rec["config"].get("precision") == "fp64" and not chem:
         return f"SKIP {tag}: fp64 run (the table is fp32)", None
     prov = "MEASURED" if rec["status"] == "complete" else "BENCHMARKED"
     mem = rec["mem_compiled_mib_per_gpu"] / 1024 if rec["mem_compiled_mib_per_gpu"] else rec["mem_nvidia_smi_gib_peak"]
@@ -389,7 +428,12 @@ def _ingest_one(data, rec):
     if new["mem_gib"] is None:
         msgs.append("memory unknown - kept from the old layout" if old else "WARNING memory unknown")
 
+    if new_cell is not None:
+        msgs.insert(0, f"NEW CELL {key}")
+
     def apply():
+        if new_cell is not None:
+            data["cells"][key] = new_cell
         if old is not None:
             cell["layouts"].remove(old)
             if new["mem_gib"] is None:
@@ -447,7 +491,8 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
     e = sub.add_parser("estimate", help="cost of a batch of runs")
     e.add_argument("-s", "--scheme", required=True, choices=["fd", "fv", "FD", "FV"])
-    e.add_argument("-m", "--model", required=True, choices=list("abcABC"))
+    e.add_argument("-m", "--model", required=True, choices=list("abcABC") + ["achem", "Achem"],
+                   help="A, B, C, or Achem (model A + KROME chemistry, fp64)")
     e.add_argument("-r", "--res", type=int, required=True, choices=RESOLUTIONS)
     e.add_argument("-n", "--runs", type=int, default=1)
     e.add_argument("-g", "--gpus", type=int, default=None, help="H200s available in total")
@@ -459,6 +504,16 @@ def main():
     e.add_argument("--platform", default="horeka", choices=["horeka", "horeka_b200", "compgpu12"])
     e.add_argument("--end", type=float, default=75.0, help="end time in Myr")
     e.add_argument("--json", action="store_true", help="machine-readable output")
+    c = sub.add_parser("compare", help="side-by-side table of several setups (all combinations)")
+    c.add_argument("-s", "--scheme", nargs="+", default=["fd"], choices=["fd", "fv", "FD", "FV"])
+    c.add_argument("-m", "--model", nargs="+", default=["a"], choices=list("abcABC") + ["achem", "Achem"])
+    c.add_argument("-r", "--res", type=int, nargs="+", default=[512], choices=RESOLUTIONS)
+    c.add_argument("--platform", nargs="+", default=["horeka"], choices=["horeka", "horeka_b200", "compgpu12"])
+    c.add_argument("-n", "--runs", type=int, default=1)
+    c.add_argument("-g", "--gpus", type=int, default=None)
+    c.add_argument("-N", "--nodes", type=int, default=None)
+    c.add_argument("--end", type=float, default=75.0)
+    c.add_argument("--sort", action="store_true", help="cheapest batch first")
     sub.add_parser("table", help="markdown table to stdout")
     sub.add_parser("build", help="write COST_TABLE.md and embed the JSON in the HTML")
     rc = sub.add_parser("record", help="parse a finished run's logs into incoming/*.json")
@@ -487,6 +542,8 @@ def main():
     if a.cmd == "ingest":
         return ingest(a)
     data = load()
+    if a.cmd == "compare":
+        return compare(data, a)
     if a.cmd == "table":
         print(table_markdown(data))
     elif a.cmd == "build":

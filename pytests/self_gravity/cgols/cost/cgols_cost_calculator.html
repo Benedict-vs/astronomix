@@ -43,6 +43,28 @@
   tr.sel td { background:var(--warnbg); }
   .src { color:var(--mute); font-size:13px; margin-top:8px; }
   .legend { font-size:13px; color:var(--mute); margin-top:14px; }
+  :root { --s1:#2a78d6; --s2:#eb6834; --s3:#1baf7a; --s4:#eda100; --s5:#e87ba4; --s6:#008300; --s7:#6250d6; --s8:#e34948; }
+  @media (prefers-color-scheme: dark) {
+    :root { --s1:#3987e5; --s2:#d95926; --s3:#199e70; --s4:#c98500; --s5:#d55181; --s6:#0ca30c; --s7:#9085e9; --s8:#e66767; }
+  }
+  h2 { font-size:18px; margin:34px 0 6px; } h3 { font-size:15px; margin:24px 0 6px; }
+  button { font:inherit; font-size:14px; padding:5px 12px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--fg); cursor:pointer; }
+  button:hover { border-color:var(--mute); }
+  .bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:8px 0; }
+  .bar label { flex-direction:row; align-items:center; gap:6px; }
+  .pins td.min { font-weight:700; }
+  .pins td.setup { cursor:pointer; text-decoration:underline dotted; }
+  .pins button { padding:0 7px; font-size:13px; }
+  .chart { position:relative; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px 6px; }
+  .chart svg { width:100%; height:auto; display:block; }
+  .chart .grid line { stroke:var(--line); stroke-width:1; } .chart .grid line.minor { stroke-dasharray:2 3; opacity:.6; }
+  .chart text { fill:var(--mute); font-size:12px; font-variant-numeric:tabular-nums; }
+  .chart text.dl { fill:var(--fg); font-size:12px; }
+  .lg { display:flex; flex-wrap:wrap; gap:4px 14px; margin:2px 0 6px; font-size:13px; }
+  .lg button { border:none; background:none; padding:2px 0; display:inline-flex; align-items:center; gap:6px; color:var(--fg); }
+  .lg button.off { opacity:.35; } .lg .na { color:var(--mute); font-size:12px; }
+  .tip { position:absolute; pointer-events:none; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 9px; font-size:12px; line-height:1.4; box-shadow:0 2px 8px rgba(0,0,0,.12); display:none; white-space:nowrap; z-index:2; }
+  .cnote { font-size:13px; color:var(--mute); margin:6px 0 0; }
 </style>
 </head>
 <body>
@@ -51,7 +73,7 @@
   <p class="sub">Starburst-wind box N²×2N on NVIDIA H200 (B200 once measured). Numbers from <code>cgols_cost_table.json</code>, last updated <span id="upd"></span>.</p>
 
   <div class="inputs">
-    <label>Model <select id="model"><option value="A">A: adiabatic</option><option value="B">B: KI02 cooling + FUV</option><option value="C">C: 16 cluster complexes</option></select></label>
+    <label>Model <select id="model"><option value="A">A: adiabatic</option><option value="B">B: KI02 cooling + FUV</option><option value="C">C: 16 cluster complexes</option><option value="Achem">A + chemistry (KROME, fp64)</option></select></label>
     <label>Scheme <select id="scheme"><option value="FD">FD: WENO5-Z</option><option value="FV">FV: VL2 + PLM + HLLC</option></select></label>
     <label>Resolution <select id="res"><option>128</option><option>256</option><option selected>512</option><option>1024</option><option>2048</option></select></label>
     <label>Hardware <select id="platform"><option value="horeka">HoreKa H200 (48 h jobs)</option><option value="horeka_b200">HoreKa B200 / Jade (48 h jobs)</option><option value="compgpu12">compgpu12 H200 (local)</option></select></label>
@@ -63,6 +85,19 @@
 
   <div id="out"></div>
 
+  <h2>Compare</h2>
+  <div class="bar"><button id="pin">+ Add current setup</button><button id="clearpins">Clear all</button>
+    <span class="hint">Click a setup's name to load it back into the inputs. Kept in this browser.</span></div>
+  <div id="pins" class="pins"></div>
+
+  <h3 id="ctitle">Cost of one run vs resolution</h3>
+  <div class="bar">
+    <label class="hint">Lines <select id="cmode"><option value="sm">schemes &amp; models</option><option value="hw">hardware: H200 vs B200</option></select></label>
+    <label class="hint">Metric <select id="cmetric"><option value="gpuH">GPU-h per run</option><option value="runWall">wall time per run</option><option value="sps">seconds per step</option></select></label>
+  </div>
+  <div class="chart"><div id="lg" class="lg"></div><div id="chart"></div><div id="tip" class="tip"></div></div>
+  <p class="cnote" id="cnote"></p>
+
   <details>
     <summary>Full table (all measured layouts)</summary>
     <div id="table"></div>
@@ -73,12 +108,12 @@
     <span class="flag EXTRAPOLATED">EXTRAPOLATED</span> scaling law, see the note.
     Small runs (128³, 256³) are packed several to a GPU where that measured faster.
     Wall and GPU-h include JIT compile and frame I/O. Queue waits (1–2 days per HoreKa job) are a scenario, not a measurement.
-    Command-line twin: <code>python cgols_cost_calc.py estimate -s fv -m b -r 512 -n 100 -g 32</code>.
+    Command-line twin: <code>python cgols_cost_calc.py estimate -s fd -m b -r 512 -n 100 -N 8</code>; side by side: <code>compare -s fd fv -m b -r 256 512 --platform horeka horeka_b200 -N 8</code>.
   </p>
 </main>
 
 <script>
-const DATA = /*COST_DATA_BEGIN*/{"meta":{"title":"CGOLS run cost table (H200)","updated":"2026-12-05","description":"Time and cost of one CGOLS run (box N^2 x 2N, to 75 Myr) per scheme, model and resolution on NVIDIA H200 (HoreKa gpu-h200 and compgpu12). Single source of truth for cgols_cost_calc.py (CLI + markdown table) and cgols_cost_calculator.html (embedded copy, rebuilt by `python cgols_cost_calc.py build`).","provenance_flags":{"MEASURED":"full run to 75 Myr; s/step = time_integration wall (incl. JIT compile + frame/checkpoint I/O) / number of steps","BENCHMARKED":"short fixed-step benchmark (or smoke run) x a measured step count","EXTRAPOLATED":"scaling law from neighbouring measurements; see the note"},"conventions":{"s_per_step":"effective seconds per step of the whole run on the layout's GPUs (wall / steps)","mem_gib":"per-GPU memory in GiB (compiled report or nvidia-smi); 'approx' when scaled from another size","frames_gb":"61 frames (in-run frames/maps) per run, decimal GB","ckpt_gb":"one Orbax checkpoint, decimal GB (a run writes 60 if all are kept)","end_time":"75 Myr = code time 7.670341","gpu_type":"layouts without gpu_type are H200; the calculator only uses layouts of the chosen platform's GPU type"},"steps_profile":{"doc":"fraction of the 75-Myr step count reached at t = 0, 5, ..., 75 Myr (from one full run per family; the families agree to a few %)","myr":[0,5,10,15,20,25,30,35,40,45,50,55,60,65,70,75],"FD-A":{"from":"cgols_diag_A1024.log","frac":[0.0,0.0103,0.0748,0.1343,0.1937,0.2504,0.3071,0.3659,0.423,0.4832,0.5677,0.6541,0.7401,0.827,0.9135,1.0]},"FV-A":{"from":"cgols_diag_A1024fv.log","frac":[0.0,0.0103,0.0967,0.1615,0.2173,0.2713,0.3252,0.3791,0.434,0.4913,0.5719,0.6573,0.7423,0.8282,0.9124,1.0]},"FD-B":{"from":"cgols_diag_B256.log","frac":[0.0,0.0121,0.0808,0.143,0.2092,0.2746,0.3409,0.4084,0.4737,0.5409,0.6197,0.6993,0.7787,0.8537,0.9275,1.0]},"FD-C":{"from":"cgols_diag_C512.log","frac":[0.0,0.0089,0.0672,0.1281,0.1857,0.2426,0.3006,0.3618,0.4214,0.4834,0.5655,0.6487,0.7354,0.8234,0.9111,1.0]},"fallback":{"FV-B":"FD-B","FV-C":"FV-A"},"caveat":"model B's late steps are slower (B512 rose from ~1.1 to 4-4.8 s/step after 52.5 Myr), so for B an early end time is cheaper than the step fraction suggests is NOT guaranteed - the estimate scales steps only"},"platforms":{"horeka":{"label":"HoreKa gpu-h200 (Ruby)","gpus_per_node":4,"max_job_h":48,"queue_wait_days":[1,2],"restart_overhead_h":0.1,"gpu_type":"H200","usable_gib":130},"horeka_b200":{"label":"HoreKa B200 (Jade)","gpu_type":"B200","usable_gib":172,"gpus_per_node":4,"max_job_h":48,"queue_wait_days":[0,1],"restart_overhead_h":0.1,"note":"aarch64 nodes; CGOLS untested on B200 (jax 0.9.2 envs) - no layouts until measured; queue wait is a guess from 12-05 (starts within ~1 h)"},"compgpu12":{"label":"compgpu12 (local, shared)","gpus_per_node":8,"max_job_h":null,"queue_wait_days":[0,0],"restart_overhead_h":0,"note":"shared machine: only fully free GPUs; nothing is guaranteed","gpu_type":"H200","usable_gib":130}},"packing":{"doc":"aggregate throughput when k independent runs share one H200 (batch speed-up vs one after another), by resolution. Bench mode (fixed steps, no I/O), each copy incl. its own IC build + compile; costbench 2026-12-05 on compgpu12 GPU 3.","prov":"BENCHMARKED","factor":{"128":{"4":1.45},"256":{"2":1.19,"4":1.18}},"source":"FD-A128 x4: 212.7 s vs 76.9 s alone (3000 steps); FV-A256 x4: 402.1 s vs 118.8 s (3000 steps); FD-A256 x2: 334.3 s vs 198.3 s (1000 steps); log ~/.gpuq/costbench/logs/050_throughput.log, per-copy logs cgols_logs/diagnostics/costbench_tp*","gpu_type":"H200"}},"cells":{"FD|A|128":{"steps":4964,"steps_prov":"MEASURED","frames_gb":0.03,"ckpt_gb":0.09,"layouts":[{"gpus":1,"s_per_step":0.0198,"mem_gib":0.66,"prov":"MEASURED","source":"_A128s1 local, no ckpts: cgols_logs/diagnostics/run_A128s1_console.log (s2, s3 identical)"}]},"FD|A|256":{"steps":10306,"steps_prov":"MEASURED","frames_gb":0.25,"ckpt_gb":0.71,"layouts":[{"gpus":1,"s_per_step":0.112,"mem_gib":4.79,"prov":"MEASURED","source":"_A256s1 local, no ckpts: cgols_logs/diagnostics/run_A256s1_console.log; steps from _A256 (run_A256_console.log)"}]},"FD|A|512":{"steps":20831,"steps_prov":"MEASURED","frames_gb":1.98,"ckpt_gb":5.63,"layouts":[{"gpus":1,"s_per_step":1.003,"mem_gib":27,"mem_approx":true,"prov":"MEASURED","source":"_A512 local, 60 ckpts: run_A512_console.log:20880 (5.81 h)"},{"gpus":2,"s_per_step":0.559,"mem_gib":14,"mem_approx":true,"prov":"MEASURED","source":"_A512s1 HoreKa job 117181 (1,2,1,1): 3.23 h, 6.46 GPU-h"}]},"FD|A|1024":{"steps":42341,"steps_prov":"MEASURED","frames_gb":7.93,"ckpt_gb":45.3,"layouts":[{"gpus":4,"s_per_step":2.1,"mem_gib":75.5,"prov":"BENCHMARKED","source":"40-step bench HoreKa job 78397 (77,348 MiB), memory note only; x measured steps"},{"gpus":8,"s_per_step":1.314,"mem_gib":69,"prov":"MEASURED","source":"_A1024 HoreKa job 93951 (8 GPUs, 1 node): 15.46 h, 123.7 GPU-h; nvidia-smi 66-71 GiB (gpu_93951.csv); seed rerun 127497 (2 nodes) 1.295 s/step"}]},"FD|A|2048":{"steps":92826,"steps_prov":"MEASURED","frames_gb":31.7,"ckpt_gb":362.5,"layouts":[{"gpus":32,"s_per_step":2.777,"mem_gib":76,"mem_approx":true,"prov":"MEASURED","source":"_A2048 HoreKa legs 96655+96657 (8 nodes, 1,8,4,1): 71.6 h, 2,292 GPU-h (+780 lost to a failed leg); steps cgols_diag_A2048.log, wall from memory note cgols-a2048-plan / cgols_fvfd_synthesis.py:196"}]},"FV|A|128":{"steps":3820,"steps_prov":"MEASURED","frames_gb":0.03,"ckpt_gb":0.08,"layouts":[{"gpus":1,"s_per_step":0.0094,"mem_gib":0.62,"prov":"MEASURED","source":"_A128fvs1 local, no ckpts: cgols_logs/diagnostics/run_A128fvs1_console.log"}]},"FV|A|256":{"steps":7823,"steps_prov":"MEASURED","frames_gb":0.25,"ckpt_gb":0.6,"layouts":[{"gpus":1,"s_per_step":0.0254,"mem_gib":4.91,"prov":"MEASURED","source":"_A256fvs1 local, no ckpts: cgols_logs/diagnostics/run_A256fvs1_console.log"}]},"FV|A|512":{"steps":16281,"steps_prov":"MEASURED","frames_gb":1.98,"ckpt_gb":4.76,"layouts":[{"gpus":1,"s_per_step":0.219,"mem_gib":39,"mem_approx":true,"prov":"MEASURED","source":"_A512fvf32 local, 15 ckpts: run_A512fvf32_console.log:16332 (0.99 h)"}]},"FV|A|1024":{"steps":33359,"steps_prov":"MEASURED","frames_gb":7.93,"ckpt_gb":38.3,"layouts":[{"gpus":4,"s_per_step":0.523,"mem_gib":89.6,"prov":"MEASURED","source":"_A1024fv HoreKa job 106337 (1,2,2,1): 4.85 h, 19.4 GPU-h; reruns 112110/117180/127474/127475 within 1%; memory 91,768 MiB bench"}]},"FV|A|2048":{"steps":68952,"steps_prov":"MEASURED","frames_gb":31.7,"ckpt_gb":305.6,"layouts":[{"gpus":32,"s_per_step":0.572,"mem_gib":90,"mem_approx":true,"prov":"MEASURED","source":"_A2048fv HoreKa job 112293 (8 nodes): 10.95 h, 350 GPU-h; seed rerun 127485 11.21 h"}]},"FD|B|128":{"steps":2151,"steps_prov":"MEASURED","frames_gb":0.03,"ckpt_gb":0.09,"note":"KI02 + Pallas cooling: fewer steps than A128 (4,964) - the cooled wind is slower","layouts":[{"gpus":1,"s_per_step":0.0272,"mem_gib":0.66,"prov":"MEASURED","source":"_B128cost compgpu12 2026-12-05, Pallas cooling, no ckpts: 58.5 s / 2,151 steps; cgols_logs/run_B128cost_console.log, cgols_diag_B128cost.log"}]},"FD|B|256":{"steps":8534,"steps_prov":"MEASURED","frames_gb":0.25,"ckpt_gb":0.72,"note":"with Pallas cooling B costs the same per step as A (0.116 vs 0.112 s/step); production _B256 took 8,672 steps","layouts":[{"gpus":1,"s_per_step":0.1157,"mem_gib":4.8,"prov":"MEASURED","source":"_B256cost compgpu12 2026-12-05, Pallas cooling, no ckpts: 987.2 s / 8,534 steps; cgols_logs/run_B256cost_console.log"}]},"FD|B|512":{"steps":20052,"steps_prov":"MEASURED","frames_gb":1.98,"ckpt_gb":5.71,"layouts":[{"gpus":2,"s_per_step":2.38,"mem_gib":26.6,"prov":"MEASURED","source":"_B512 (KI02) HoreKa job 127150 (1,2,1,1): 13.23 h, 26.5 GPU-h (memory note only, no log in the repo); s/step rises from ~1.1 to 4-4.8 after 52.5 Myr; memory: Pallas-cooling smoke 27,258 MiB"},{"gpus":1,"s_per_step":1.03,"mem_gib":38,"mem_approx":true,"prov":"EXTRAPOLATED","source":"Pallas cooling: FD-A512 1-GPU (1.003 s/step) x B256cost/A256 per step (1.03); memory = B256cost x 8"},{"gpus":2,"s_per_step":0.576,"mem_gib":19,"mem_approx":true,"prov":"EXTRAPOLATED","source":"Pallas cooling: FD-A512 2-GPU (0.559 s/step, job 117181) x 1.03"}],"note":"the measured run (job 127150) used the slower non-Pallas cooling path; the Pallas-cooling layouts (production default since B1024) scale FD-A512 by the measured B256/A256 per-step ratio (1.03) and B/A step ratio"},"FD|B|1024":{"steps":41911,"steps_prov":"MEASURED","frames_gb":7.93,"ckpt_gb":45.6,"layouts":[{"gpus":4,"s_per_step":2.53,"mem_gib":116,"mem_approx":true,"prov":"MEASURED","source":"_B1024 (KI02, Pallas cooling) HoreKa job 130591: 29.5 h, ~118 GPU-h (memory note only); memory = 2 x the 8-GPU smoke"},{"gpus":8,"s_per_step":1.27,"mem_gib":57.8,"prov":"BENCHMARKED","source":"2-node smoke 134332 (1,309 steps to 6.2 Myr, early time only) x measured steps; 59,207 MiB compiled"}]},"FD|B|2048":{"steps":84000,"steps_prov":"EXTRAPOLATED","frames_gb":31.7,"ckpt_gb":365,"note":"steps = 2 x B1024; s/step = 2 x the 8-GPU B1024 smoke (same per-GPU load); B2048 jobs 134333/134334 queued","layouts":[{"gpus":32,"s_per_step":2.54,"mem_gib":116,"mem_approx":true,"prov":"EXTRAPOLATED","source":"memory note cgols-b2048"}]},"FD|C|128":{"steps":5650,"steps_prov":"EXTRAPOLATED","frames_gb":0.03,"ckpt_gb":0.09,"status":"not_recommended","note":"the 119 pc cluster complexes are < 3 cells at 128 (model C needs >= 256); scaled from FD-A128 x C/A (1.14 steps, 1.0 per step)","layouts":[{"gpus":1,"s_per_step":0.0198,"mem_gib":0.7,"mem_approx":true,"prov":"EXTRAPOLATED","source":"FD-A128 x C/A ratio"}]},"FD|C|256":{"steps":11547,"steps_prov":"MEASURED","frames_gb":0.25,"ckpt_gb":0.73,"layouts":[{"gpus":1,"s_per_step":0.179,"mem_gib":5,"mem_approx":true,"prov":"MEASURED","source":"_C256 local: steps cgols_diag_C256.log, wall 0.573 h from memory note cgols-model-c-todo"}]},"FD|C|512":{"steps":24179,"steps_prov":"MEASURED","frames_gb":1.98,"ckpt_gb":5.73,"layouts":[{"gpus":1,"s_per_step":0.914,"mem_gib":28,"mem_approx":true,"prov":"MEASURED","source":"_C512 local, 15 ckpts: run_C512_console.log:24280 (6.14 h)"}]},"FD|C|1024":{"steps":51737,"steps_prov":"MEASURED","frames_gb":7.93,"ckpt_gb":46.0,"layouts":[{"gpus":4,"s_per_step":2.48,"mem_gib":75.5,"prov":"BENCHMARKED","source":"HoreKa pre-test 133267 (77,307 MiB) x measured steps"},{"gpus":8,"s_per_step":1.339,"mem_gib":69,"mem_approx":true,"prov":"MEASURED","source":"_C1024 HoreKa job 112298 (8 GPUs, 1 node): 19.24 h, 153.9 GPU-h; N=1000 local-kernel variant 1.338 s/step"}]},"FD|C|2048":{"steps":113400,"steps_prov":"EXTRAPOLATED","frames_gb":31.7,"ckpt_gb":365,"note":"steps = C1024 x (A2048/A1024); s/step = A2048 x (C1024/A1024 per step); C2048 jobs 134238-40 queued","layouts":[{"gpus":32,"s_per_step":2.83,"mem_gib":76,"mem_approx":true,"prov":"EXTRAPOLATED","source":"scaled from A2048 and C1024"}]},"FV|B|128":{"steps":6899,"steps_prov":"EXTRAPOLATED","frames_gb":0.03,"ckpt_gb":0.08,"status":"fails","note":"FV + KI02 cooling CRASHED in the costbench test: dt collapsed to zero at 47 Myr after 4,351 steps (runaway temperature / velocity in the disk, min P at the FV floor). Steps to 75 Myr = steps to the crash scaled linearly - meaningless until FV-B is fixed","layouts":[{"gpus":1,"s_per_step":0.0109,"mem_gib":0.62,"prov":"MEASURED","source":"_B128fvcost compgpu12 2026-12-05 (Pallas cooling): 47.4 s / 4,351 steps to 47 Myr; cgols_logs/run_B128fvcost_console.log"}]},"FV|B|256":{"steps":25996,"steps_prov":"EXTRAPOLATED","frames_gb":0.25,"ckpt_gb":0.6,"status":"fails","note":"FV + KI02 cooling CRASHED in the costbench test: dt collapsed to zero at 45 Myr after 15,632 steps (runaway temperature / velocity in the disk, min P at the FV floor). Steps to 75 Myr = steps to the crash scaled linearly - meaningless until FV-B is fixed","layouts":[{"gpus":1,"s_per_step":0.0325,"mem_gib":4.91,"prov":"MEASURED","source":"_B256fvcost compgpu12 2026-12-05 (Pallas cooling): 507.3 s / 15,632 steps to 45 Myr; cgols_logs/run_B256fvcost_console.log"}]},"FV|B|512":{"steps":15670,"steps_prov":"EXTRAPOLATED","frames_gb":1.98,"ckpt_gb":4.8,"status":"fails","note":"never run: FV + cooling crashed at 128 and 256 (45-47 Myr); placeholder = FV-A x FD (B/A) ratios","layouts":[{"gpus":1,"s_per_step":0.33,"mem_gib":40,"mem_approx":true,"prov":"EXTRAPOLATED","source":"placeholder (FV-A x FD B/A ratios); FV-B never ran this far - it crashed at 128/256"}]},"FV|B|1024":{"steps":33020,"steps_prov":"EXTRAPOLATED","frames_gb":7.93,"ckpt_gb":38.3,"status":"fails","note":"never run: FV + cooling crashed at 128 and 256 (45-47 Myr); placeholder = FV-A x FD (B/A) ratios","layouts":[{"gpus":4,"s_per_step":0.63,"mem_gib":90,"mem_approx":true,"prov":"EXTRAPOLATED","source":"placeholder (FV-A x FD B/A ratios); FV-B never ran this far - it crashed at 128/256"}]},"FV|B|2048":{"steps":68260,"steps_prov":"EXTRAPOLATED","frames_gb":31.7,"ckpt_gb":305.6,"status":"fails","note":"never run: FV + cooling crashed at 128 and 256 (45-47 Myr); placeholder = FV-A x FD (B/A) ratios","layouts":[{"gpus":32,"s_per_step":0.69,"mem_gib":90,"mem_approx":true,"prov":"EXTRAPOLATED","source":"placeholder (FV-A x FD B/A ratios); FV-B never ran this far - it crashed at 128/256"}]},"FV|C|128":{"steps":4350,"steps_prov":"EXTRAPOLATED","frames_gb":0.03,"ckpt_gb":0.08,"status":"not_recommended","note":"never run with FV; FV-A x FD (C/A) ratios (1.14 steps, 1.0 per step); complexes unresolved at 128","layouts":[{"gpus":1,"s_per_step":0.0094,"mem_gib":0.7,"mem_approx":true,"prov":"EXTRAPOLATED","source":"FV-A128 x C/A"}]},"FV|C|256":{"steps":8760,"steps_prov":"EXTRAPOLATED","frames_gb":0.25,"ckpt_gb":0.6,"status":"never_run","note":"never run with FV; FV-A x FD (C/A) ratios at 256 (1.12 steps, 1.31 per step)","layouts":[{"gpus":1,"s_per_step":0.0333,"mem_gib":5,"mem_approx":true,"prov":"EXTRAPOLATED","source":"FV-A256 x C/A"}]},"FV|C|512":{"steps":18890,"steps_prov":"EXTRAPOLATED","frames_gb":1.98,"ckpt_gb":4.8,"status":"never_run","note":"never run with FV; FV-A x FD (C/A) ratios at 512 (1.16 steps, 1.0 per step)","layouts":[{"gpus":1,"s_per_step":0.219,"mem_gib":40,"mem_approx":true,"prov":"EXTRAPOLATED","source":"FV-A512 x C/A"}]},"FV|C|1024":{"steps":40700,"steps_prov":"EXTRAPOLATED","frames_gb":7.93,"ckpt_gb":38.3,"status":"never_run","note":"never run with FV; FV-A x FD (C/A) ratios at 1024 (1.22 steps, 1.02 per step)","layouts":[{"gpus":4,"s_per_step":0.533,"mem_gib":90,"mem_approx":true,"prov":"EXTRAPOLATED","source":"FV-A1024 x C/A"}]},"FV|C|2048":{"steps":84100,"steps_prov":"EXTRAPOLATED","frames_gb":31.7,"ckpt_gb":305.6,"status":"never_run","note":"never run with FV; FV-A x FD (C/A) ratios at 1024","layouts":[{"gpus":32,"s_per_step":0.583,"mem_gib":90,"mem_approx":true,"prov":"EXTRAPOLATED","source":"FV-A2048 x C/A"}]}}}/*COST_DATA_END*/;
+const DATA = /*COST_DATA_BEGIN*/{"meta":{"title":"CGOLS run cost table (H200)","updated":"2026-12-05","description":"Time and cost of one CGOLS run (box N^2 x 2N, to 75 Myr) per scheme, model and resolution on NVIDIA H200 (HoreKa gpu-h200 and compgpu12). Single source of truth for cgols_cost_calc.py (CLI + markdown table) and cgols_cost_calculator.html (embedded copy, rebuilt by `python cgols_cost_calc.py build`).","provenance_flags":{"MEASURED":"full run to 75 Myr; s/step = time_integration wall (incl. JIT compile + frame/checkpoint I/O) / number of steps","BENCHMARKED":"short fixed-step benchmark (or smoke run) x a measured step count","EXTRAPOLATED":"scaling law from neighbouring measurements; see the note"},"conventions":{"s_per_step":"effective seconds per step of the whole run on the layout's GPUs (wall / steps)","mem_gib":"per-GPU memory in GiB (compiled report or nvidia-smi); 'approx' when scaled from another size","frames_gb":"61 frames (in-run frames/maps) per run, decimal GB","ckpt_gb":"one Orbax checkpoint, decimal GB (a run writes 60 if all are kept)","end_time":"75 Myr = code time 7.670341","gpu_type":"layouts without gpu_type are H200; the calculator only uses layouts of the chosen platform's GPU type"},"steps_profile":{"doc":"fraction of the 75-Myr step count reached at t = 0, 5, ..., 75 Myr (from one full run per family; the families agree to a few %)","myr":[0,5,10,15,20,25,30,35,40,45,50,55,60,65,70,75],"FD-A":{"from":"cgols_diag_A1024.log","frac":[0.0,0.0103,0.0748,0.1343,0.1937,0.2504,0.3071,0.3659,0.423,0.4832,0.5677,0.6541,0.7401,0.827,0.9135,1.0]},"FV-A":{"from":"cgols_diag_A1024fv.log","frac":[0.0,0.0103,0.0967,0.1615,0.2173,0.2713,0.3252,0.3791,0.434,0.4913,0.5719,0.6573,0.7423,0.8282,0.9124,1.0]},"FD-B":{"from":"cgols_diag_B256.log","frac":[0.0,0.0121,0.0808,0.143,0.2092,0.2746,0.3409,0.4084,0.4737,0.5409,0.6197,0.6993,0.7787,0.8537,0.9275,1.0]},"FD-C":{"from":"cgols_diag_C512.log","frac":[0.0,0.0089,0.0672,0.1281,0.1857,0.2426,0.3006,0.3618,0.4214,0.4834,0.5655,0.6487,0.7354,0.8234,0.9111,1.0]},"fallback":{"FV-B":"FD-B","FV-C":"FV-A","FD-Achem":"FD-A"},"caveat":"model B's late steps are slower (B512 rose from ~1.1 to 4-4.8 s/step after 52.5 Myr), so for B an early end time is cheaper than the step fraction suggests is NOT guaranteed - the estimate scales steps only"},"platforms":{"horeka":{"label":"HoreKa gpu-h200 (Ruby)","gpus_per_node":4,"max_job_h":48,"queue_wait_days":[1,2],"restart_overhead_h":0.1,"gpu_type":"H200","usable_gib":130},"horeka_b200":{"label":"HoreKa B200 (Jade)","gpu_type":"B200","usable_gib":172,"gpus_per_node":4,"max_job_h":48,"queue_wait_days":[0,1],"restart_overhead_h":0.1,"note":"aarch64 nodes; CGOLS untested on B200 (jax 0.9.2 envs) - no layouts until measured; queue wait is a guess from 12-05 (starts within ~1 h)"},"compgpu12":{"label":"compgpu12 (local, shared)","gpus_per_node":8,"max_job_h":null,"queue_wait_days":[0,0],"restart_overhead_h":0,"note":"shared machine: only fully free GPUs; nothing is guaranteed","gpu_type":"H200","usable_gib":130}},"packing":{"doc":"aggregate throughput when k independent runs share one H200 (batch speed-up vs one after another), by resolution. Bench mode (fixed steps, no I/O), each copy incl. its own IC build + compile; costbench 2026-12-05 on compgpu12 GPU 3.","prov":"BENCHMARKED","factor":{"128":{"4":1.45},"256":{"2":1.19,"4":1.18}},"source":"FD-A128 x4: 212.7 s vs 76.9 s alone (3000 steps); FV-A256 x4: 402.1 s vs 118.8 s (3000 steps); FD-A256 x2: 334.3 s vs 198.3 s (1000 steps); log ~/.gpuq/costbench/logs/050_throughput.log, per-copy logs cgols_logs/diagnostics/costbench_tp*","gpu_type":"H200"}},"cells":{"FD|A|128":{"steps":4964,"steps_prov":"MEASURED","frames_gb":0.03,"ckpt_gb":0.09,"layouts":[{"gpus":1,"s_per_step":0.0198,"mem_gib":0.66,"prov":"MEASURED","source":"_A128s1 local, no ckpts: cgols_logs/diagnostics/run_A128s1_console.log (s2, s3 identical)"}]},"FD|A|256":{"steps":10306,"steps_prov":"MEASURED","frames_gb":0.25,"ckpt_gb":0.71,"layouts":[{"gpus":1,"s_per_step":0.112,"mem_gib":4.79,"prov":"MEASURED","source":"_A256s1 local, no ckpts: cgols_logs/diagnostics/run_A256s1_console.log; steps from _A256 (run_A256_console.log)"}]},"FD|A|512":{"steps":20831,"steps_prov":"MEASURED","frames_gb":1.98,"ckpt_gb":5.63,"layouts":[{"gpus":1,"s_per_step":1.003,"mem_gib":27,"mem_approx":true,"prov":"MEASURED","source":"_A512 local, 60 ckpts: run_A512_console.log:20880 (5.81 h)"},{"gpus":2,"s_per_step":0.559,"mem_gib":14,"mem_approx":true,"prov":"MEASURED","source":"_A512s1 HoreKa job 117181 (1,2,1,1): 3.23 h, 6.46 GPU-h"}]},"FD|A|1024":{"steps":42341,"steps_prov":"MEASURED","frames_gb":7.93,"ckpt_gb":45.3,"layouts":[{"gpus":4,"s_per_step":2.1,"mem_gib":75.5,"prov":"BENCHMARKED","source":"40-step bench HoreKa job 78397 (77,348 MiB), memory note only; x measured steps"},{"gpus":8,"s_per_step":1.314,"mem_gib":69,"prov":"MEASURED","source":"_A1024 HoreKa job 93951 (8 GPUs, 1 node): 15.46 h, 123.7 GPU-h; nvidia-smi 66-71 GiB (gpu_93951.csv); seed rerun 127497 (2 nodes) 1.295 s/step"}]},"FD|A|2048":{"steps":92826,"steps_prov":"MEASURED","frames_gb":31.7,"ckpt_gb":362.5,"layouts":[{"gpus":32,"s_per_step":2.777,"mem_gib":76,"mem_approx":true,"prov":"MEASURED","source":"_A2048 HoreKa legs 96655+96657 (8 nodes, 1,8,4,1): 71.6 h, 2,292 GPU-h (+780 lost to a failed leg); steps cgols_diag_A2048.log, wall from memory note cgols-a2048-plan / cgols_fvfd_synthesis.py:196"}]},"FV|A|128":{"steps":3820,"steps_prov":"MEASURED","frames_gb":0.03,"ckpt_gb":0.08,"layouts":[{"gpus":1,"s_per_step":0.0094,"mem_gib":0.62,"prov":"MEASURED","source":"_A128fvs1 local, no ckpts: cgols_logs/diagnostics/run_A128fvs1_console.log"}]},"FV|A|256":{"steps":7823,"steps_prov":"MEASURED","frames_gb":0.25,"ckpt_gb":0.6,"layouts":[{"gpus":1,"s_per_step":0.0254,"mem_gib":4.91,"prov":"MEASURED","source":"_A256fvs1 local, no ckpts: cgols_logs/diagnostics/run_A256fvs1_console.log"}]},"FV|A|512":{"steps":16281,"steps_prov":"MEASURED","frames_gb":1.98,"ckpt_gb":4.76,"layouts":[{"gpus":1,"s_per_step":0.219,"mem_gib":39,"mem_approx":true,"prov":"MEASURED","source":"_A512fvf32 local, 15 ckpts: run_A512fvf32_console.log:16332 (0.99 h)"}]},"FV|A|1024":{"steps":33359,"steps_prov":"MEASURED","frames_gb":7.93,"ckpt_gb":38.3,"layouts":[{"gpus":4,"s_per_step":0.523,"mem_gib":89.6,"prov":"MEASURED","source":"_A1024fv HoreKa job 106337 (1,2,2,1): 4.85 h, 19.4 GPU-h; reruns 112110/117180/127474/127475 within 1%; memory 91,768 MiB bench"}]},"FV|A|2048":{"steps":68952,"steps_prov":"MEASURED","frames_gb":31.7,"ckpt_gb":305.6,"layouts":[{"gpus":32,"s_per_step":0.572,"mem_gib":90,"mem_approx":true,"prov":"MEASURED","source":"_A2048fv HoreKa job 112293 (8 nodes): 10.95 h, 350 GPU-h; seed rerun 127485 11.21 h"}]},"FD|B|128":{"steps":2151,"steps_prov":"MEASURED","frames_gb":0.03,"ckpt_gb":0.09,"note":"KI02 + Pallas cooling: fewer steps than A128 (4,964) - the cooled wind is slower","layouts":[{"gpus":1,"s_per_step":0.0272,"mem_gib":0.66,"prov":"MEASURED","source":"_B128cost compgpu12 2026-12-05, Pallas cooling, no ckpts: 58.5 s / 2,151 steps; cgols_logs/run_B128cost_console.log, cgols_diag_B128cost.log"}]},"FD|B|256":{"steps":8534,"steps_prov":"MEASURED","frames_gb":0.25,"ckpt_gb":0.72,"note":"with Pallas cooling B costs the same per step as A (0.116 vs 0.112 s/step); production _B256 took 8,672 steps","layouts":[{"gpus":1,"s_per_step":0.1157,"mem_gib":4.8,"prov":"MEASURED","source":"_B256cost compgpu12 2026-12-05, Pallas cooling, no ckpts: 987.2 s / 8,534 steps; cgols_logs/run_B256cost_console.log"},{"gpus":1,"gpu_type":"B200","s_per_step":0.07584,"mem_gib":5.1,"mem_approx":false,"prov":"MEASURED","source":"_B256b200t1 horeka_b200 jobs [143854] (20abca6 (astronomix-bseries-b200 copy)), 647.2 s / 8,534 steps; record incoming/ingested/2026-12-05_B256b200t1_job143854.json"}]},"FD|B|512":{"steps":20052,"steps_prov":"MEASURED","frames_gb":1.98,"ckpt_gb":5.71,"layouts":[{"gpus":2,"s_per_step":2.38,"mem_gib":26.6,"prov":"MEASURED","source":"_B512 (KI02) HoreKa job 127150 (1,2,1,1): 13.23 h, 26.5 GPU-h (memory note only, no log in the repo); s/step rises from ~1.1 to 4-4.8 after 52.5 Myr; memory: Pallas-cooling smoke 27,258 MiB"},{"gpus":1,"s_per_step":1.03,"mem_gib":38,"mem_approx":true,"prov":"EXTRAPOLATED","source":"Pallas cooling: FD-A512 1-GPU (1.003 s/step) x B256cost/A256 per step (1.03); memory = B256cost x 8"},{"gpus":2,"s_per_step":0.576,"mem_gib":19,"mem_approx":true,"prov":"EXTRAPOLATED","source":"Pallas cooling: FD-A512 2-GPU (0.559 s/step, job 117181) x 1.03"}],"note":"the measured run (job 127150) used the slower non-Pallas cooling path; the Pallas-cooling layouts (production default since B1024) scale FD-A512 by the measured B256/A256 per-step ratio (1.03) and B/A step ratio"},"FD|B|1024":{"steps":41911,"steps_prov":"MEASURED","frames_gb":7.93,"ckpt_gb":45.6,"layouts":[{"gpus":4,"s_per_step":2.53,"mem_gib":116,"mem_approx":true,"prov":"MEASURED","source":"_B1024 (KI02, Pallas cooling) HoreKa job 130591: 29.5 h, ~118 GPU-h (memory note only); memory = 2 x the 8-GPU smoke"},{"gpus":8,"s_per_step":1.27,"mem_gib":57.8,"prov":"BENCHMARKED","source":"2-node smoke 134332 (1,309 steps to 6.2 Myr, early time only) x measured steps; 59,207 MiB compiled"}]},"FD|B|2048":{"steps":84000,"steps_prov":"EXTRAPOLATED","frames_gb":31.7,"ckpt_gb":365,"note":"steps = 2 x B1024; s/step = 2 x the 8-GPU B1024 smoke (same per-GPU load); B2048 jobs 134333/134334 queued","layouts":[{"gpus":32,"s_per_step":2.54,"mem_gib":116,"mem_approx":true,"prov":"EXTRAPOLATED","source":"memory note cgols-b2048"}]},"FD|C|128":{"steps":5650,"steps_prov":"EXTRAPOLATED","frames_gb":0.03,"ckpt_gb":0.09,"status":"not_recommended","note":"the 119 pc cluster complexes are < 3 cells at 128 (model C needs >= 256); scaled from FD-A128 x C/A (1.14 steps, 1.0 per step)","layouts":[{"gpus":1,"s_per_step":0.0198,"mem_gib":0.7,"mem_approx":true,"prov":"EXTRAPOLATED","source":"FD-A128 x C/A ratio"}]},"FD|C|256":{"steps":11547,"steps_prov":"MEASURED","frames_gb":0.25,"ckpt_gb":0.73,"layouts":[{"gpus":1,"s_per_step":0.179,"mem_gib":5,"mem_approx":true,"prov":"MEASURED","source":"_C256 local: steps cgols_diag_C256.log, wall 0.573 h from memory note cgols-model-c-todo"}]},"FD|C|512":{"steps":24179,"steps_prov":"MEASURED","frames_gb":1.98,"ckpt_gb":5.73,"layouts":[{"gpus":1,"s_per_step":0.914,"mem_gib":28,"mem_approx":true,"prov":"MEASURED","source":"_C512 local, 15 ckpts: run_C512_console.log:24280 (6.14 h)"}]},"FD|C|1024":{"steps":51737,"steps_prov":"MEASURED","frames_gb":7.93,"ckpt_gb":46.0,"layouts":[{"gpus":4,"s_per_step":2.48,"mem_gib":75.5,"prov":"BENCHMARKED","source":"HoreKa pre-test 133267 (77,307 MiB) x measured steps"},{"gpus":8,"s_per_step":1.339,"mem_gib":69,"mem_approx":true,"prov":"MEASURED","source":"_C1024 HoreKa job 112298 (8 GPUs, 1 node): 19.24 h, 153.9 GPU-h; N=1000 local-kernel variant 1.338 s/step"}]},"FD|C|2048":{"steps":113400,"steps_prov":"EXTRAPOLATED","frames_gb":31.7,"ckpt_gb":365,"note":"steps = C1024 x (A2048/A1024); s/step = A2048 x (C1024/A1024 per step); C2048 jobs 134238-40 queued","layouts":[{"gpus":32,"s_per_step":2.83,"mem_gib":76,"mem_approx":true,"prov":"EXTRAPOLATED","source":"scaled from A2048 and C1024"}]},"FV|B|128":{"steps":6899,"steps_prov":"EXTRAPOLATED","frames_gb":0.03,"ckpt_gb":0.08,"status":"fails","note":"FV + KI02 cooling CRASHED in the costbench test: dt collapsed to zero at 47 Myr after 4,351 steps (runaway temperature / velocity in the disk, min P at the FV floor). Steps to 75 Myr = steps to the crash scaled linearly - meaningless until FV-B is fixed","layouts":[{"gpus":1,"s_per_step":0.0109,"mem_gib":0.62,"prov":"MEASURED","source":"_B128fvcost compgpu12 2026-12-05 (Pallas cooling): 47.4 s / 4,351 steps to 47 Myr; cgols_logs/run_B128fvcost_console.log"}]},"FV|B|256":{"steps":25996,"steps_prov":"EXTRAPOLATED","frames_gb":0.25,"ckpt_gb":0.6,"status":"fails","note":"FV + KI02 cooling CRASHED in the costbench test: dt collapsed to zero at 45 Myr after 15,632 steps (runaway temperature / velocity in the disk, min P at the FV floor). Steps to 75 Myr = steps to the crash scaled linearly - meaningless until FV-B is fixed","layouts":[{"gpus":1,"s_per_step":0.0325,"mem_gib":4.91,"prov":"MEASURED","source":"_B256fvcost compgpu12 2026-12-05 (Pallas cooling): 507.3 s / 15,632 steps to 45 Myr; cgols_logs/run_B256fvcost_console.log"}]},"FV|B|512":{"steps":15670,"steps_prov":"EXTRAPOLATED","frames_gb":1.98,"ckpt_gb":4.8,"status":"fails","note":"never run: FV + cooling crashed at 128 and 256 (45-47 Myr); placeholder = FV-A x FD (B/A) ratios","layouts":[{"gpus":1,"s_per_step":0.33,"mem_gib":40,"mem_approx":true,"prov":"EXTRAPOLATED","source":"placeholder (FV-A x FD B/A ratios); FV-B never ran this far - it crashed at 128/256"}]},"FV|B|1024":{"steps":33020,"steps_prov":"EXTRAPOLATED","frames_gb":7.93,"ckpt_gb":38.3,"status":"fails","note":"never run: FV + cooling crashed at 128 and 256 (45-47 Myr); placeholder = FV-A x FD (B/A) ratios","layouts":[{"gpus":4,"s_per_step":0.63,"mem_gib":90,"mem_approx":true,"prov":"EXTRAPOLATED","source":"placeholder (FV-A x FD B/A ratios); FV-B never ran this far - it crashed at 128/256"}]},"FV|B|2048":{"steps":68260,"steps_prov":"EXTRAPOLATED","frames_gb":31.7,"ckpt_gb":305.6,"status":"fails","note":"never run: FV + cooling crashed at 128 and 256 (45-47 Myr); placeholder = FV-A x FD (B/A) ratios","layouts":[{"gpus":32,"s_per_step":0.69,"mem_gib":90,"mem_approx":true,"prov":"EXTRAPOLATED","source":"placeholder (FV-A x FD B/A ratios); FV-B never ran this far - it crashed at 128/256"}]},"FV|C|128":{"steps":4350,"steps_prov":"EXTRAPOLATED","frames_gb":0.03,"ckpt_gb":0.08,"status":"not_recommended","note":"never run with FV; FV-A x FD (C/A) ratios (1.14 steps, 1.0 per step); complexes unresolved at 128","layouts":[{"gpus":1,"s_per_step":0.0094,"mem_gib":0.7,"mem_approx":true,"prov":"EXTRAPOLATED","source":"FV-A128 x C/A"}]},"FV|C|256":{"steps":8760,"steps_prov":"EXTRAPOLATED","frames_gb":0.25,"ckpt_gb":0.6,"status":"never_run","note":"never run with FV; FV-A x FD (C/A) ratios at 256 (1.12 steps, 1.31 per step)","layouts":[{"gpus":1,"s_per_step":0.0333,"mem_gib":5,"mem_approx":true,"prov":"EXTRAPOLATED","source":"FV-A256 x C/A"}]},"FV|C|512":{"steps":18890,"steps_prov":"EXTRAPOLATED","frames_gb":1.98,"ckpt_gb":4.8,"status":"never_run","note":"never run with FV; FV-A x FD (C/A) ratios at 512 (1.16 steps, 1.0 per step)","layouts":[{"gpus":1,"s_per_step":0.219,"mem_gib":40,"mem_approx":true,"prov":"EXTRAPOLATED","source":"FV-A512 x C/A"}]},"FV|C|1024":{"steps":40700,"steps_prov":"EXTRAPOLATED","frames_gb":7.93,"ckpt_gb":38.3,"status":"never_run","note":"never run with FV; FV-A x FD (C/A) ratios at 1024 (1.22 steps, 1.02 per step)","layouts":[{"gpus":4,"s_per_step":0.533,"mem_gib":90,"mem_approx":true,"prov":"EXTRAPOLATED","source":"FV-A1024 x C/A"}]},"FV|C|2048":{"steps":84100,"steps_prov":"EXTRAPOLATED","frames_gb":31.7,"ckpt_gb":305.6,"status":"never_run","note":"never run with FV; FV-A x FD (C/A) ratios at 1024","layouts":[{"gpus":32,"s_per_step":0.583,"mem_gib":90,"mem_approx":true,"prov":"EXTRAPOLATED","source":"FV-A2048 x C/A"}]},"FD|Achem|256":{"steps":8156,"steps_prov":"MEASURED","frames_gb":1.28,"ckpt_gb":5.41,"note":"model A hydro + KROME chemistry (react_galaxy_ism_plus_cr_fuv_savin, radiation field per cell), fp64; only this resolution measured","layouts":[{"gpus":1,"gpu_type":"H200","s_per_step":5.75462,"mem_gib":57.2,"mem_approx":true,"prov":"MEASURED","source":"_chem256fuv_v3 compgpu12 jobs - (6bbf78f), 46,934.7 s / 8,156 steps; record incoming/ingested/2026-12-05_chem256fuv_v3.json; memory = 48,300 MiB compiled (5-step bench of the same code, per the record's note) + ~10 GiB Warp buffers outside XLA; GPU sharing after the start not checked"}]}}}/*COST_DATA_END*/;
 
 const $ = id => document.getElementById(id);
 const fmtH = h => h == null ? "–" : h < 1 / 60 ? `${Math.round(h * 3600)} s` : h < 1 ? `${Math.round(h * 60)} min` : h < 48 ? `${h.toFixed(1)} h` : `${(h / 24).toFixed(1)} d`;
@@ -120,7 +155,7 @@ function estimate(scheme, model, res, runs, gpus, platform, end, gpr) {
   const wall = steps * lay.s_per_step / 3600, gpuH = wall * lay.gpus;
   let slots = Math.max(Math.floor(gpus / lay.gpus), 0), pack = 1, eff = 1, runWall = wall;
   const pf = (meta.packing.gpu_type || "H200") === gt ? (meta.packing.factor[String(res)] || {}) : {};
-  if (lay.gpus === 1 && runs > 1) {
+  if (lay.gpus === 1 && runs > slots && !model.includes("chem")) {
     const fits = Object.entries(pf).map(([k, f]) => [f, +k]).filter(([f, k]) => k * lay.mem_gib <= 0.9 * usable);
     if (fits.length) { [eff, pack] = fits.reduce((a, b) => (b[0] > a[0] || (b[0] === a[0] && b[1] > a[1])) ? b : a); slots *= pack; runWall = wall * pack / eff; }
   }
@@ -180,23 +215,24 @@ function render() {
   $("availhint").textContent = $("unit").value === "nodes" ? `= ${gpus} ${gt}` : `= ${+(gpus / gpn).toFixed(2)} node(s) of ${gpn}`;
   const end = Math.min(75, Math.max(1, +$("end").value || 75)), gpr = +$("gpr").value || null;
   const x = estimate(s, m, r, runs, gpus, plat, end, gpr);
+  const hasQueue = !!DATA.meta.platforms[plat].max_job_h;
   let h = "";
   const provLine = Object.entries(x.prov).map(([k, v]) => `${k} ${flag(v)}`).join(" · ");
   if (x.errors.length) h += `<div class="msg err">${x.errors.join("<br>")}</div>`;
   if (x.lay) {
     const L = x.lay;
     if (!x.errors.length)
-      h += `<p class="headline">${num(runs, 0)} × ${s} model ${m} at ${r}³ to ${end} Myr: <b>${num(x.batchGpuH, x.batchGpuH < 10 ? 1 : 0)} GPU-h</b>, ` +
-           `<b>${fmtH(x.best)}</b> best case` + (plat === "horeka" ? `, <b>${fmtH(x.queue[0])}–${fmtH(x.queue[1])}</b> with queue waits` : "") + `.</p>`;
+      h += `<p class="headline">${num(runs, 0)} × ${s} model ${MODEL_LABEL[m]} at ${r}³ to ${end} Myr: <b>${num(x.batchGpuH, x.batchGpuH < 10 ? 1 : 0)} GPU-h</b>, ` +
+           `<b>${fmtH(x.best)}</b> best case` + (hasQueue ? `, <b>${fmtH(x.queue[0])}–${fmtH(x.queue[1])}</b> with queue waits` : "") + `.</p>`;
     else h += `<p class="headline">One run would need ${L.gpus} ${gt} for ${fmtH(x.runWall)} (${num(x.gpuH, 1)} GPU-h).</p>`;
     const tiles = [
       ["GPU-h, whole batch", num(x.batchGpuH, x.batchGpuH < 10 ? 2 : 0), `${x.gpuH.toPrecision(3)} per run · ${x.perMyr.toPrecision(3)} per Myr`],
-      ["Wall time, best case", fmtH(x.best), plat === "horeka" ? "jobs start back to back, no queue" : "free GPUs assumed"],
-      ["Wall with queue", plat === "horeka" ? `${fmtH(x.queue[0])} – ${fmtH(x.queue[1])}` : "–", plat === "horeka" ? `1–2 d wait × ${x.waves} job(s) in a row` : "no queue locally"],
+      ["Wall time, best case", fmtH(x.best), hasQueue ? "jobs start back to back, no queue" : "free GPUs assumed"],
+      ["Wall with queue", hasQueue ? `${fmtH(x.queue[0])} – ${fmtH(x.queue[1])}` : "–", hasQueue ? `${DATA.meta.platforms[plat].queue_wait_days.join("–")} d wait × ${x.waves} job(s) in a row` : "no queue locally"],
       ["Per run", fmtH(x.runWall), `${num(x.steps, 0)} steps × ${L.s_per_step} s/step`],
       ["GPUs per run", L.gpus + (L.gpus >= DATA.meta.platforms[plat].gpus_per_node ? ` (${L.gpus / DATA.meta.platforms[plat].gpus_per_node} node${L.gpus > DATA.meta.platforms[plat].gpus_per_node ? "s" : ""})` : ""), `${Math.round(L.mem_gib)} GiB/GPU${L.mem_approx ? " (approx.)" : ""} · ${x.slots} run(s) at once`],
     ];
-    if (plat === "horeka") tiles.push(["48 h jobs", num(x.jobs, 0),
+    if (hasQueue) tiles.push(["48 h jobs", num(x.jobs, 0),
       x.runsPerJob >= 1 ? `${num(x.runsPerJob, 0)} run(s) per job, ~${fmtH(x.jobH)} each` : `each run = ${x.legs} restart legs of ~${fmtH(x.jobH)}`]);
     tiles.push(["Storage", tb(x.framesTB), `frames only · +all 60 checkpoints: ${tb(x.ckptsTB)}`]);
     if (!x.errors.length) h += `<div class="grid">${tiles.map(([k, v, d]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`).join("")}</div>`;
@@ -205,7 +241,150 @@ function render() {
   if (x.warnings.length) h += `<div class="msg warn"><ul>${x.warnings.map(w => `<li>${w}</li>`).join("")}</ul></div>`;
   $("out").innerHTML = h;
   renderTable(`${s}|${m}|${r}`);
+  renderPins();
+  renderChart();
 }
+
+// ---------- comparison: pinned setups ----------
+const MODEL_LABEL = { A: "A", B: "B", C: "C", Achem: "A + chem" };
+const R3 = ["MEASURED", "BENCHMARKED", "EXTRAPOLATED"];
+const worst = (...ps) => R3[Math.max(...ps.map(p => R3.indexOf(p)))];
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage blocked: keep in memory */ } },
+};
+let pins = store.get("cgolsCostPins", []);
+const IN = ["model", "scheme", "res", "platform", "runs", "avail", "unit", "gpr", "end"];
+function readInputs() { return Object.fromEntries(IN.map(k => [k, $(k).value])); }
+function evalSetup(p) {
+  const P = DATA.meta.platforms[p.platform], n = Math.max(1, +p.avail || 1);
+  const gpus = p.unit === "nodes" ? n * P.gpus_per_node : n, runs = Math.max(1, +p.runs || 1);
+  const end = Math.min(75, Math.max(1, +p.end || 75));
+  return { x: estimate(p.scheme, p.model, +p.res, runs, gpus, p.platform, end, +p.gpr || null), gpus, runs, end, P };
+}
+function renderPins() {
+  if (!pins.length) { $("pins").innerHTML = '<p class="hint">No setups yet: choose inputs above and press “Add current setup”.</p>'; return; }
+  const rows = pins.map(p => ({ p, ...evalSetup(p) }));
+  const ok = rows.filter(r => !r.x.errors.length && r.x.lay);
+  const minG = Math.min(...ok.map(r => r.x.batchGpuH)), minW = Math.min(...ok.map(r => r.x.best));
+  const cls = (v, m) => ok.length > 1 && Math.abs(v - m) < 1e-9 * Math.max(1, m) ? ' class="min"' : "";
+  const body = rows.map((r, i) => {
+    const { p, x } = r, L = x.lay;
+    const setup = `${r.runs} × ${p.scheme} ${MODEL_LABEL[p.model]} ${p.res}³ → ${r.end} Myr`;
+    const hw = `${r.gpus} ${r.P.gpu_type} (${p.platform === "compgpu12" ? "local" : "HoreKa"})`;
+    if (!L || x.errors.length) return `<tr><td class="setup" data-i="${i}">${setup}</td><td>${hw}</td><td colspan="6" style="text-align:left;color:var(--err)">${x.errors.join(" ")}</td><td><button data-del="${i}" title="remove">✕</button></td></tr>`;
+    const q = r.P.max_job_h ? `${fmtH(x.queue[0])}–${fmtH(x.queue[1])}` : "–";
+    return `<tr><td class="setup" data-i="${i}">${setup}</td><td>${hw}</td><td>${L.gpus}</td><td>${fmtH(x.runWall)} · ${x.gpuH.toPrecision(3)}</td>` +
+      `<td${cls(x.batchGpuH, minG)}>${num(x.batchGpuH, x.batchGpuH < 10 ? 2 : 0)}</td><td${cls(x.best, minW)}>${fmtH(x.best)}</td><td>${q}</td>` +
+      `<td>${flag(worst(...Object.values(x.prov)))}${x.cell.status ? " " + x.cell.status.replace("_", " ") : ""}</td><td><button data-del="${i}" title="remove">✕</button></td></tr>`;
+  }).join("");
+  $("pins").innerHTML = `<table><tr><th>setup</th><th>hardware</th><th>GPUs/run</th><th>per run: wall · GPU-h</th><th>batch GPU-h</th><th>best wall</th><th>with queue</th><th>worst flag</th><th></th></tr>${body}</table>` +
+    (ok.length > 1 ? '<p class="hint">Bold = lowest GPU-h / shortest wall among the setups.</p>' : "");
+}
+$("pins").addEventListener("click", e => {
+  const d = e.target.closest("[data-del]"), l = e.target.closest("[data-i]");
+  if (d) { pins.splice(+d.dataset.del, 1); store.set("cgolsCostPins", pins); renderPins(); }
+  else if (l) { const p = pins[+l.dataset.i]; for (const k of IN) if (k !== "gpr") $(k).value = p[k]; fillLayouts(); $("gpr").value = p.gpr; render(); }
+});
+$("pin").addEventListener("click", () => { pins.push(readInputs()); store.set("cgolsCostPins", pins); renderPins(); });
+$("clearpins").addEventListener("click", () => { pins = []; store.set("cgolsCostPins", pins); renderPins(); });
+
+// ---------- comparison: cost of one run vs resolution ----------
+const RES = [128, 256, 512, 1024, 2048];
+const SM = [["FD", "A"], ["FV", "A"], ["FD", "B"], ["FV", "B"], ["FD", "C"], ["FV", "C"], ["FD", "Achem"]];
+const hidden = new Set(store.get("cgolsCostHidden", []));
+const METRIC = {
+  gpuH: { label: "GPU-h per run", get: x => x.gpuH, fmt: v => v >= 100 ? num(v, 0) : String(+v.toPrecision(2)) },
+  runWall: { label: "wall time per run", get: x => x.runWall, fmt: v => fmtH(v) },
+  sps: { label: "seconds per step", get: x => x.lay.s_per_step, fmt: v => `${+v.toPrecision(3)} s` },
+};
+function chartSeries(end) {
+  const plat = $("platform").value;
+  const defs = $("cmode").value === "sm"
+    ? SM.map(([s, m], i) => ({ id: `${s}-${m}`, label: `${s} ${MODEL_LABEL[m]}`, slot: i + 1, s, m, plat }))
+    : [["horeka", "H200"], ["horeka_b200", "B200"]].map(([pl, g], i) => ({ id: g, label: g, slot: i + 1, s: $("scheme").value, m: $("model").value, plat: pl }));
+  for (const d of defs) {
+    d.pts = []; d.na = "";
+    for (const r of RES) {
+      const x = estimate(d.s, d.m, r, 1, 1e6, d.plat, end, null);
+      if (!x.lay) continue;
+      if (x.cell.status === "fails") { d.na = "crashes in tests"; continue; }
+      d.pts.push({ r, x, v: METRIC[$("cmetric").value].get(x), p: worst(x.lay.prov, x.cell.steps_prov) });
+    }
+    if (!d.pts.length && !d.na) d.na = "no data";
+  }
+  return defs;
+}
+function renderChart() {
+  const end = Math.min(75, Math.max(1, +$("end").value || 75)), mode = $("cmode").value, M = METRIC[$("cmetric").value];
+  const gt = DATA.meta.platforms[$("platform").value].gpu_type;
+  $("ctitle").textContent = mode === "sm"
+    ? `Cost of one run to ${end} Myr vs resolution, ${gt} (cheapest measured layout)`
+    : `Cost of one run to ${end} Myr vs resolution, ${$("scheme").value} model ${MODEL_LABEL[$("model").value]}: H200 vs B200`;
+  const defs = chartSeries(end), vis = defs.filter(d => d.pts.length && !hidden.has(d.id));
+  $("lg").innerHTML = defs.map(d => d.pts.length
+    ? `<button data-s="${d.id}" class="${hidden.has(d.id) ? "off" : ""}"><svg width="26" height="10"><line x1="1" y1="5" x2="25" y2="5" stroke="var(--s${d.slot})" stroke-width="2"/><circle cx="13" cy="5" r="4" fill="var(--s${d.slot})"/></svg>${d.label}</button>`
+    : `<span class="na">${d.label}: ${d.na}</span>`).join("");
+  const vals = vis.flatMap(d => d.pts.map(p => p.v)).filter(v => v > 0);
+  if (!vals.length) { $("chart").innerHTML = '<p class="hint" style="padding:30px 4px">Nothing to plot for this choice.</p>'; $("cnote").textContent = ""; return; }
+  const W = 720, H = 330, ml = 58, mr = vis.length <= 4 ? 96 : 18, mt = 12, mb = 40;
+  let y0 = Math.floor(Math.log10(Math.min(...vals))), y1 = Math.ceil(Math.log10(Math.max(...vals)));
+  if (y1 === y0) y1++;
+  const X = r => ml + (Math.log2(r) - 7) / 4 * (W - ml - mr), Y = v => mt + (y1 - Math.log10(v)) / (y1 - y0) * (H - mt - mb);
+  let g = '<g class="grid">';
+  for (let k = y0; k <= y1; k++) {
+    g += `<line x1="${ml}" x2="${W - mr}" y1="${Y(10 ** k)}" y2="${Y(10 ** k)}"/><text x="${ml - 6}" y="${Y(10 ** k) + 4}" text-anchor="end">${M.fmt(10 ** k)}</text>`;
+    if (y1 - y0 <= 3 && k < y1) for (const f of [2, 5]) g += `<line class="minor" x1="${ml}" x2="${W - mr}" y1="${Y(f * 10 ** k)}" y2="${Y(f * 10 ** k)}"/>`;
+  }
+  g += "</g>" + RES.map(r => `<text x="${X(r)}" y="${H - mb + 18}" text-anchor="middle">${r}³</text>`).join("") +
+    `<text x="${(ml + W - mr) / 2}" y="${H - 4}" text-anchor="middle">resolution N (box N²×2N) · y: ${M.label}, log scale</text>`;
+  let lines = "", marks = "", hits = "", labels = [];
+  vis.forEach(d => {
+    const c = `var(--s${d.slot})`;
+    d.pts.forEach((p, i) => {
+      if (i) { const q = d.pts[i - 1], dash = p.p !== "MEASURED" || q.p !== "MEASURED";
+        lines += `<line x1="${X(q.r)}" y1="${Y(q.v)}" x2="${X(p.r)}" y2="${Y(p.v)}" stroke="${c}" stroke-width="2"${dash ? ' stroke-dasharray="5 4"' : ""}/>`; }
+      marks += p.p === "MEASURED"
+        ? `<circle cx="${X(p.r)}" cy="${Y(p.v)}" r="4.5" fill="${c}" stroke="var(--card)" stroke-width="2"/>`
+        : `<circle cx="${X(p.r)}" cy="${Y(p.v)}" r="4" fill="var(--card)" stroke="${c}" stroke-width="2"/>`;
+      hits += `<circle cx="${X(p.r)}" cy="${Y(p.v)}" r="11" fill="transparent" data-t="${encodeURIComponent(JSON.stringify([d.label, p.r, M.fmt(p.v), p.x.lay.gpus, p.x.lay.gpu_type || "H200", p.p, fmtH(p.x.runWall), p.x.gpuH.toPrecision(3)]))}"/>`;
+    });
+    const last = d.pts[d.pts.length - 1];
+    labels.push({ y: Y(last.v), x: X(last.r), t: d.label });
+  });
+  if (vis.length <= 4) {  // direct labels at line ends, nudged apart
+    labels.sort((a, b) => a.y - b.y);
+    for (let i = 1; i < labels.length; i++) labels[i].y = Math.max(labels[i].y, labels[i - 1].y + 14);
+  } else labels = [];
+  const dl = labels.map(l => `<text class="dl" x="${l.x + 9}" y="${l.y + 4}">${l.t}</text>`).join("");
+  $("chart").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${$("ctitle").textContent}">${g}${lines}${marks}${dl}${hits}</svg>`;
+  // note: ratio when comparing hardware
+  let note = "Filled marker = measured (steps and s/step); hollow marker / dashed line = benchmarked or extrapolated. Hover a point for details; click a legend entry to hide it.";
+  if (mode === "hw") {
+    const [a, b] = defs, both = RES.filter(r => a.pts.some(p => p.r === r) && b.pts.some(p => p.r === r));
+    if (both.length) note = both.map(r => { const pa = a.pts.find(p => p.r === r), pb = b.pts.find(p => p.r === r);
+      return `${r}³: B200 run ${(pa.x.runWall / pb.x.runWall).toFixed(2)}× faster than H200 (${fmtH(pb.x.runWall)} vs ${fmtH(pa.x.runWall)} on ${pb.x.lay.gpus} vs ${pa.x.lay.gpus} GPU)`; }).join("; ") + ". " + note;
+    else note = "No resolution has both an H200 and a B200 measurement for this scheme and model yet. " + note;
+  }
+  $("cnote").textContent = note;
+}
+$("lg").addEventListener("click", e => {
+  const b = e.target.closest("[data-s]"); if (!b) return;
+  hidden.has(b.dataset.s) ? hidden.delete(b.dataset.s) : hidden.add(b.dataset.s);
+  store.set("cgolsCostHidden", [...hidden]); renderChart();
+});
+$("chart").addEventListener("mousemove", e => {
+  const t = e.target.closest("[data-t]"), tip = $("tip");
+  if (!t) { tip.style.display = "none"; return; }
+  const [lab, r, v, gp, gty, p, w, gh] = JSON.parse(decodeURIComponent(t.dataset.t));
+  tip.innerHTML = `<b>${lab}</b> · ${r}³<br>${v} · ${gp} × ${gty}<br>run: ${w}, ${gh} GPU-h<br>${flag(p)}`;
+  const box = $("chart").parentElement.getBoundingClientRect();
+  tip.style.display = "block";
+  tip.style.left = Math.min(e.clientX - box.left + 14, box.width - tip.offsetWidth - 4) + "px";
+  tip.style.top = (e.clientY - box.top + 14) + "px";
+});
+$("chart").addEventListener("mouseleave", () => { $("tip").style.display = "none"; });
+for (const id of ["cmode", "cmetric"]) $(id).addEventListener("change", renderChart);
 
 function renderTable(selKey) {
   let rows = "";

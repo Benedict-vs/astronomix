@@ -122,7 +122,8 @@
    },
    "fallback": {
     "FV-B": "FD-B",
-    "FV-C": "FV-A"
+    "FV-C": "FV-A",
+    "FD-Achem": "FD-A"
    },
    "caveat": "model B's late steps are slower (B512 rose from ~1.1 to 4-4.8 s/step after 52.5 Myr), so for B an early end time is cheaper than the step fraction suggests is NOT guaranteed - the estimate scales steps only"
   },
@@ -381,6 +382,15 @@
      "mem_gib": 4.8,
      "prov": "MEASURED",
      "source": "_B256cost compgpu12 2026-12-05, Pallas cooling, no ckpts: 987.2 s / 8,534 steps; cgols_logs/run_B256cost_console.log"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.07584,
+     "mem_gib": 5.1,
+     "mem_approx": false,
+     "prov": "MEASURED",
+     "source": "_B256b200t1 horeka_b200 jobs [143854] (20abca6 (astronomix-bseries-b200 copy)), 647.2 s / 8,534 steps; record incoming/ingested/2026-12-05_B256b200t1_job143854.json"
     }
    ]
   },
@@ -721,6 +731,24 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "FV-A2048 x C/A"
+    }
+   ]
+  },
+  "FD|Achem|256": {
+   "steps": 8156,
+   "steps_prov": "MEASURED",
+   "frames_gb": 1.28,
+   "ckpt_gb": 5.41,
+   "note": "model A hydro + KROME chemistry (react_galaxy_ism_plus_cr_fuv_savin, radiation field per cell), fp64; only this resolution measured",
+   "layouts": [
+    {
+     "gpus": 1,
+     "gpu_type": "H200",
+     "s_per_step": 5.75462,
+     "mem_gib": 57.2,
+     "mem_approx": true,
+     "prov": "MEASURED",
+     "source": "_chem256fuv_v3 compgpu12 jobs - (6bbf78f), 46,934.7 s / 8,156 steps; record incoming/ingested/2026-12-05_chem256fuv_v3.json; memory = 48,300 MiB compiled (5-step bench of the same code, per the record's note) + ~10 GiB Warp buffers outside XLA; GPU sharing after the start not checked"
     }
    ]
   }
