@@ -2,7 +2,7 @@
 
 One data file, cgols_cost_table.json, feeds everything:
 
-    python cgols_cost_calc.py estimate --scheme fv --model b --res 512 --runs 100 --gpus 32
+    python cgols_cost_calc.py estimate --scheme fv --model b --res 512 --runs 100 --nodes 8
     python cgols_cost_calc.py estimate -s fd -m a -r 1024 -n 10 -g 16 --platform compgpu12 --end 40
     python cgols_cost_calc.py table           # markdown table of all cells to stdout
     python cgols_cost_calc.py build           # write COST_TABLE.md + embed the JSON in the HTML
@@ -68,7 +68,7 @@ def estimate(data, scheme, model, res, runs=1, gpus=4, platform="horeka", end_my
         lay = fitting[0] if fitting else min(lays, key=lambda L: L["gpus"])
     if lay["gpus"] > gpus:
         out["errors"].append(f"does not fit: one run needs {lay['gpus']} H200 "
-                             f"({lay['mem_gib']:.0f} GiB each), only {gpus} available")
+                             f"({math.ceil(lay['gpus'] / plat['gpus_per_node'])} node(s), {lay['mem_gib']:.0f} GiB each), only {gpus} available")
     if lay["mem_gib"] > usable:
         out["errors"].append(f"does not fit in memory: {lay['mem_gib']:.0f} GiB per GPU > {usable} GiB")
 
@@ -170,7 +170,8 @@ def fmt_h(h):
 
 
 def print_estimate(r, a):
-    head = f"{a.runs} x {a.scheme.upper()} model {a.model.upper()} {a.res}^3 to {a.end:g} Myr on {a.gpus} H200 ({a.platform})"
+    nodes = f" = {a.nodes} node(s)" if a.nodes else ""
+    head = f"{a.runs} x {a.scheme.upper()} model {a.model.upper()} {a.res}^3 to {a.end:g} Myr on {a.gpus} H200{nodes} ({a.platform})"
     print(head)
     for e in r["errors"]:
         print(f"  ERROR: {e}")
@@ -182,7 +183,7 @@ def print_estimate(r, a):
         for w in r["warnings"]:
             print(f"  note: {w}")
         return
-    print(f"  per run   : {L['gpus']} GPU(s), {r['steps']:,.0f} steps x {L['s_per_step']:g} s/step"
+    print(f"  per run   : {L['gpus']} GPU(s) for one simulation, {r['steps']:,.0f} steps x {L['s_per_step']:g} s/step"
           f" = {fmt_h(r['run_wall_h'])} wall, {r['run_gpu_h']:.2f} GPU-h ({r['gpu_h_per_myr']:.3g} GPU-h/Myr)")
     print(f"  batch     : {r['batch_gpu_h']:,.1f} GPU-h; {r['runs_at_once']} run(s) at once"
           + (f" ({r['runs_per_gpu']} per GPU)" if r["runs_per_gpu"] > 1 else ""))
@@ -241,8 +242,12 @@ def main():
     e.add_argument("-m", "--model", required=True, choices=list("abcABC"))
     e.add_argument("-r", "--res", type=int, required=True, choices=RESOLUTIONS)
     e.add_argument("-n", "--runs", type=int, default=1)
-    e.add_argument("-g", "--gpus", type=int, default=4, help="H200s available in total")
-    e.add_argument("--gpus-per-run", type=int, default=None, help="force a measured layout")
+    e.add_argument("-g", "--gpus", type=int, default=None, help="H200s available in total")
+    e.add_argument("-N", "--nodes", type=int, default=None,
+                   help="nodes available instead of --gpus (4 H200 each on HoreKa, 8 on compgpu12)")
+    e.add_argument("--gpus-per-run", type=int, default=None,
+                   help="H200s ONE simulation is split across (domain decomposition); default = the "
+                        "cheapest measured layout that fits. Only measured layouts exist")
     e.add_argument("--platform", default="horeka", choices=["horeka", "compgpu12"])
     e.add_argument("--end", type=float, default=75.0, help="end time in Myr")
     e.add_argument("--json", action="store_true", help="machine-readable output")
@@ -255,6 +260,8 @@ def main():
     elif a.cmd == "build":
         build(data)
     else:
+        gpn = data["meta"]["platforms"][a.platform]["gpus_per_node"]
+        a.gpus = a.nodes * gpn if a.nodes else (a.gpus or gpn)
         r = estimate(data, a.scheme, a.model, a.res, a.runs, a.gpus, a.platform, a.end, a.gpus_per_run)
         if a.json:
             r.pop("cell", None)

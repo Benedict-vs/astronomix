@@ -18,6 +18,8 @@
   .sub { color:var(--mute); margin:0 0 22px; }
   .inputs { display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:12px 16px;
             background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .hint { font-size:12px; color:var(--mute); text-transform:none; letter-spacing:0; }
+  .pair { display:flex; gap:6px; } .pair input { width:50%; } .pair select { flex:1; }
   label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--mute); text-transform:uppercase; letter-spacing:.04em; }
   select, input { font:inherit; font-size:15px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); text-transform:none; letter-spacing:0; }
   .headline { font-size:20px; margin:22px 0 12px; }
@@ -54,8 +56,8 @@
     <label>Resolution <select id="res"><option>128</option><option>256</option><option selected>512</option><option>1024</option><option>2048</option></select></label>
     <label>Hardware <select id="platform"><option value="horeka">HoreKa H200 (48 h jobs)</option><option value="compgpu12">compgpu12 H200 (local)</option></select></label>
     <label>Number of runs <input id="runs" type="number" min="1" value="100"></label>
-    <label>H200 GPUs available <input id="gpus" type="number" min="1" value="32"></label>
-    <label>GPUs per run <select id="gpr"><option value="">cheapest that fits</option></select></label>
+    <label>Available <span class="pair"><input id="avail" type="number" min="1" value="8"><select id="unit"><option value="nodes">nodes</option><option value="gpus">GPUs</option></select></span><span class="hint" id="availhint"></span></label>
+    <label>GPUs per run <select id="gpr"><option value="">cheapest that fits</option></select><span class="hint">H200s one simulation is split across (set by memory; only measured layouts)</span></label>
     <label>End time (Myr) <input id="end" type="number" min="1" max="75" value="75"></label>
   </div>
 
@@ -109,7 +111,7 @@ function estimate(scheme, model, res, runs, gpus, platform, end, gpr) {
     const fit = lays.filter(L => L.gpus <= gpus);
     lay = fit.length ? fit[0] : lays.reduce((a, b) => a.gpus <= b.gpus ? a : b);
   }
-  if (lay.gpus > gpus) out.errors.push(`Does not fit: one run needs ${lay.gpus} H200 (${Math.round(lay.mem_gib)} GiB each), only ${gpus} available.`);
+  if (lay.gpus > gpus) out.errors.push(`Does not fit: one run needs ${lay.gpus} H200 (${Math.ceil(lay.gpus / plat.gpus_per_node)} node(s), ${Math.round(lay.mem_gib)} GiB each), only ${gpus} available.`);
   if (lay.mem_gib > usable) out.errors.push(`Does not fit in memory: ${Math.round(lay.mem_gib)} GiB per GPU > ${usable} GiB.`);
 
   const frac = stepFraction(scheme, model, end);
@@ -170,7 +172,10 @@ function fillLayouts() {
 
 function render() {
   const s = $("scheme").value, m = $("model").value, r = +$("res").value, plat = $("platform").value;
-  const runs = Math.max(1, +$("runs").value || 1), gpus = Math.max(1, +$("gpus").value || 1);
+  const gpn = DATA.meta.platforms[plat].gpus_per_node, n = Math.max(1, +$("avail").value || 1);
+  const gpus = $("unit").value === "nodes" ? n * gpn : n, runs = Math.max(1, +$("runs").value || 1);
+  $("unit").options[0].textContent = `nodes (${gpn} H200 each)`;
+  $("availhint").textContent = $("unit").value === "nodes" ? `= ${gpus} H200` : `= ${+(gpus / gpn).toFixed(2)} node(s) of ${gpn}`;
   const end = Math.min(75, Math.max(1, +$("end").value || 75)), gpr = +$("gpr").value || null;
   const x = estimate(s, m, r, runs, gpus, plat, end, gpr);
   let h = "";
@@ -187,7 +192,7 @@ function render() {
       ["Wall time, best case", fmtH(x.best), plat === "horeka" ? "jobs start back to back, no queue" : "free GPUs assumed"],
       ["Wall with queue", plat === "horeka" ? `${fmtH(x.queue[0])} – ${fmtH(x.queue[1])}` : "–", plat === "horeka" ? `1–2 d wait × ${x.waves} job(s) in a row` : "no queue locally"],
       ["Per run", fmtH(x.runWall), `${num(x.steps, 0)} steps × ${L.s_per_step} s/step`],
-      ["GPUs per run", L.gpus, `${Math.round(L.mem_gib)} GiB/GPU${L.mem_approx ? " (approx.)" : ""} · ${x.slots} run(s) at once`],
+      ["GPUs per run", L.gpus + (L.gpus >= DATA.meta.platforms[plat].gpus_per_node ? ` (${L.gpus / DATA.meta.platforms[plat].gpus_per_node} node${L.gpus > DATA.meta.platforms[plat].gpus_per_node ? "s" : ""})` : ""), `${Math.round(L.mem_gib)} GiB/GPU${L.mem_approx ? " (approx.)" : ""} · ${x.slots} run(s) at once`],
     ];
     if (plat === "horeka") tiles.push(["48 h jobs", num(x.jobs, 0),
       x.runsPerJob >= 1 ? `${num(x.runsPerJob, 0)} run(s) per job, ~${fmtH(x.jobH)} each` : `each run = ${x.legs} restart legs of ~${fmtH(x.jobH)}`]);
@@ -217,8 +222,8 @@ function renderTable(selKey) {
 
 $("upd").textContent = DATA.meta.updated;
 for (const id of ["model", "scheme", "res"]) $(id).addEventListener("change", () => { fillLayouts(); render(); });
-for (const id of ["platform", "gpr"]) $(id).addEventListener("change", render);
-for (const id of ["runs", "gpus", "end"]) $(id).addEventListener("input", render);
+for (const id of ["platform", "gpr", "unit"]) $(id).addEventListener("change", render);
+for (const id of ["runs", "avail", "end"]) $(id).addEventListener("input", render);
 fillLayouts(); render();
 </script>
 </body>
