@@ -321,7 +321,12 @@ def record(a):
             "precision": "fp64" if env.get("CGOLS_X64") == "1" else "fp32",
             "cooling_pallas": env.get("CGOLS_COOLING_PALLAS") == "1" if model == "B" else None,
             "feedback": env.get("CGOLS_FEEDBACK", "clusters" if model == "C" else "central"),
-            "riemann": env.get("CGOLS_RIEMANN"), "fv_fofc": env.get("CGOLS_FV_FOFC")},
+            "riemann": env.get("CGOLS_RIEMANN"), "fv_fofc": env.get("CGOLS_FV_FOFC"),
+            # non-equilibrium chemistry (KROME network; the hydro is the model's): the network file and the
+            # radiation field (CGOLS_CHEM_FUV=1: a field per cell, the default of the chemistry runs)
+            "chemistry": ({"network": Path(env.get("CGOLS_CHEM_NETWORK", "?")).name,
+                           "field_per_cell": env.get("CGOLS_CHEM_FUV", "1") == "1"}
+                          if env.get("CGOLS_CHEMISTRY") == "1" else None)},
         "t_end_myr": round(t_end * 75 / T_END_CODE, 3) if t_end else None,
         "steps": steps, "time_integration_s": round(ti, 1),
         "s_per_step": round(ti / steps, 5),
@@ -357,6 +362,8 @@ def _ingest_one(data, rec):
                 "decide by hand (e.g. status 'fails' or a note)"), None
     if rec["model"] == "B" and rec["config"].get("cooling_pallas") is False:
         return f"SKIP {tag}: model B without Pallas cooling (the table assumes CGOLS_COOLING_PALLAS=1)", None
+    if rec["config"].get("chemistry"):
+        return f"SKIP {tag}: chemistry run (the table has no chemistry cells yet)", None
     if rec["config"].get("precision") == "fp64":
         return f"SKIP {tag}: fp64 run (the table is fp32)", None
     prov = "MEASURED" if rec["status"] == "complete" else "BENCHMARKED"

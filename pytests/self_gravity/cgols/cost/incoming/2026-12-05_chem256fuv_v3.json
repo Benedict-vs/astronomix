@@ -1,0 +1,53 @@
+{
+ "tag": "_chem256fuv_v3",
+ "scheme": "FD",
+ "model": "A",
+ "res": 256,
+ "status": "complete",
+ "gpu_type": "H200",
+ "platform": "compgpu12",
+ "partition": null,
+ "job_ids": [],
+ "code_commit": "6bbf78f",
+ "gpus": 1,
+ "nodes": 1,
+ "split": "(1, 1, 1, 1)",
+ "env": {
+  "CGOLS_SOLVER": "fd",
+  "CGOLS_COOLING": "0",
+  "CGOLS_X64": "1",
+  "CGOLS_CHEMISTRY": "1",
+  "CGOLS_CHEM_FUV": "1",
+  "CGOLS_CHEM_NETWORK": "/export/scratch/bschuber/krome_networks/react_galaxy_ism_plus_cr_fuv_savin",
+  "CGOLS_CHEM_DUST_HEATING_NEUTRAL": "1",
+  "CGOLS_CHEM_COUNT_UNFINISHED": "1"
+ },
+ "config": {
+  "precision": "fp64",
+  "cooling_pallas": null,
+  "feedback": "central",
+  "riemann": null,
+  "fv_fofc": null,
+  "chemistry": {
+   "network": "react_galaxy_ism_plus_cr_fuv_savin",
+   "field_per_cell": true
+  }
+ },
+ "t_end_myr": 75.0,
+ "steps": 8156,
+ "time_integration_s": 46934.7,
+ "s_per_step": 5.75462,
+ "bench_elapsed_s": null,
+ "mem_compiled_mib_per_gpu": null,
+ "mem_nvidia_smi_gib_peak": null,
+ "ckpt_gb_each": 5.41,
+ "frames_gb_total": 1.28,
+ "sources": {
+  "logs": [
+   "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/run_chem256fuv_v3.out"
+  ],
+  "diag_log": "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/cgols_diag_chem256fuv_v3.log"
+ },
+ "recorded": "2026-12-05T22:53:52",
+ "notes": "chemistry run (KROME network, float64, per-cell Warp kernel), model A hydro + central feedback; compgpu12 GPU 0, started only on a fully free card (later sharing not checked); compiled memory 48,300 MiB/GPU from a 5-step bench of the same code (scratchpad bench256.log), plus ~10 GiB Warp buffers outside XLA"
+}
