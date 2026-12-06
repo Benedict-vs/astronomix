@@ -1,0 +1,56 @@
+{
+ "tag": "_C512n128cool",
+ "scheme": "FD",
+ "model": "C",
+ "res": 512,
+ "status": "complete",
+ "gpu_type": "H200",
+ "platform": "compgpu12",
+ "partition": null,
+ "job_ids": [],
+ "code_commit": "a4ec3e8+fuv_clusters_central.diff",
+ "gpus": 1,
+ "nodes": 1,
+ "split": "(1, 1, 1, 1)",
+ "env": {
+  "CGOLS_SOLVER": "fd",
+  "CGOLS_DIM": "512",
+  "CGOLS_FEEDBACK": "clusters",
+  "CGOLS_NUM_CLUSTERS": "128",
+  "CGOLS_CLUSTER_KERNEL": "local",
+  "CGOLS_CLUSTER_OVERLAP": "sum",
+  "CGOLS_COOLING": "1",
+  "CGOLS_FUV_CLUSTERS": "central",
+  "CGOLS_COOLING_DT_LIMIT": "0",
+  "CGOLS_COOLING_SUBCYCLES": "32",
+  "CGOLS_COOLING_PALLAS": "1",
+  "CGOLS_IC_MODE": "insitu",
+  "CGOLS_NUM_SNAPSHOTS": "60",
+  "CGOLS_CHECKPOINT_KEEP": "0"
+ },
+ "config": {
+  "precision": "fp32",
+  "cooling_pallas": null,
+  "feedback": "clusters",
+  "riemann": null,
+  "fv_fofc": null,
+  "chemistry": null
+ },
+ "t_end_myr": 75.0,
+ "steps": 23803,
+ "time_integration_s": 21588.2,
+ "s_per_step": 0.90695,
+ "bench_elapsed_s": null,
+ "mem_compiled_mib_per_gpu": null,
+ "mem_nvidia_smi_gib_peak": 47.7,
+ "ckpt_gb_each": 5.77,
+ "frames_gb_total": 1.98,
+ "sources": {
+  "logs": [
+   "/export/scratch/bschuber/code_copies/astronomix_ccool_ki02/pytests/self_gravity/cgols/cgols_logs/run_C512n128cool_console.log"
+  ],
+  "diag_log": "/export/scratch/bschuber/code_copies/astronomix_ccool_ki02/pytests/self_gravity/cgols/cgols_logs/cgols_diag_C512n128cool.log"
+ },
+ "recorded": "2026-12-06T23:02:30",
+ "notes": "NEW KIND OF RUN: model C WITH cooling, recorded with --force. KI02 curve + FUV heating from model B's central source (opt-in CGOLS_FUV_CLUSTERS=central, code copy /export/scratch/bschuber/code_copies/astronomix_ccool_ki02 = a4ec3e8 + fuv_clusters_central.diff), Pallas cooling, 32 sub-cycles; 128 clusters, local kernel; one fully free H200 (GPU 6) via the hold queue (job 040 in ~/.gpuq/m82_gpu6), not shared; start 16:57:38, end 23:00:21 on 2026-12-06; 60 checkpoints 322G; M82 follow-up pilot"
+}
