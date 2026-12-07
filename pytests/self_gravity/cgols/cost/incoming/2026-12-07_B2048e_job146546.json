@@ -1,0 +1,53 @@
+{
+ "tag": "_B2048e",
+ "scheme": "FD",
+ "model": "B",
+ "res": 2048,
+ "status": "partial",
+ "gpu_type": "B200",
+ "platform": "horeka_b200",
+ "partition": null,
+ "job_ids": [
+  146546
+ ],
+ "code_commit": "20abca6 + horeka2arm + token workspace check + 5dd4a0f (astronomix-bseries-b200)",
+ "gpus": 32,
+ "nodes": 8,
+ "split": "(1, 8, 4, 1)",
+ "env": {
+  "CGOLS_SOLVER": "fd",
+  "CGOLS_COOLING": "1",
+  "CGOLS_COOLING_PALLAS": "1",
+  "CGOLS_COOLING_SUBCYCLES": "32",
+  "CGOLS_COOLING_DT_LIMIT": "0",
+  "CGOLS_IC_MODE": "insitu",
+  "CGOLS_END_FRACTION": "0.06666666666666667",
+  "CGOLS_NUM_SNAPSHOTS": "4",
+  "CGOLS_CHECKPOINT_KEEP": "0"
+ },
+ "config": {
+  "precision": "fp32",
+  "cooling_pallas": true,
+  "feedback": "central",
+  "riemann": null,
+  "fv_fofc": null,
+  "chemistry": null
+ },
+ "t_end_myr": 5.0,
+ "steps": 887,
+ "time_integration_s": 1771.2,
+ "s_per_step": 1.99684,
+ "bench_elapsed_s": null,
+ "mem_compiled_mib_per_gpu": null,
+ "mem_nvidia_smi_gib_peak": null,
+ "ckpt_gb_each": 344.0,
+ "frames_gb_total": null,
+ "sources": {
+  "logs": [
+   "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/horeka/cgols_146546.out"
+  ],
+  "diag_log": "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/horeka/cgols_diag_B2048e.log"
+ },
+ "recorded": "2026-12-07T13:08:41",
+ "notes": "B2048 first 5 Myr rerun (ckpts 1-4 lost to KEEP=4 in leg 1 144754); 8 nodes x 4 GB200, split (1,8,4,1); pre-onset phase only (no feedback), large dt; checkpoint size = du apparent of B2048 ckpt 8"
+}
