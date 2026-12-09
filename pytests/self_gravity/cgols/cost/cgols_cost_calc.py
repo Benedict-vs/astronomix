@@ -311,6 +311,7 @@ def record(a):
                 bench_elapsed += float(m.group(1))
     if gpus is None:
         raise SystemExit("no 'time_integration wall time' line in the logs - is the run finished?")
+    ti += a.extra_ti_s
     scheme = "FV" if fv else "FD"
     if env.get("CGOLS_SOLVER", scheme.lower()).upper() != scheme:
         raise SystemExit(f"--env says CGOLS_SOLVER={env['CGOLS_SOLVER']} but the log shows {scheme}")
@@ -359,6 +360,7 @@ def record(a):
                           if env.get("CGOLS_CHEMISTRY") == "1" else None)},
         "t_end_myr": round(t_end * 75 / T_END_CODE, 3) if t_end else None,
         "steps": steps, "time_integration_s": round(ti, 1),
+        "time_integration_s_estimated_part": a.extra_ti_s or None,
         "s_per_step": round(ti / steps, 5),
         "bench_elapsed_s": round(bench_elapsed, 2) if bench else None,
         "mem_compiled_mib_per_gpu": max(mem) if mem else None,
@@ -531,6 +533,9 @@ def main():
     rc.add_argument("--smi-gib", type=float, help="peak nvidia-smi memory per GPU, GiB")
     rc.add_argument("--ckpt-gb", type=float, help="one checkpoint, decimal GB")
     rc.add_argument("--frames-gb", type=float, help="all frames of the run, decimal GB")
+    rc.add_argument("--extra-ti-s", type=float, default=0.0,
+                    help="time_integration seconds of legs whose log has no wall-time line (e.g. a leg killed at its\n"
+                         "time limit), measured elsewhere (GPU-utilisation window); added to the sum, flagged in the record")
     rc.add_argument("--notes")
     rc.add_argument("--force", action="store_true")
     ig = sub.add_parser("ingest", help="fold incoming/*.json into the table (dry run unless --apply)")

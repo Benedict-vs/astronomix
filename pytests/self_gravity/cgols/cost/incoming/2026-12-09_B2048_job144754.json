@@ -1,0 +1,53 @@
+{
+ "tag": "_B2048",
+ "scheme": "FD",
+ "model": "B",
+ "res": 2048,
+ "status": "complete",
+ "gpu_type": "B200",
+ "platform": "horeka_b200",
+ "partition": "gpu-b200",
+ "job_ids": [
+  144754,
+  146535
+ ],
+ "code_commit": "20abca6 + horeka2arm + token workspace check + 5dd4a0f (astronomix-bseries-b200)",
+ "gpus": 32,
+ "nodes": 8,
+ "split": "(1, 8, 4, 1)",
+ "env": {
+  "CGOLS_SOLVER": "fd",
+  "CGOLS_COOLING": "1",
+  "CGOLS_COOLING_PALLAS": "1",
+  "CGOLS_COOLING_SUBCYCLES": "32",
+  "CGOLS_COOLING_DT_LIMIT": "0",
+  "CGOLS_IC_MODE": "insitu"
+ },
+ "config": {
+  "precision": "fp32",
+  "cooling_pallas": true,
+  "feedback": "central",
+  "riemann": null,
+  "fv_fofc": null,
+  "chemistry": null
+ },
+ "t_end_myr": 75.0,
+ "steps": 85958,
+ "time_integration_s": 161383.3,
+ "time_integration_s_estimated_part": 86390.0,
+ "s_per_step": 1.87747,
+ "bench_elapsed_s": null,
+ "mem_compiled_mib_per_gpu": null,
+ "mem_nvidia_smi_gib_peak": 101.3,
+ "ckpt_gb_each": 344.0,
+ "frames_gb_total": null,
+ "sources": {
+  "logs": [
+   "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/horeka/cgols_144754.out",
+   "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/horeka/cgols_146535.out"
+  ],
+  "diag_log": "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/horeka/cgols_diag_B2048.log"
+ },
+ "recorded": "2026-12-09T14:01:06",
+ "notes": "2 legs, 8 nodes x 4 GB200, split (1,8,4,1). Leg 1 144754 hit its 24 h limit (TIMEOUT, no wall-time line): its time_integration 86,390 s is estimated from the nvidia-smi 100%-utilisation window 12-07 08:02:29 -> 12-08 08:01:03 (86,314 s) + 75 s, the offset between that window and the logged wall time in leg 2 (74,918 vs 74,993 s); uncertainty ~+-40 s. Leg 2 146535 restarted from ckpt 38 (47.5 Myr), repeating ~steps to 47.9 Myr (dropped from the count). Checkpoints: leg 1 CGOLS_CHECKPOINT_KEEP default 4 (1-4 lost, rerun as _B2048e), leg 2 KEEP=0. Checkpoint size = du apparent of ckpt 8."
+}
