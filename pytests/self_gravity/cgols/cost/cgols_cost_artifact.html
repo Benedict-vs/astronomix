@@ -69,6 +69,11 @@ tbody tr.sel td { background: var(--accent-soft); font-weight: 600; }
 tr.group td { background: var(--bg); color: var(--muted); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; cursor: default; padding-top: 12px; }
 tr.group:hover td { background: var(--bg); }
 .sub { color: var(--muted); font-weight: 400; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; vertical-align: 1px; margin-left: 2px; }
+.dot.MEASURED { background: var(--m); } .dot.BENCHMARKED { background: var(--b); } .dot.EXTRAPOLATED, .dot.ESTIMATED { background: var(--e); }
+#fac tbody tr { cursor: default; } #fac tbody tr:hover td { background: transparent; }
+#fac td.cur { background: var(--accent-soft); font-weight: 600; }
+#fac td:first-child { white-space: normal; min-width: 12em; }
 footer { font-size: 12.5px; color: var(--muted); display: grid; gap: 4px; max-width: 90ch; }
 code { font-family: var(--mono); font-size: 12px; }
 @media (prefers-reduced-motion: no-preference) { .seg button, tbody tr td { transition: background-color .12s; } }
@@ -90,6 +95,13 @@ code { font-family: var(--mono); font-size: 12px; }
       <div class="ctl"><span class="lab">Solver</span><div class="seg" id="c-scheme"></div><span class="hint">FD = WENO5-Z (production) · FV = VL2 + HLLC</span></div>
     </div>
     <div id="result"></div>
+  </section>
+
+  <section aria-labelledby="fac-h" style="display:grid;gap:10px;min-width:0">
+    <h2 id="fac-h">How the setups compare</h2>
+    <p class="hint" style="margin:0">GPU-h of one run, second setup ÷ first, at the same resolution and on the same GPU type, using each setup's best-measured GPU count. Below 1 = cheaper.</p>
+    <div class="tablewrap"><table id="fac"></table></div>
+    <p class="hint" style="margin:0" id="fac-note"></p>
   </section>
 
   <section aria-labelledby="all-h" style="display:grid;gap:10px;min-width:0">
@@ -273,7 +285,48 @@ function pickRow(tr) {
 $("all").addEventListener("click", e => pickRow(e.target.closest("tr")));
 $("all").addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickRow(e.target.closest("tr")); } });
 
-function render() { normalise(); renderControls(); renderResult(); renderTable(); }
+// ---------- scaling factors ----------
+const FACTORS = [
+  { name: "A → B", what: "cooling + FUV heating", x: "FD|A|", y: "FD|B|" },
+  { name: "A → C", what: "16 star-cluster complexes", x: "FD|A|", y: "FD|C|" },
+  { name: "B → C", what: "", x: "FD|B|", y: "FD|C|" },
+  { name: "Chemistry off → on", what: "model B, KROME network", x: "FD|B|", y: "FD|Bchem|" },
+  { name: "FD → FV", what: "model A", x: "FD|A|", y: "FV|A|" },
+];
+function bestLayout(cell, type) {  // best data first, then fewest GPUs
+  const ls = layoutsOf(cell, type);
+  if (!ls.length) return null;
+  return ls.map(L => ({ L, p: PROV.indexOf(worst(L.prov, cell.steps_prov)) })).sort((a, b) => a.p - b.p || a.L.gpus - b.L.gpus)[0];
+}
+function factor(kx, ky) {
+  const cx = DATA.cells[kx], cy = DATA.cells[ky];
+  if (!cx || !cy || cx.status === "fails" || cy.status === "fails") return null;
+  let best = null;
+  for (const t of GPU_ORDER) {
+    const bx = bestLayout(cx, t), by = bestLayout(cy, t);
+    if (!bx || !by) continue;
+    const gx = cx.steps * bx.L.s_per_step / 3600 * bx.L.gpus, gy = cy.steps * by.L.s_per_step / 3600 * by.L.gpus;
+    const c = { r: gy / gx, p: Math.max(bx.p, by.p), t };
+    if (!best || c.p < best.p) best = c;
+  }
+  return best;
+}
+function renderFactors() {
+  const head = RES.map(r => `<th class="n">${r}³</th>`).join("");
+  const body = FACTORS.map(f => `<tr class="static"><td>${f.name}${f.what ? ` <span class="sub">${f.what}</span>` : ""}</td>` +
+    RES.map(r => {
+      const x = factor(f.x + r, f.y + r);
+      if (!x) return `<td class="n sub">–</td>`;
+      const p = PROV[x.p];
+      return `<td class="n${r === state.res ? " cur" : ""}" title="${p.toLowerCase()} · ${x.t}">${x.r >= 10 ? x.r.toFixed(0) : x.r.toFixed(2)}× <span class="dot ${p}" aria-label="${p}"></span></td>`;
+    }).join("") + "</tr>").join("");
+  $("fac").innerHTML = `<thead><tr><th>From → to</th>${head}</tr></thead><tbody>${body}</tbody>`;
+  $("fac-note").innerHTML = `Dot: <span class="dot MEASURED"></span> both measured · <span class="dot BENCHMARKED"></span> one benchmarked · <span class="dot EXTRAPOLATED"></span> one extrapolated. ` +
+    `In short: B costs about the same as A (fewer steps at low resolution); C costs 1.1–1.3× A where both are measured with the same output (512³, 1024³); chemistry is the expensive switch (≈ 50× at 256³; the 512³ chemistry run exists on B200 only); FV costs about a sixth of FD. ` +
+    `The measured runs did not all write the same number of checkpoints, which moves single entries by up to ~20 % (e.g. C at 256³).`;
+}
+
+function render() { normalise(); renderControls(); renderResult(); renderFactors(); renderTable(); }
 $("upd").textContent = DATA.meta.updated;
 render();
 </script>
