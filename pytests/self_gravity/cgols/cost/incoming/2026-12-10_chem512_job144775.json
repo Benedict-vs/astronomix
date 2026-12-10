@@ -1,0 +1,62 @@
+{
+ "tag": "_chem512",
+ "scheme": "FD",
+ "model": "A",
+ "res": 512,
+ "status": "complete",
+ "gpu_type": "B200",
+ "platform": "horeka_b200",
+ "partition": "gpu-b200",
+ "job_ids": [
+  144775,
+  146725,
+  149055
+ ],
+ "code_commit": "b8c84e4 + runner a4ec3e8 (astronomix-chem copy)",
+ "gpus": 4,
+ "nodes": 3,
+ "split": "(1, 2, 2, 1)",
+ "env": {
+  "CGOLS_SOLVER": "fd",
+  "CGOLS_X64": "1",
+  "CGOLS_CHEMISTRY": "1",
+  "CGOLS_CHEM_FUV": "1",
+  "CGOLS_CHEM_NETWORK": "react_galaxy_ism_plus_cr_fuv_savin",
+  "CGOLS_CHEM_DUST_HEATING_NEUTRAL": "1",
+  "CGOLS_CHEM_COUNT_UNFINISHED": "1",
+  "CGOLS_IC_MODE": "insitu",
+  "CGOLS_CHECKPOINT_KEEP": "4",
+  "CGOLS_CHECKPOINT_ARCHIVE_EVERY": "4"
+ },
+ "config": {
+  "precision": "fp64",
+  "cooling_pallas": null,
+  "feedback": "central",
+  "riemann": null,
+  "fv_fofc": null,
+  "chemistry": {
+   "network": "react_galaxy_ism_plus_cr_fuv_savin",
+   "field_per_cell": true
+  }
+ },
+ "t_end_myr": 75.0,
+ "steps": 20234,
+ "time_integration_s": 138830.1,
+ "time_integration_s_estimated_part": 129468.0,
+ "s_per_step": 6.86123,
+ "bench_elapsed_s": null,
+ "mem_compiled_mib_per_gpu": null,
+ "mem_nvidia_smi_gib_peak": 91.1,
+ "ckpt_gb_each": 40.8,
+ "frames_gb_total": 5.2,
+ "sources": {
+  "logs": [
+   "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/horeka/cgols_144775.out",
+   "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/horeka/cgols_146725.out",
+   "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/horeka/cgols_149055.out"
+  ],
+  "diag_log": "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/horeka/cgols_diag_chem512.log"
+ },
+ "recorded": "2026-12-10T10:29:48",
+ "notes": "full 75 Myr chemistry run in 3 legs (18 h, 18 h, 2.6 h); legs 1-2 killed at their time limit, their time_integration taken from the GPU-active window of gpu_<job>.csv (64,736 + 64,732 s; leg 3 window 9,311 s vs logged 9,362 s); 677 steps repeated after the two restarts are in the time but not the step count (3.3 %); allocator cuda_async, XLA cap 0.8; compiled memory 89,234 MiB/GPU from the same-code test 144019 (production logs do not print it), nvidia-smi peak 93,323 MiB; 0 unfinished-cell lines; checkpoint = 735 GB / 18 kept"
+}
