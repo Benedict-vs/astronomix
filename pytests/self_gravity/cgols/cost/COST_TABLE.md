@@ -26,7 +26,8 @@ One run, box N²×2N, to 75 Myr. M = measured full run, B = benchmarked, E = ext
 | FD | B | 512 | H200 | 2 | 20,052 | 0.576 | 3.2 h | 6.42 | 0.0856 | ~19 | 1.98 | 5.71 | M/E |  | Pallas cooling: FD-A512 2-GPU (0.559 s/step, job 117181) x 1.03 |
 | FD | B | 1024 | H200 | 4 | 41,911 | 2.53 | 29.5 h | 117.82 | 1.57 | ~116 | 7.93 | 45.6 | M/M |  | _B1024 (KI02, Pallas cooling) HoreKa job 130591: 29.5 h, ~118 GPU-h (memory note only); memory = 2 x the 8-GPU smoke |
 | FD | B | 1024 | H200 | 8 | 41,911 | 1.27 | 14.8 h | 118.28 | 1.58 | 57.8 | 7.93 | 45.6 | M/B |  | 2-node smoke 134332 (1,309 steps to 6.2 Myr, early time only) x measured steps; 59,207 MiB compiled |
-| FD | B | 2048 | H200 | 32 | 84,000 | 2.54 | 2.5 d | 1,896.53 | 25.3 | ~116 | 31.7 | 365 | E/E |  | memory note cgols-b2048 |
+| FD | B | 2048 | B200 | 32 | 85,958 | 1.87747 | 44.8 h | 1,434.52 | 19.1 | 101.3 | 31.7 | 344 | M/M |  | _B2048 horeka_b200 jobs [144754, 146535] (20abca6 + horeka2arm + token workspace check + 5dd4a0f (astronomix-bseries-b200)), 161,383.3 s / 85,958 steps; record incoming/ingested/2026-12-09_B2048_job144754.json |
+| FD | B | 2048 | H200 | 32 | 85,958 | 2.54 | 2.5 d | 1,940.74 | 25.9 | ~116 | 31.7 | 344 | M/E |  | memory note cgols-b2048 |
 | FD | C | 128 | H200 | 1 | 5,650 | 0.0198 | 2 min | 0.03 | 0.000414 | ~0.7 | 0.03 | 0.09 | E/E | not recommended | FD-A128 x C/A ratio |
 | FD | C | 256 | H200 | 1 | 11,547 | 0.179 | 34 min | 0.57 | 0.00766 | ~5 | 0.25 | 0.73 | M/M |  | _C256 local: steps cgols_diag_C256.log, wall 0.573 h from memory note cgols-model-c-todo |
 | FD | C | 512 | H200 | 1 | 24,179 | 0.914 | 6.1 h | 6.14 | 0.0819 | ~28 | 1.98 | 5.73 | M/M |  | _C512 local, 15 ckpts: run_C512_console.log:24280 (6.14 h) |
@@ -45,3 +46,4 @@ One run, box N²×2N, to 75 Myr. M = measured full run, B = benchmarked, E = ext
 | FV | C | 2048 | H200 | 32 | 84,100 | 0.583 | 13.6 h | 435.82 | 5.81 | ~90 | 31.7 | 305.6 | E/E | never run | FV-A2048 x C/A |
 | FD | Bchem | 256 | H200 | 1 | 8,156 | 5.75462 | 13.0 h | 13.04 | 0.174 | ~57.2 | 1.28 | 5.41 | M/M |  | _chem256fuv_v3 compgpu12 jobs - (6bbf78f), 46,934.7 s / 8,156 steps; record incoming/ingested/2026-12-05_chem256fuv_v3.json; memory = 48,300 MiB compiled (5-step bench of the same code, per the record's note) + ~10 GiB Warp buffers outside XLA; GPU sharing after the start not checked |
 | FD | Bchem | 512 | B200 | 4 | 20,234 | 6.86123 | 38.6 h | 154.26 | 2.06 | 91.1 | 5.2 | 40.8 | M/M |  | _chem512 horeka_b200 jobs [144775, 146725, 149055] (b8c84e4 + runner a4ec3e8 (astronomix-chem copy)), 138,830.1 s / 20,234 steps; record incoming/ingested/2026-12-10_chem512_job144775.json |
+| FD | Ccool | 512 | H200 | 1 | 23,803 | 0.90695 | 6.0 h | 6.00 | 0.08 | 47.7 | 1.98 | 5.77 | M/M |  | _C512n128cool compgpu12 jobs - (a4ec3e8+fuv_clusters_central.diff), 21,588.2 s / 23,803 steps; record incoming/ingested/2026-12-06_C512n128cool.json |

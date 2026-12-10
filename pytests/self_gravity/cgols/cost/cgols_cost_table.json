@@ -123,7 +123,8 @@
    "fallback": {
     "FV-B": "FD-B",
     "FV-C": "FV-A",
-    "FD-Bchem": "FD-B"
+    "FD-Bchem": "FD-B",
+    "FD-Ccool": "FD-C"
    },
    "caveat": "model B's late steps are slower (B512 rose from ~1.1 to 4-4.8 s/step after 52.5 Myr), so for B an early end time is cheaper than the step fraction suggests is NOT guaranteed - the estimate scales steps only"
   },
@@ -450,10 +451,10 @@
    ]
   },
   "FD|B|2048": {
-   "steps": 84000,
-   "steps_prov": "EXTRAPOLATED",
+   "steps": 85958,
+   "steps_prov": "MEASURED",
    "frames_gb": 31.7,
-   "ckpt_gb": 365,
+   "ckpt_gb": 344.0,
    "note": "steps = 2 x B1024; s/step = 2 x the 8-GPU B1024 smoke (same per-GPU load); B2048 jobs 134333/134334 queued",
    "layouts": [
     {
@@ -463,6 +464,15 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "memory note cgols-b2048"
+    },
+    {
+     "gpus": 32,
+     "gpu_type": "B200",
+     "s_per_step": 1.87747,
+     "mem_gib": 101.3,
+     "mem_approx": false,
+     "prov": "MEASURED",
+     "source": "_B2048 horeka_b200 jobs [144754, 146535] (20abca6 + horeka2arm + token workspace check + 5dd4a0f (astronomix-bseries-b200)), 161,383.3 s / 85,958 steps; record incoming/ingested/2026-12-09_B2048_job144754.json"
     }
    ]
   },
@@ -767,6 +777,24 @@
      "mem_approx": false,
      "prov": "MEASURED",
      "source": "_chem512 horeka_b200 jobs [144775, 146725, 149055] (b8c84e4 + runner a4ec3e8 (astronomix-chem copy)), 138,830.1 s / 20,234 steps; record incoming/ingested/2026-12-10_chem512_job144775.json"
+    }
+   ]
+  },
+  "FD|Ccool|512": {
+   "steps": 23803,
+   "steps_prov": "MEASURED",
+   "frames_gb": 1.98,
+   "ckpt_gb": 5.77,
+   "note": "model C with KI02 cooling + FUV heating (Pallas cooling; 128 clusters, local kernel, FUV source central); only this resolution measured",
+   "layouts": [
+    {
+     "gpus": 1,
+     "gpu_type": "H200",
+     "s_per_step": 0.90695,
+     "mem_gib": 47.7,
+     "mem_approx": false,
+     "prov": "MEASURED",
+     "source": "_C512n128cool compgpu12 jobs - (a4ec3e8+fuv_clusters_central.diff), 21,588.2 s / 23,803 steps; record incoming/ingested/2026-12-06_C512n128cool.json"
     }
    ]
   }

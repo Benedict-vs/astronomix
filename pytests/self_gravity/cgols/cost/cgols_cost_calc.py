@@ -188,7 +188,8 @@ def fmt_h(h):
 def print_estimate(r, a):
     nodes = f" = {a.nodes} node(s)" if a.nodes else ""
     gt = load()["meta"]["platforms"][a.platform]["gpu_type"]
-    mod = {"bchem": "B + chemistry (KROME network instead of the KI02 curve)"}.get(a.model.lower(), a.model.upper())
+    mod = {"bchem": "B + chemistry (KROME network instead of the KI02 curve)",
+           "ccool": "C + KI02 cooling"}.get(a.model.lower(), a.model.upper())
     head = f"{a.runs} x {a.scheme.upper()} model {mod} {a.res}^3 to {a.end:g} Myr on {a.gpus} {gt}{nodes} ({a.platform})"
     print(head)
     for e in r["errors"]:
@@ -226,7 +227,7 @@ def compare(data, a):
         P = data["meta"]["platforms"][pl]
         g = a.nodes * P["gpus_per_node"] if a.nodes else (a.gpus or P["gpus_per_node"])
         x = estimate(data, s, m, r, a.runs, g, pl, a.end)
-        mod = {"bchem": "B+chem"}.get(m.lower(), m.upper())
+        mod = {"bchem": "B+chem", "ccool": "C+cool"}.get(m.lower(), m.upper())
         head = f"| {s.upper()} {mod} {r}³ | {g} {P['gpu_type']} ({pl}) |"
         if x["errors"] or "run_wall_h" not in x:
             rows.append((float("inf"), head + f" {'; '.join(x['errors'])} | | | | | |"))
@@ -391,10 +392,24 @@ def _ingest_one(data, rec):
     chem = rec["config"].get("chemistry")
     # chemistry runs (KROME network, float64) are their own model: "<model>chem", e.g. Bchem = model B with the
     # KROME network in place of the KI02 cooling curve
-    key = f"{rec['scheme']}|{rec['model']}{'chem' if chem else ''}|{rec['res']}"
+    # model C with radiative cooling is its own model "Ccool" (KI02 + Pallas cooling, as model B)
+    env = rec.get("env", {})
+    ccool = rec["model"] == "C" and env.get("CGOLS_COOLING") == "1"
+    key = f"{rec['scheme']}|{rec['model']}{'chem' if chem else 'cool' if ccool else ''}|{rec['res']}"
     cell = data["cells"].get(key)
     tag = f"{rec['tag']} ({rec['status']}, {rec['gpus']} x {rec['gpu_type']}, jobs {rec['job_ids'] or '-'})"
+    if ccool and (env.get("CGOLS_COOLING_CURVE", "ki02gf12") != "ki02gf12" or env.get("CGOLS_COOLING_PALLAS") != "1"):
+        return (f"SKIP {tag}: model C with cooling but not KI02 + Pallas cooling (the table's convention, "
+                "as for model B)"), None
     new_cell = None
+    if cell is None and ccool and rec["status"] == "complete":
+        new_cell = cell = {
+            "steps": rec["steps"], "steps_prov": "MEASURED",
+            "frames_gb": rec.get("frames_gb_total") or 0.0, "ckpt_gb": rec.get("ckpt_gb_each") or 0.0,
+            "note": (f"model C with KI02 cooling + FUV heating (Pallas cooling; {env.get('CGOLS_NUM_CLUSTERS', '16')} "
+                     f"clusters, {env.get('CGOLS_CLUSTER_KERNEL', 'full')} kernel, FUV source "
+                     f"{env.get('CGOLS_FUV_CLUSTERS', 'default')}); only this resolution measured"),
+            "layouts": []}
     if cell is None and chem and rec["status"] == "complete":
         new_cell = cell = {
             "steps": rec["steps"], "steps_prov": "MEASURED",
@@ -536,8 +551,8 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
     e = sub.add_parser("estimate", help="cost of a batch of runs")
     e.add_argument("-s", "--scheme", required=True, choices=["fd", "fv", "FD", "FV"])
-    e.add_argument("-m", "--model", required=True, choices=list("abcABC") + ["bchem", "Bchem"],
-                   help="A, B, C, or Bchem (model B with the KROME network instead of the KI02 curve, fp64)")
+    e.add_argument("-m", "--model", required=True, choices=list("abcABC") + ["bchem", "Bchem", "ccool", "Ccool"],
+                   help="A, B, C, Bchem (model B with the KROME network instead of the KI02 curve, fp64) or Ccool (model C + KI02 cooling)")
     e.add_argument("-r", "--res", type=int, required=True, choices=RESOLUTIONS)
     e.add_argument("-n", "--runs", type=int, default=1)
     e.add_argument("-g", "--gpus", type=int, default=None, help="H200s available in total")
@@ -551,7 +566,7 @@ def main():
     e.add_argument("--json", action="store_true", help="machine-readable output")
     c = sub.add_parser("compare", help="side-by-side table of several setups (all combinations)")
     c.add_argument("-s", "--scheme", nargs="+", default=["fd"], choices=["fd", "fv", "FD", "FV"])
-    c.add_argument("-m", "--model", nargs="+", default=["a"], choices=list("abcABC") + ["bchem", "Bchem"])
+    c.add_argument("-m", "--model", nargs="+", default=["a"], choices=list("abcABC") + ["bchem", "Bchem", "ccool", "Ccool"])
     c.add_argument("-r", "--res", type=int, nargs="+", default=[512], choices=RESOLUTIONS)
     c.add_argument("--platform", nargs="+", default=["horeka"], choices=["horeka", "horeka_b200", "compgpu12"])
     c.add_argument("-n", "--runs", type=int, default=1)

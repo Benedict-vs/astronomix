@@ -87,6 +87,9 @@ What the rules do (show the dry run to the user before `--apply`):
   for them); they are their own model `Bchem` (e.g. `FD|Bchem|512`, shown as "B + chemistry"); a
   complete one creates its cell if missing. `ingest --only TAG...` folds in only the given runs. Fill in
   memory if the record has none (it prints `WARNING memory unknown`) - ask the recording session.
+- Model C with radiative cooling (`CGOLS_FEEDBACK=clusters` + `CGOLS_COOLING=1`; record it with `-m c --force`)
+  is its own model `Ccool` ("C + KI02 cooling"); a complete KI02 + Pallas-cooling run creates its cell. Other
+  curves (e.g. CIE) or non-Pallas cooling are skipped, as for model B.
 - SKIPPED automatically: other fp64 runs, model B without Pallas cooling, cells not in the table.
 - `crashed`/`partial`: REPORT ONLY; stays in `incoming/`. Changing a cell's status (e.g.
   `fails`) or note is a decision for the user.
