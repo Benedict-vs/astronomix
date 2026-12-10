@@ -793,6 +793,88 @@
      "source": "_C512n128cool compgpu12 jobs - (a4ec3e8+fuv_clusters_central.diff), 21,588.2 s / 23,803 steps; record incoming/ingested/2026-12-06_C512n128cool.json"
     }
    ]
+  },
+  "FD|Ccool|128": {
+   "steps": 5562,
+   "steps_prov": "EXTRAPOLATED",
+   "frames_gb": 0.03,
+   "ckpt_gb": 0.09,
+   "layouts": [
+    {
+     "gpus": 1,
+     "gpu_type": "H200",
+     "s_per_step": 0.0196,
+     "mem_gib": 0.7,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "source": "model C at 128^3 (extrapolated, 1 GPUs, 0.0198 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992)"
+    }
+   ],
+   "note": "no C + cooling run at 128^3: model C at this resolution x the ratios measured at 512^3 (steps 0.984, per step 0.992; Pallas cooling costs ~nothing)",
+   "status": "not_recommended"
+  },
+  "FD|Ccool|256": {
+   "steps": 11367,
+   "steps_prov": "EXTRAPOLATED",
+   "frames_gb": 0.25,
+   "ckpt_gb": 0.73,
+   "layouts": [
+    {
+     "gpus": 1,
+     "gpu_type": "H200",
+     "s_per_step": 0.1776,
+     "mem_gib": 5,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "source": "model C at 256^3 (measured, 1 GPUs, 0.179 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992)"
+    }
+   ],
+   "note": "no C + cooling run at 256^3: model C at this resolution x the ratios measured at 512^3 (steps 0.984, per step 0.992; Pallas cooling costs ~nothing)"
+  },
+  "FD|Ccool|1024": {
+   "steps": 50932,
+   "steps_prov": "EXTRAPOLATED",
+   "frames_gb": 7.93,
+   "ckpt_gb": 46.0,
+   "layouts": [
+    {
+     "gpus": 4,
+     "gpu_type": "H200",
+     "s_per_step": 2.4609,
+     "mem_gib": 75.5,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "source": "model C at 1024^3 (benchmarked, 4 GPUs, 2.48 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992)"
+    },
+    {
+     "gpus": 8,
+     "gpu_type": "H200",
+     "s_per_step": 1.3287,
+     "mem_gib": 69,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "source": "model C at 1024^3 (measured, 8 GPUs, 1.339 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992)"
+    }
+   ],
+   "note": "no C + cooling run at 1024^3: model C at this resolution x the ratios measured at 512^3 (steps 0.984, per step 0.992; Pallas cooling costs ~nothing)"
+  },
+  "FD|Ccool|2048": {
+   "steps": 111637,
+   "steps_prov": "EXTRAPOLATED",
+   "frames_gb": 31.7,
+   "ckpt_gb": 365,
+   "layouts": [
+    {
+     "gpus": 32,
+     "gpu_type": "H200",
+     "s_per_step": 2.8082,
+     "mem_gib": 76,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "source": "model C at 2048^3 (extrapolated, 32 GPUs, 2.83 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992)"
+    }
+   ],
+   "note": "no C + cooling run at 2048^3: model C at this resolution x the ratios measured at 512^3 (steps 0.984, per step 0.992; Pallas cooling costs ~nothing)"
   }
  }
 }
