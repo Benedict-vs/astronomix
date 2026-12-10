@@ -200,7 +200,8 @@ function renderResult() {
   if (other) {
     const o = at(cell, other, Math.max(layoutsOf(cell, other)[0].gpus, Math.min(state.G, maxGpus(state.res, layoutsOf(cell, other)))));
     const r = o.wall / cur.wall;
-    cmp = `<div class="note">On ${other} with ${o.G} GPU${o.G > 1 ? "s" : ""}: ${fmtH(o.wall)}, ${fmtG(o.gpuH)} GPU-h — ${state.gpu} is ${r >= 1 ? `${r.toFixed(2)}× faster` : `${(1 / r).toFixed(2)}× slower`}. <span class="chip ${o.prov}">${o.prov}</span></div>`;
+    const oq = o.prov === "MEASURED" ? "" : ` (the ${other} value is ${o.prov.toLowerCase()})`;
+    cmp = `<div class="note"><div><span class="chip ${o.prov}">${o.prov}</span> Same run on ${other} with ${o.G} GPU${o.G > 1 ? "s" : ""}: ${fmtH(o.wall)}, ${fmtG(o.gpuH)} GPU-h, so ${state.gpu} is ${r >= 1 ? `${r.toFixed(2)}× faster` : `${(1 / r).toFixed(2)}× slower`}${oq}.</div></div>`;
   }
   const warn = [];
   if (cell.status === "not_recommended") warn.push("Not recommended at this resolution: the cluster complexes are under 3 cells wide.");
