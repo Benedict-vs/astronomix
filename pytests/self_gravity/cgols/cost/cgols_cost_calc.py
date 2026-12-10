@@ -268,7 +268,27 @@ def table_markdown(data):
     return "\n".join(lines) + "\n"
 
 
+def check_monotone(data):
+    """Warn when more GPUs give a LONGER wall time within one cell and GPU type: that means two layouts come
+    from different configurations (e.g. old vs Pallas cooling) and must not sit in the same cell."""
+    bad = []
+    for key, c in data["cells"].items():
+        by = {}
+        for L in c["layouts"]:
+            by.setdefault(L.get("gpu_type", "H200"), []).append(L)
+        for g, lays in by.items():
+            lays = sorted(lays, key=lambda L: L["gpus"])
+            for a, b in zip(lays, lays[1:]):
+                if b["gpus"] > a["gpus"] and b["s_per_step"] > a["s_per_step"] * 1.02:
+                    bad.append(f"{key} {g}: {a['gpus']} GPU {a['s_per_step']:g} s/step [{a['prov']}] but "
+                               f"{b['gpus']} GPU {b['s_per_step']:g} s/step [{b['prov']}]")
+    for line in bad:
+        print("WARNING more GPUs but slower:", line)
+    return bad
+
+
 def build(data):
+    check_monotone(data)
     MD.write_text(table_markdown(data))
     blob = json.dumps(data, separators=(",", ":"))
     for page in (HTML, ARTIFACT):

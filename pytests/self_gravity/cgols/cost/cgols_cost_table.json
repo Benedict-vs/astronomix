@@ -402,13 +402,6 @@
    "ckpt_gb": 5.71,
    "layouts": [
     {
-     "gpus": 2,
-     "s_per_step": 2.38,
-     "mem_gib": 26.6,
-     "prov": "MEASURED",
-     "source": "_B512 (KI02) HoreKa job 127150 (1,2,1,1): 13.23 h, 26.5 GPU-h (memory note only, no log in the repo); s/step rises from ~1.1 to 4-4.8 after 52.5 Myr; memory: Pallas-cooling smoke 27,258 MiB"
-    },
-    {
      "gpus": 1,
      "s_per_step": 1.03,
      "mem_gib": 38,
@@ -425,7 +418,17 @@
      "source": "Pallas cooling: FD-A512 2-GPU (0.559 s/step, job 117181) x 1.03"
     }
    ],
-   "note": "the measured run (job 127150) used the slower non-Pallas cooling path; the Pallas-cooling layouts (production default since B1024) scale FD-A512 by the measured B256/A256 per-step ratio (1.03) and B/A step ratio"
+   "note": "no model-B 512^3 run with Pallas cooling exists yet: both layouts scale FD-A512 by the measured B256/A256 per-step ratio (1.03). The measured run (job 127150, 2 GPUs, 2.38 s/step, 26.5 GPU-h) used the old ~4x slower non-Pallas cooling path and is kept under superseded_layouts only",
+   "superseded_layouts": [
+    {
+     "gpus": 2,
+     "s_per_step": 2.38,
+     "mem_gib": 26.6,
+     "prov": "MEASURED",
+     "source": "_B512 (KI02) HoreKa job 127150 (1,2,1,1): 13.23 h, 26.5 GPU-h (memory note only, no log in the repo); s/step rises from ~1.1 to 4-4.8 after 52.5 Myr; memory: Pallas-cooling smoke 27,258 MiB",
+     "superseded": "old non-Pallas cooling path (~4x slower per step); the table assumes CGOLS_COOLING_PALLAS=1 for model B"
+    }
+   ]
   },
   "FD|B|1024": {
    "steps": 41911,
