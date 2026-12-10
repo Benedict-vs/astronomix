@@ -1,0 +1,53 @@
+{
+ "tag": "_nbench_n8000b",
+ "scheme": "FD",
+ "model": "C",
+ "res": 1024,
+ "status": "bench",
+ "gpu_type": "B200",
+ "platform": "horeka_b200",
+ "partition": "dev-gpu-b200",
+ "job_ids": [
+  154662
+ ],
+ "code_commit": "90c26e6",
+ "gpus": 4,
+ "nodes": 1,
+ "split": "(1, 2, 2, 1)",
+ "env": {
+  "CGOLS_SOLVER": "fd",
+  "CGOLS_COOLING": "0",
+  "CGOLS_FEEDBACK": "clusters",
+  "CGOLS_CLUSTER_KERNEL": "local",
+  "CGOLS_X64": "0",
+  "CGOLS_BENCH_STEPS": "100",
+  "CGOLS_NUM_CLUSTERS": "8000",
+  "CGOLS_CLUSTER_RADIUS_PC": "30"
+ },
+ "config": {
+  "precision": "fp32",
+  "cooling_pallas": null,
+  "feedback": "clusters",
+  "riemann": null,
+  "fv_fofc": null,
+  "chemistry": null
+ },
+ "t_end_myr": null,
+ "steps": 100,
+ "time_integration_s": 187.7,
+ "time_integration_s_estimated_part": null,
+ "s_per_step": 1.877,
+ "bench_elapsed_s": 558.39,
+ "mem_compiled_mib_per_gpu": 92281.95,
+ "mem_nvidia_smi_gib_peak": null,
+ "ckpt_gb_each": null,
+ "frames_gb_total": null,
+ "sources": {
+  "logs": [
+   "/tmp/claude-2736/-export-home-bschuber-astronomix/7a853e17-9720-4584-a044-ed937088ecf1/scratchpad/c2048n1000/nbench/out/nbench_154662/n8000b.log"
+  ],
+  "diag_log": null
+ },
+ "recorded": "2026-12-10T19:35:50",
+ "notes": "STEADY s/step after compilation = 1.3993 (rank 'Time elapsed' / 100 steps); s_per_step here includes compilation, and bench_elapsed_s sums the 4 ranks' identical timers. Job 154662 (one job, 4 benches): 1024^3 on 1 node x 4 B200, split (1,2,2,1) = per-GPU load of 2048^3 on 32 GPUs; N=8000 R=30 pc (3.1 cells, as N=8000 at 2048^3); clusters alive from t=0; not --exclusive (4x8 cores). Result: N=8000 costs the same per step as N=1000 (<0.2 %)."
+}
