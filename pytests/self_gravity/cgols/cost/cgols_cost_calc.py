@@ -56,7 +56,7 @@ def estimate(data, scheme, model, res, runs=1, gpus=4, platform="horeka", end_my
              gpus_per_run=None):
     """Return a dict with the answer, the provenance flags used, and warnings/errors."""
     scheme = scheme.upper()
-    model = model[0].upper() + model[1:].lower()  # a -> A, achem -> Achem
+    model = model[0].upper() + model[1:].lower()  # b -> B, bchem -> Bchem
     meta = data["meta"]
     out = {"errors": [], "warnings": [], "prov": {}}
     cell = data["cells"].get(f"{scheme}|{model}|{res}")
@@ -188,7 +188,7 @@ def fmt_h(h):
 def print_estimate(r, a):
     nodes = f" = {a.nodes} node(s)" if a.nodes else ""
     gt = load()["meta"]["platforms"][a.platform]["gpu_type"]
-    mod = {"achem": "A + chemistry"}.get(a.model.lower(), a.model.upper())
+    mod = {"bchem": "B + chemistry (KROME network instead of the KI02 curve)"}.get(a.model.lower(), a.model.upper())
     head = f"{a.runs} x {a.scheme.upper()} model {mod} {a.res}^3 to {a.end:g} Myr on {a.gpus} {gt}{nodes} ({a.platform})"
     print(head)
     for e in r["errors"]:
@@ -226,7 +226,7 @@ def compare(data, a):
         P = data["meta"]["platforms"][pl]
         g = a.nodes * P["gpus_per_node"] if a.nodes else (a.gpus or P["gpus_per_node"])
         x = estimate(data, s, m, r, a.runs, g, pl, a.end)
-        mod = {"achem": "A+chem"}.get(m.lower(), m.upper())
+        mod = {"bchem": "B+chem"}.get(m.lower(), m.upper())
         head = f"| {s.upper()} {mod} {r}³ | {g} {P['gpu_type']} ({pl}) |"
         if x["errors"] or "run_wall_h" not in x:
             rows.append((float("inf"), head + f" {'; '.join(x['errors'])} | | | | | |"))
@@ -316,7 +316,11 @@ def record(a):
     if env.get("CGOLS_SOLVER", scheme.lower()).upper() != scheme:
         raise SystemExit(f"--env says CGOLS_SOLVER={env['CGOLS_SOLVER']} but the log shows {scheme}")
     model = a.model.upper()
-    if cooling != (model == "B") and not a.force:
+    # A chemistry run is model B with the KROME network in place of the KI02 curve: no cooling-curve line.
+    if env.get("CGOLS_CHEMISTRY") == "1":
+        if model != "B" and not a.force:
+            raise SystemExit(f"a chemistry run (CGOLS_CHEMISTRY=1) is model B with the KROME network, not {model} (--force to override)")
+    elif cooling != (model == "B") and not a.force:
         raise SystemExit(f"model {model} but the log says radiative cooling {'ON' if cooling else 'OFF'} (--force to override)")
 
     bench = int(env.get("CGOLS_BENCH_STEPS", "0") or 0)
@@ -385,7 +389,8 @@ def record(a):
 def _ingest_one(data, rec):
     """Return (action text, function applying it or None)."""
     chem = rec["config"].get("chemistry")
-    # chemistry runs (KROME network, float64) are their own model: "<model>chem", e.g. Achem
+    # chemistry runs (KROME network, float64) are their own model: "<model>chem", e.g. Bchem = model B with the
+    # KROME network in place of the KI02 cooling curve
     key = f"{rec['scheme']}|{rec['model']}{'chem' if chem else ''}|{rec['res']}"
     cell = data["cells"].get(key)
     tag = f"{rec['tag']} ({rec['status']}, {rec['gpus']} x {rec['gpu_type']}, jobs {rec['job_ids'] or '-'})"
@@ -394,7 +399,7 @@ def _ingest_one(data, rec):
         new_cell = cell = {
             "steps": rec["steps"], "steps_prov": "MEASURED",
             "frames_gb": rec.get("frames_gb_total") or 0.0, "ckpt_gb": rec.get("ckpt_gb_each") or 0.0,
-            "note": (f"model {rec['model']} hydro + KROME chemistry ({chem.get('network')}, "
+            "note": (f"model {rec['model']} with the KROME network in place of the KI02 curve ({chem.get('network')}, "
                      f"{'radiation field per cell' if chem.get('field_per_cell') else 'one radiation field'}), "
                      f"{rec['config'].get('precision')}; only this resolution measured"),
             "layouts": []}
@@ -403,7 +408,7 @@ def _ingest_one(data, rec):
     if rec["status"] in ("crashed", "partial"):
         return (f"REPORT ONLY {tag}: {rec['status']} at {rec['t_end_myr']} Myr after {rec['steps']:,} steps - "
                 "decide by hand (e.g. status 'fails' or a note)"), None
-    if rec["model"] == "B" and rec["config"].get("cooling_pallas") is False:
+    if rec["model"] == "B" and not chem and rec["config"].get("cooling_pallas") is False:
         return f"SKIP {tag}: model B without Pallas cooling (the table assumes CGOLS_COOLING_PALLAS=1)", None
     if rec["config"].get("precision") == "fp64" and not chem:
         return f"SKIP {tag}: fp64 run (the table is fp32)", None
@@ -459,6 +464,8 @@ def _ingest_one(data, rec):
 
 def ingest(a):
     files = sorted(INCOMING.glob("*.json"))
+    if a.only:
+        files = [f for f in files if json.loads(f.read_text())["tag"] in a.only]
     if not files:
         print("incoming/ is empty - nothing to ingest")
         return
@@ -488,13 +495,49 @@ def ingest(a):
         print("left in incoming/ (not applied; --archive-all to move them anyway):", ", ".join(left))
 
 
+def rename_model(a):
+    """Rename every cell <scheme>|OLD|<res> to <scheme>|NEW|<res> and the step-profile fallback <scheme>-OLD (to
+    <scheme>-<NEW without "chem">). The measurements are not touched; the rename is logged in each cell's note."""
+    data = load()
+    keys = [k for k in data["cells"] if k.split("|")[1] == a.old]
+    fallback = data["meta"].get("steps_profile", {}).get("fallback", {})
+    fkeys = [k for k in fallback if k.split("-", 1)[1] == a.old]
+    for k in keys:
+        s, _, r = k.split("|")
+        print(f"  cell {k} -> {s}|{a.new}|{r}")
+    for k in fkeys:
+        s = k.split("-", 1)[0]
+        print(f"  step-profile fallback {k}: {fallback[k]} -> {s}-{a.new}: {s}-{a.new.replace('chem', '')}")
+    if not keys and not fkeys:
+        print(f"no cells of model {a.old}")
+        return
+    if not a.apply:
+        print("dry run - re-run with --apply")
+        return
+    today = __import__("datetime").date.today().isoformat()
+    for k in keys:
+        s, _, r = k.split("|")
+        cell = data["cells"].pop(k)
+        if a.note_old:
+            cell["note"] = cell.get("note", "").replace(a.note_old, a.note_new)
+        cell["note"] = (cell.get("note", "") + f" | model renamed {a.old} -> {a.new} ({today})").lstrip(" |")
+        data["cells"][f"{s}|{a.new}|{r}"] = cell
+    for k in fkeys:
+        s = k.split("-", 1)[0]
+        fallback.pop(k)
+        fallback[f"{s}-{a.new}"] = f"{s}-{a.new.replace('chem', '')}"
+    data["meta"]["updated"] = today
+    TABLE.write_text(json.dumps(data, indent=1) + "\n")
+    build(data)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     e = sub.add_parser("estimate", help="cost of a batch of runs")
     e.add_argument("-s", "--scheme", required=True, choices=["fd", "fv", "FD", "FV"])
-    e.add_argument("-m", "--model", required=True, choices=list("abcABC") + ["achem", "Achem"],
-                   help="A, B, C, or Achem (model A + KROME chemistry, fp64)")
+    e.add_argument("-m", "--model", required=True, choices=list("abcABC") + ["bchem", "Bchem"],
+                   help="A, B, C, or Bchem (model B with the KROME network instead of the KI02 curve, fp64)")
     e.add_argument("-r", "--res", type=int, required=True, choices=RESOLUTIONS)
     e.add_argument("-n", "--runs", type=int, default=1)
     e.add_argument("-g", "--gpus", type=int, default=None, help="H200s available in total")
@@ -508,7 +551,7 @@ def main():
     e.add_argument("--json", action="store_true", help="machine-readable output")
     c = sub.add_parser("compare", help="side-by-side table of several setups (all combinations)")
     c.add_argument("-s", "--scheme", nargs="+", default=["fd"], choices=["fd", "fv", "FD", "FV"])
-    c.add_argument("-m", "--model", nargs="+", default=["a"], choices=list("abcABC") + ["achem", "Achem"])
+    c.add_argument("-m", "--model", nargs="+", default=["a"], choices=list("abcABC") + ["bchem", "Bchem"])
     c.add_argument("-r", "--res", type=int, nargs="+", default=[512], choices=RESOLUTIONS)
     c.add_argument("--platform", nargs="+", default=["horeka"], choices=["horeka", "horeka_b200", "compgpu12"])
     c.add_argument("-n", "--runs", type=int, default=1)
@@ -541,11 +584,20 @@ def main():
     ig = sub.add_parser("ingest", help="fold incoming/*.json into the table (dry run unless --apply)")
     ig.add_argument("--apply", action="store_true")
     ig.add_argument("--archive-all", action="store_true", help="also archive records that were only reported")
+    ig.add_argument("--only", nargs="+", metavar="TAG", help="ingest only the records of these run tags (e.g. _chem512)")
+    rn = sub.add_parser("rename-model", help="rename a model's cells, e.g. Achem -> Bchem (dry run unless --apply)")
+    rn.add_argument("old")
+    rn.add_argument("new")
+    rn.add_argument("--note-old", default="", help="text in the cells' notes to replace")
+    rn.add_argument("--note-new", default="", help="its replacement")
+    rn.add_argument("--apply", action="store_true")
     a = p.parse_args()
     if a.cmd == "record":
         return record(a)
     if a.cmd == "ingest":
         return ingest(a)
+    if a.cmd == "rename-model":
+        return rename_model(a)
     data = load()
     if a.cmd == "compare":
         return compare(data, a)

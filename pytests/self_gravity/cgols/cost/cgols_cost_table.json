@@ -1,7 +1,7 @@
 {
  "meta": {
   "title": "CGOLS run cost table (H200)",
-  "updated": "2026-12-05",
+  "updated": "2026-12-10",
   "description": "Time and cost of one CGOLS run (box N^2 x 2N, to 75 Myr) per scheme, model and resolution on NVIDIA H200 (HoreKa gpu-h200 and compgpu12). Single source of truth for cgols_cost_calc.py (CLI + markdown table) and cgols_cost_calculator.html (embedded copy, rebuilt by `python cgols_cost_calc.py build`).",
   "provenance_flags": {
    "MEASURED": "full run to 75 Myr; s/step = time_integration wall (incl. JIT compile + frame/checkpoint I/O) / number of steps",
@@ -123,7 +123,7 @@
    "fallback": {
     "FV-B": "FD-B",
     "FV-C": "FV-A",
-    "FD-Achem": "FD-A"
+    "FD-Bchem": "FD-B"
    },
    "caveat": "model B's late steps are slower (B512 rose from ~1.1 to 4-4.8 s/step after 52.5 Myr), so for B an early end time is cheaper than the step fraction suggests is NOT guaranteed - the estimate scales steps only"
   },
@@ -734,12 +734,12 @@
     }
    ]
   },
-  "FD|Achem|256": {
+  "FD|Bchem|256": {
    "steps": 8156,
    "steps_prov": "MEASURED",
    "frames_gb": 1.28,
    "ckpt_gb": 5.41,
-   "note": "model A hydro + KROME chemistry (react_galaxy_ism_plus_cr_fuv_savin, radiation field per cell), fp64; only this resolution measured",
+   "note": "model B with the KROME network in place of the KI02 curve (react_galaxy_ism_plus_cr_fuv_savin, radiation field per cell), fp64; only this resolution measured | model renamed Achem -> Bchem (2026-12-10)",
    "layouts": [
     {
      "gpus": 1,
@@ -749,6 +749,24 @@
      "mem_approx": true,
      "prov": "MEASURED",
      "source": "_chem256fuv_v3 compgpu12 jobs - (6bbf78f), 46,934.7 s / 8,156 steps; record incoming/ingested/2026-12-05_chem256fuv_v3.json; memory = 48,300 MiB compiled (5-step bench of the same code, per the record's note) + ~10 GiB Warp buffers outside XLA; GPU sharing after the start not checked"
+    }
+   ]
+  },
+  "FD|Bchem|512": {
+   "steps": 20234,
+   "steps_prov": "MEASURED",
+   "frames_gb": 5.2,
+   "ckpt_gb": 40.8,
+   "note": "model B with the KROME network in place of the KI02 curve (react_galaxy_ism_plus_cr_fuv_savin, radiation field per cell), fp64; only this resolution measured",
+   "layouts": [
+    {
+     "gpus": 4,
+     "gpu_type": "B200",
+     "s_per_step": 6.86123,
+     "mem_gib": 91.1,
+     "mem_approx": false,
+     "prov": "MEASURED",
+     "source": "_chem512 horeka_b200 jobs [144775, 146725, 149055] (b8c84e4 + runner a4ec3e8 (astronomix-chem copy)), 138,830.1 s / 20,234 steps; record incoming/ingested/2026-12-10_chem512_job144775.json"
     }
    ]
   }

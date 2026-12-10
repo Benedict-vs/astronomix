@@ -1,6 +1,6 @@
 # CGOLS run cost table (H200)
 
-Generated from `cgols_cost_table.json` (updated 2026-12-05) by `python cgols_cost_calc.py build`; do not edit by hand.
+Generated from `cgols_cost_table.json` (updated 2026-12-10) by `python cgols_cost_calc.py build`; do not edit by hand.
 
 One run, box N²×2N, to 75 Myr. M = measured full run, B = benchmarked, E = extrapolated (flag of steps / of s/step). Wall and GPU-h include compile and I/O.
 
@@ -43,4 +43,5 @@ One run, box N²×2N, to 75 Myr. M = measured full run, B = benchmarked, E = ext
 | FV | C | 512 | H200 | 1 | 18,890 | 0.219 | 1.1 h | 1.15 | 0.0153 | ~40 | 1.98 | 4.8 | E/E | never run | FV-A512 x C/A |
 | FV | C | 1024 | H200 | 4 | 40,700 | 0.533 | 6.0 h | 24.10 | 0.321 | ~90 | 7.93 | 38.3 | E/E | never run | FV-A1024 x C/A |
 | FV | C | 2048 | H200 | 32 | 84,100 | 0.583 | 13.6 h | 435.82 | 5.81 | ~90 | 31.7 | 305.6 | E/E | never run | FV-A2048 x C/A |
-| FD | Achem | 256 | H200 | 1 | 8,156 | 5.75462 | 13.0 h | 13.04 | 0.174 | ~57.2 | 1.28 | 5.41 | M/M |  | _chem256fuv_v3 compgpu12 jobs - (6bbf78f), 46,934.7 s / 8,156 steps; record incoming/ingested/2026-12-05_chem256fuv_v3.json; memory = 48,300 MiB compiled (5-step bench of the same code, per the record's note) + ~10 GiB Warp buffers outside XLA; GPU sharing after the start not checked |
+| FD | Bchem | 256 | H200 | 1 | 8,156 | 5.75462 | 13.0 h | 13.04 | 0.174 | ~57.2 | 1.28 | 5.41 | M/M |  | _chem256fuv_v3 compgpu12 jobs - (6bbf78f), 46,934.7 s / 8,156 steps; record incoming/ingested/2026-12-05_chem256fuv_v3.json; memory = 48,300 MiB compiled (5-step bench of the same code, per the record's note) + ~10 GiB Warp buffers outside XLA; GPU sharing after the start not checked |
+| FD | Bchem | 512 | B200 | 4 | 20,234 | 6.86123 | 38.6 h | 154.26 | 2.06 | 91.1 | 5.2 | 40.8 | M/M |  | _chem512 horeka_b200 jobs [144775, 146725, 149055] (b8c84e4 + runner a4ec3e8 (astronomix-chem copy)), 138,830.1 s / 20,234 steps; record incoming/ingested/2026-12-10_chem512_job144775.json |

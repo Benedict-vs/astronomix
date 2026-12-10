@@ -1,14 +1,14 @@
 {
- "tag": "_chem512b200x4t1",
+ "tag": "_chem512b200x4t3",
  "scheme": "FD",
- "model": "A",
+ "model": "B",
  "res": 512,
  "status": "partial",
  "gpu_type": "B200",
  "platform": "horeka_b200",
  "partition": "dev-gpu-b200",
  "job_ids": [
-  144019
+  144040
  ],
  "code_commit": "b8c84e4",
  "gpus": 4,
@@ -26,7 +26,7 @@
  },
  "config": {
   "precision": "fp64",
-  "cooling_pallas": null,
+  "cooling_pallas": false,
   "feedback": "central",
   "riemann": null,
   "fv_fofc": null,
@@ -37,19 +37,20 @@
  },
  "t_end_myr": 2.5,
  "steps": 107,
- "time_integration_s": 623.6,
- "s_per_step": 5.82804,
+ "time_integration_s": 626.4,
+ "time_integration_s_estimated_part": null,
+ "s_per_step": 5.85421,
  "bench_elapsed_s": null,
  "mem_compiled_mib_per_gpu": 89233.9,
- "mem_nvidia_smi_gib_peak": 152.4,
+ "mem_nvidia_smi_gib_peak": 92.1,
  "ckpt_gb_each": null,
  "frames_gb_total": null,
  "sources": {
   "logs": [
-   "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/horeka/cgols_144019.out"
+   "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/horeka/cgols_144040.out"
   ],
-  "diag_log": "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/horeka/cgols_diag_chem512b200x4t1.log"
+  "diag_log": "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/horeka/cgols_diag_chem512b200x4t3.log"
  },
- "recorded": "2026-12-05T23:42:38",
- "notes": "chemistry test to 2.5 Myr (early phase, no wind yet: s/step below the full-run mean); smi 152 GiB = XLA grown to its cap (0.8 of 184 GiB) + Warp, not the need; cap test at 0.55 = job 144028"
+ "recorded": "2026-12-10T14:10:06",
+ "notes": "chemistry test to 2.5 Myr (early phase, no wind yet); allocator cuda_async, XLA cap 0.55 of 184 GiB (= H200 size): smi peak 92 GiB is the real need; frames bit-identical to the BFC run 144019"
 }

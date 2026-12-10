@@ -82,8 +82,10 @@ What the rules do (show the dry run to the user before `--apply`):
   (MEASURED beats BENCHMARKED beats EXTRAPOLATED); otherwise KEEP with the % difference, worth
   mentioning if it is large (>10 %).
 - A MEASURED record also sets the cell's step count if that was not measured yet.
-- Chemistry runs (KROME, `CGOLS_CHEMISTRY=1`, fp64) are their own model `<model>chem` (e.g.
-  `FD|Achem|256`, shown as "A + chemistry"); a complete one creates its cell if missing. Fill in
+- Chemistry runs (KROME, `CGOLS_CHEMISTRY=1`, fp64) are model B with the KROME network in place of
+  the KI02 cooling curve: record them with `-m b` (the parser accepts B without a cooling-curve line
+  for them); they are their own model `Bchem` (e.g. `FD|Bchem|512`, shown as "B + chemistry"); a
+  complete one creates its cell if missing. `ingest --only TAG...` folds in only the given runs. Fill in
   memory if the record has none (it prints `WARNING memory unknown`) - ask the recording session.
 - SKIPPED automatically: other fp64 runs, model B without Pallas cooling, cells not in the table.
 - `crashed`/`partial`: REPORT ONLY; stays in `incoming/`. Changing a cell's status (e.g.

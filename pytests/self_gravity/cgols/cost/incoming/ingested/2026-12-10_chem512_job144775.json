@@ -1,7 +1,7 @@
 {
  "tag": "_chem512",
  "scheme": "FD",
- "model": "A",
+ "model": "B",
  "res": 512,
  "status": "complete",
  "gpu_type": "B200",
@@ -30,7 +30,7 @@
  },
  "config": {
   "precision": "fp64",
-  "cooling_pallas": null,
+  "cooling_pallas": false,
   "feedback": "central",
   "riemann": null,
   "fv_fofc": null,
@@ -57,6 +57,6 @@
   ],
   "diag_log": "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/horeka/cgols_diag_chem512.log"
  },
- "recorded": "2026-12-10T10:29:48",
+ "recorded": "2026-12-10T14:10:06",
  "notes": "full 75 Myr chemistry run in 3 legs (18 h, 18 h, 2.6 h); legs 1-2 killed at their time limit, their time_integration taken from the GPU-active window of gpu_<job>.csv (64,736 + 64,732 s; leg 3 window 9,311 s vs logged 9,362 s); 677 steps repeated after the two restarts are in the time but not the step count (3.3 %); allocator cuda_async, XLA cap 0.8; compiled memory 89,234 MiB/GPU from the same-code test 144019 (production logs do not print it), nvidia-smi peak 93,323 MiB; 0 unfinished-cell lines; checkpoint = 735 GB / 18 kept"
 }
