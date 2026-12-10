@@ -246,20 +246,23 @@
    "ckpt_gb": 45.3,
    "layouts": [
     {
-     "gpus": 4,
-     "s_per_step": 2.1,
-     "mem_gib": 75.5,
-     "prov": "BENCHMARKED",
-     "source": "40-step bench HoreKa job 78397 (77,348 MiB), memory note only; x measured steps"
-    },
-    {
      "gpus": 8,
      "s_per_step": 1.314,
      "mem_gib": 69,
      "prov": "MEASURED",
      "source": "_A1024 HoreKa job 93951 (8 GPUs, 1 node): 15.46 h, 123.7 GPU-h; nvidia-smi 66-71 GiB (gpu_93951.csv); seed rerun 127497 (2 nodes) 1.295 s/step"
+    },
+    {
+     "gpus": 4,
+     "gpu_type": "H200",
+     "s_per_step": 2.434,
+     "mem_gib": 75.5,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "source": "C1024 4-GPU bench (HoreKa pre-test 133267, 17 Nov, current code: 2.48 s/step, 77,307 MiB) x A/C per step on 8 GPUs (1.314/1.339 = 0.981); replaces the 15 Oct bench 78397 (2.10 s/step), which predates the PP-WENO / dual-energy / WENO-Z numerics"
     }
-   ]
+   ],
+   "note": "4-GPU layout extrapolated from the current-code C1024 4-GPU bench; the old 15 Oct A1024 bench (job 78397) was removed (pre-merge numerics)"
   },
   "FD|A|2048": {
    "steps": 92826,
@@ -418,17 +421,7 @@
      "source": "Pallas cooling: FD-A512 2-GPU (0.559 s/step, job 117181) x 1.03"
     }
    ],
-   "note": "no model-B 512^3 run with Pallas cooling exists yet: both layouts scale FD-A512 by the measured B256/A256 per-step ratio (1.03). The measured run (job 127150, 2 GPUs, 2.38 s/step, 26.5 GPU-h) used the old ~4x slower non-Pallas cooling path and is kept under superseded_layouts only",
-   "superseded_layouts": [
-    {
-     "gpus": 2,
-     "s_per_step": 2.38,
-     "mem_gib": 26.6,
-     "prov": "MEASURED",
-     "source": "_B512 (KI02) HoreKa job 127150 (1,2,1,1): 13.23 h, 26.5 GPU-h (memory note only, no log in the repo); s/step rises from ~1.1 to 4-4.8 after 52.5 Myr; memory: Pallas-cooling smoke 27,258 MiB",
-     "superseded": "old non-Pallas cooling path (~4x slower per step); the table assumes CGOLS_COOLING_PALLAS=1 for model B"
-    }
-   ]
+   "note": "no model-B 512^3 run with Pallas cooling exists yet: both layouts scale FD-A512 by the measured B256/A256 per-step ratio (1.03)"
   },
   "FD|B|1024": {
    "steps": 41911,
