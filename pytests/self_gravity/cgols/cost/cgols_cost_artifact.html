@@ -161,21 +161,28 @@ function at(cell, type, G) {
 }
 
 // ---------- state ----------
-const state = { model: "B", res: 512, chem: false, gpu: "H200", scheme: "FD", G: null, autoGpu: true };
+// What the user picked (pref*) stays across changes; chem / gpu / G are what the current setup can use.
+const state = { model: "B", res: 512, scheme: "FD", chemPref: false, gpuPref: null, GPref: null,
+                chem: false, gpu: "H200", G: null, adjusted: [] };
 function normalise() {
-  if (state.chem && state.model !== "B") state.chem = false;
+  state.adjusted = [];
+  state.chem = state.chemPref && state.model === "B";
+  if (state.chemPref && !state.chem) state.adjusted.push("chemistry is off: it exists only for model B");
   const cell = cellFor(state);
-  if (cell) {
-    const types = gpuTypes(cell);
-    if (state.autoGpu) {  // new setup (not a GPU click): start on the GPU type whose smallest layout has the best data
-      state.autoGpu = false;
-      const score = t => { const L = layoutsOf(cell, t)[0]; return PROV.indexOf(worst(L.prov, cell.steps_prov)); };
-      const best = [...types].sort((a, b) => score(a) - score(b))[0];
-      if (!types.includes(state.gpu) || score(best) < score(state.gpu)) state.gpu = best;
-    }
-    if (!types.includes(state.gpu)) state.gpu = types[0];
-    const lays = layoutsOf(cell, state.gpu), min = lays[0].gpus, max = maxGpus(state.res, lays);
-    if (!state.G || state.G < min || state.G > max) state.G = min;
+  if (!cell) return;
+  const types = gpuTypes(cell);
+  if (state.gpuPref && types.includes(state.gpuPref)) state.gpu = state.gpuPref;
+  else {  // no GPU picked, or the picked one is not measured here: the type whose smallest layout has the best data
+    const score = t => { const L = layoutsOf(cell, t)[0]; return PROV.indexOf(worst(L.prov, cell.steps_prov)); };
+    state.gpu = [...types].sort((a, b) => score(a) - score(b))[0];
+    if (state.gpuPref) state.adjusted.push(`${state.gpu} instead of ${state.gpuPref}: no ${state.gpuPref} data for this setup`);
+  }
+  const lays = layoutsOf(cell, state.gpu), min = lays[0].gpus, max = maxGpus(state.res, lays);
+  const want = state.GPref || min;
+  state.G = Math.min(max, Math.max(min, want));
+  if (state.GPref && state.G !== state.GPref) {
+    const n = g => `${g} GPU${g > 1 ? "s" : ""}${g >= GPN ? ` (${g / GPN} node${g > GPN ? "s" : ""})` : ""}`;
+    state.adjusted.push(`${n(state.G)} instead of your ${n(state.GPref)}: this setup needs ${state.G > state.GPref ? `at least ${n(min)}` : `at most ${n(max)}`}`);
   }
 }
 
@@ -185,15 +192,15 @@ function seg(id, items, cur, onPick) {
   $(id).onclick = e => { const b = e.target.closest("button"); if (b && !b.disabled) onPick(b.dataset.v); };
 }
 function renderControls() {
-  seg("c-model", MODELS.map(m => ({ v: m.id, t: m.label, title: m.desc })), state.model, v => { state.model = v; state.G = null; state.autoGpu = true; render(); });
+  seg("c-model", MODELS.map(m => ({ v: m.id, t: m.label, title: m.desc })), state.model, v => { state.model = v; render(); });
   $("h-model").textContent = MODELS.find(m => m.id === state.model).desc;
-  seg("c-res", RES.map(r => ({ v: r, t: `${r}³` })), state.res, v => { state.res = +v; state.G = null; state.autoGpu = true; render(); });
+  seg("c-res", RES.map(r => ({ v: r, t: `${r}³` })), state.res, v => { state.res = +v; render(); });
   const chemOK = state.model === "B";
-  seg("c-chem", [{ v: "off", t: "off" }, { v: "on", t: "on", dis: !chemOK }], state.chem ? "on" : "off", v => { state.chem = v === "on"; state.G = null; state.autoGpu = true; render(); });
+  seg("c-chem", [{ v: "off", t: "off" }, { v: "on", t: "on", dis: !chemOK }], state.chem ? "on" : "off", v => { state.chemPref = v === "on"; render(); });
   $("h-chem").textContent = chemOK ? "KROME network in place of the KI02 curve (float64)" : "only with model B";
-  seg("c-scheme", [{ v: "FD", t: "FD" }, { v: "FV", t: "FV" }], state.scheme, v => { state.scheme = v; state.G = null; state.autoGpu = true; render(); });
+  seg("c-scheme", [{ v: "FD", t: "FD" }, { v: "FV", t: "FV" }], state.scheme, v => { state.scheme = v; render(); });
   const cell = cellFor(state), types = cell ? gpuTypes(cell) : [];
-  seg("c-gpu", ["H200", "B200"].map(t => ({ v: t, t, dis: !types.includes(t) })), state.gpu, v => { state.gpu = v; state.G = null; render(); });
+  seg("c-gpu", ["H200", "B200"].map(t => ({ v: t, t, dis: !types.includes(t) })), state.gpu, v => { state.gpuPref = v; render(); });
   $("h-gpu").textContent = !cell ? "" : types.length > 1 ? "both measured: compare below" : `${types[0]} only (${types[0] === "H200" ? "B200" : "H200"} not measured)`;
 }
 
@@ -219,7 +226,7 @@ function renderResult() {
   const clusterNote = state.model === "C" || state.model === "Ccool"
     ? `<div class="note"><div>Number of clusters: with the local cluster kernel (<code>CGOLS_CLUSTER_KERNEL=local</code>) it does not change the cost (1024³ on 8 GPUs: 1.338 s/step for 1000 clusters, 1.339 for 16). With the default full kernel it does: at 512³, 64 clusters cost 1.8× and 128 clusters 2.7× the 16-cluster step, and 128 clusters needed a larger GPU memory pool (98 % instead of 95 %). Many clusters: use the local kernel.</div></div>`
     : "";
-  const warn = [];
+  const warn = state.adjusted.map(a => a[0].toUpperCase() + a.slice(1) + ".");
   if (cell.status === "not_recommended") warn.push("Not recommended at this resolution: the cluster complexes are under 3 cells wide.");
   if (cell.status === "never_run") warn.push("No run of this setup exists yet; every number is scaled from other runs.");
   if (cur.prov === "ESTIMATED") warn.push(`${state.G} GPUs is more than any measured run of this setup (largest: ${cur.src.gpus}); the wall time assumes ${Math.round(EFF * 100)} % efficiency per doubling.`);
@@ -244,8 +251,8 @@ function renderResult() {
     ${cmp}
     ${clusterNote}
     ${warn.map(w => `<div class="banner e">${w}</div>`).join("")}`;
-  $("g-dn").onclick = () => { state.G = Math.max(min, state.G / 2); render(); };
-  $("g-up").onclick = () => { state.G = Math.min(max, state.G * 2); render(); };
+  $("g-dn").onclick = () => { state.GPref = Math.max(min, state.G / 2); render(); };
+  $("g-up").onclick = () => { state.GPref = Math.min(max, state.G * 2); render(); };
 }
 
 // ---------- overview table ----------
@@ -279,7 +286,8 @@ function renderTable() {
 }
 function pickRow(tr) {
   if (!tr || !tr.dataset.r) return;
-  Object.assign(state, JSON.parse(tr.dataset.r)); render();
+  const r = JSON.parse(tr.dataset.r);
+  Object.assign(state, { model: r.model, res: r.res, scheme: r.scheme, chemPref: r.chem, gpuPref: r.gpu, GPref: r.G }); render();
   document.querySelector(".card").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
 }
 $("all").addEventListener("click", e => pickRow(e.target.closest("tr")));
