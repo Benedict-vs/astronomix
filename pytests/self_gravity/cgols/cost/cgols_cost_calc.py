@@ -28,6 +28,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 TABLE = HERE / "cgols_cost_table.json"
 HTML = HERE / "cgols_cost_calculator.html"
+ARTIFACT = HERE / "cgols_cost_artifact.html"  # the claude.ai artifact page (same data, simpler view)
 MD = HERE / "COST_TABLE.md"
 INCOMING = HERE / "incoming"
 RESOLUTIONS = (128, 256, 512, 1024, 2048)
@@ -269,14 +270,16 @@ def table_markdown(data):
 
 def build(data):
     MD.write_text(table_markdown(data))
-    html = HTML.read_text()
     blob = json.dumps(data, separators=(",", ":"))
-    new, n = re.subn(r"(/\*COST_DATA_BEGIN\*/).*?(/\*COST_DATA_END\*/)",
-                     lambda m: m.group(1) + blob + m.group(2), html, flags=re.S)
-    if n != 1:
-        raise SystemExit("HTML markers /*COST_DATA_BEGIN*/ ... /*COST_DATA_END*/ not found exactly once")
-    HTML.write_text(new)
-    print(f"wrote {MD.name} and embedded {len(blob):,} bytes of JSON in {HTML.name}")
+    for page in (HTML, ARTIFACT):
+        html = page.read_text()
+        new, n = re.subn(r"(/\*COST_DATA_BEGIN\*/).*?(/\*COST_DATA_END\*/)",
+                         lambda m: m.group(1) + blob + m.group(2), html, flags=re.S)
+        if n != 1:
+            raise SystemExit(f"markers /*COST_DATA_BEGIN*/ ... /*COST_DATA_END*/ not found exactly once in {page.name}")
+        page.write_text(new)
+    print(f"wrote {MD.name} and embedded {len(blob):,} bytes of JSON in {HTML.name} and {ARTIFACT.name}"
+          " (republish the artifact page to update https://claude.ai/... - see the cgols-cost-record skill)")
 
 
 def _parse_env(env):

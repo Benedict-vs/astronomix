@@ -100,6 +100,12 @@ To look at the result: `python cgols_cost_calc.py compare -s fd fv -m b -r 256 5
 horeka_b200 -n 100 -N 8 --sort` (all combinations side by side), or the "Compare" section of the
 HTML page (pinned setups + cost-vs-resolution chart, H200 vs B200 view).
 
+After `--apply`, `build` has also refreshed the data in `cgols_cost_artifact.html`, the page behind the
+claude.ai artifact **https://claude.ai/artifact/445nCQuuZ8s7W7imYsZ4r2** ("CGOLS Run Cost"). Republish it so
+the link shows the new numbers: Artifact tool, `action: "publish"`, `file_path` =
+`/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cost/cgols_cost_artifact.html`,
+`url` = the link above (read it first with `action: "read"` if this session has not published it).
+
 After `--apply`: commit `cgols_cost_table.json`, `COST_TABLE.md`, `cgols_cost_calculator.html`
 and the moved records together, then offer to report the change to the status-page manager
 (`/cgols-status-report`).
