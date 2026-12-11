@@ -268,7 +268,7 @@ def table_markdown(data):
     return "\n".join(lines) + "\n"
 
 
-def check_monotone(data):
+def check_monotone(data, quiet=False):
     """Warn when more GPUs give a LONGER wall time within one cell and GPU type: that means two layouts come
     from different configurations (e.g. old vs Pallas cooling) and must not sit in the same cell."""
     bad = []
@@ -282,8 +282,9 @@ def check_monotone(data):
                 if b["gpus"] > a["gpus"] and b["s_per_step"] > a["s_per_step"] * 1.02:
                     bad.append(f"{key} {g}: {a['gpus']} GPU {a['s_per_step']:g} s/step [{a['prov']}] but "
                                f"{b['gpus']} GPU {b['s_per_step']:g} s/step [{b['prov']}]")
-    for line in bad:
-        print("WARNING more GPUs but slower:", line)
+    if not quiet:
+        for line in bad:
+            print("WARNING more GPUs but slower:", line)
     return bad
 
 
@@ -483,8 +484,9 @@ def _ingest_one(data, rec):
             cell["layouts"].remove(old)
             if new["mem_gib"] is None:
                 new["mem_gib"], new["mem_approx"] = old["mem_gib"], True
-        if new["mem_gib"] is None:
-            new["mem_gib"], new["mem_approx"] = 0.0, True
+        if new["mem_gib"] is None:  # not recorded: same GPU count on another GPU type, else unknown (0)
+            same = next((L for L in cell["layouts"] if L["gpus"] == new["gpus"] and L is not new), None)
+            new["mem_gib"], new["mem_approx"] = (same["mem_gib"] if same else 0.0), True
         cell["layouts"].append(new)
         if old is not None:
             cell["note"] = (cell.get("note", "") + f" | {rec['gpus']} x {gt} s/step now {prov} from "
@@ -500,6 +502,53 @@ def _ingest_one(data, rec):
     return f"{key} <- {tag}: " + "; ".join(msgs), apply
 
 
+def ingest_auto(files):
+    """Apply only the records that need no judgement: a complete run (75 Myr) with an action (ADD / REPLACE /
+    new chemistry or C+cooling cell) that does not create a 'more GPUs but slower' conflict. Everything else is
+    held in incoming/ for the user; a KEEP (the table already has an equal-or-better value) is archived."""
+    import copy
+    data = load()
+    base_bad = len(check_monotone(data, quiet=True))
+    applied, held, kept = [], [], []
+    for f in files:
+        rec = json.loads(f.read_text())
+        rec["_file"] = f"incoming/ingested/{f.name}"
+        trial = copy.deepcopy(data)
+        text, fn = _ingest_one(trial, rec)
+        if fn is None:
+            m = re.search(r"([+-]\d+)%\)$", text)
+            if text.startswith("KEEP") and m and abs(int(m.group(1))) <= 10:
+                kept.append((f, text))
+            else:
+                held.append((f, text + (" [held: differs by more than 10 % from the table's value]" if text.startswith("KEEP") else "")))
+            continue
+        if rec["status"] != "complete":
+            held.append((f, text + " [held: not a complete 75 Myr run]"))
+            continue
+        fn()
+        if len(check_monotone(trial, quiet=True)) > base_bad:
+            held.append((f, text + " [held: would make more GPUs slower than fewer - likely a different configuration]"))
+            continue
+        text, fn = _ingest_one(data, rec)
+        fn()
+        applied.append((f, text))
+    for f, t in applied:
+        print("  APPLIED", t)
+    for f, t in kept:
+        print("  NO CHANGE", t)
+    for f, t in held:
+        print("  HELD (needs Benedict)", t)
+    if applied:
+        data["meta"]["updated"] = __import__("datetime").date.today().isoformat()
+        TABLE.write_text(json.dumps(data, indent=1) + "\n")
+        build(data)
+    (INCOMING / "ingested").mkdir(exist_ok=True)
+    for f, _ in applied + kept:
+        f.rename(INCOMING / "ingested" / f.name)
+    print(f"auto-ingest: {len(applied)} applied, {len(kept)} no change, {len(held)} held in incoming/"
+          + (" - republish the artifact (see the cgols-cost-record skill)" if applied else ""))
+
+
 def ingest(a):
     files = sorted(INCOMING.glob("*.json"))
     if a.only:
@@ -507,6 +556,8 @@ def ingest(a):
     if not files:
         print("incoming/ is empty - nothing to ingest")
         return
+    if a.auto:
+        return ingest_auto(files)
     data = load()
     todo = []
     for f in files:
@@ -621,6 +672,8 @@ def main():
     rc.add_argument("--force", action="store_true")
     ig = sub.add_parser("ingest", help="fold incoming/*.json into the table (dry run unless --apply)")
     ig.add_argument("--apply", action="store_true")
+    ig.add_argument("--auto", action="store_true",
+                    help="apply only complete runs with a clean action (no judgement needed); hold the rest")
     ig.add_argument("--archive-all", action="store_true", help="also archive records that were only reported")
     ig.add_argument("--only", nargs="+", metavar="TAG", help="ingest only the records of these run tags (e.g. _chem512)")
     rn = sub.add_parser("rename-model", help="rename a model's cells, e.g. Achem -> Bchem (dry run unless --apply)")

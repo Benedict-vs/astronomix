@@ -1,6 +1,6 @@
 # CGOLS run cost table (H200)
 
-Generated from `cgols_cost_table.json` (updated 2026-12-10) by `python cgols_cost_calc.py build`; do not edit by hand.
+Generated from `cgols_cost_table.json` (updated 2026-12-11) by `python cgols_cost_calc.py build`; do not edit by hand.
 
 One run, box N²×2N, to 75 Myr. M = measured full run, B = benchmarked, E = extrapolated (flag of steps / of s/step). Wall and GPU-h include compile and I/O.
 
@@ -47,7 +47,8 @@ One run, box N²×2N, to 75 Myr. M = measured full run, B = benchmarked, E = ext
 | FD | Bchem | 512 | B200 | 4 | 20,234 | 6.86123 | 38.6 h | 154.26 | 2.06 | 91.1 | 5.2 | 40.8 | M/M |  | _chem512 horeka_b200 jobs [144775, 146725, 149055] (b8c84e4 + runner a4ec3e8 (astronomix-chem copy)), 138,830.1 s / 20,234 steps; record incoming/ingested/2026-12-10_chem512_job144775.json |
 | FD | Ccool | 512 | H200 | 1 | 23,803 | 0.90695 | 6.0 h | 6.00 | 0.08 | 47.7 | 1.98 | 5.77 | M/M |  | _C512n128cool compgpu12 jobs - (a4ec3e8+fuv_clusters_central.diff), 21,588.2 s / 23,803 steps; record incoming/ingested/2026-12-06_C512n128cool.json |
 | FD | Ccool | 128 | H200 | 1 | 5,562 | 0.0196 | 2 min | 0.03 | 0.000404 | ~0.7 | 0.03 | 0.09 | E/E | not recommended | model C at 128^3 (extrapolated, 1 GPUs, 0.0198 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992) |
-| FD | Ccool | 256 | H200 | 1 | 11,367 | 0.1776 | 34 min | 0.56 | 0.00748 | ~5 | 0.25 | 0.73 | E/E |  | model C at 256^3 (measured, 1 GPUs, 0.179 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992) |
+| FD | Ccool | 256 | B200 | 1 | 11,443 | 0.087 | 17 min | 0.28 | 0.00369 | ~5 | 0.496 | 0.731 | M/M |  | _C256cool horeka_b200 jobs [157864] (a4ec3e8+fuv_clusters_central.diff), 995.5 s / 11,443 steps; record incoming/ingested/2026-12-11_C256cool_job157864.json |
+| FD | Ccool | 256 | H200 | 1 | 11,443 | 0.1776 | 34 min | 0.56 | 0.00753 | ~5 | 0.496 | 0.731 | M/E |  | model C at 256^3 (measured, 1 GPUs, 0.179 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992) |
 | FD | Ccool | 1024 | H200 | 4 | 50,932 | 2.4609 | 34.8 h | 139.27 | 1.86 | ~75.5 | 7.93 | 46 | E/E |  | model C at 1024^3 (benchmarked, 4 GPUs, 2.48 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992) |
 | FD | Ccool | 1024 | H200 | 8 | 50,932 | 1.3287 | 18.8 h | 150.39 | 2.01 | ~69 | 7.93 | 46 | E/E |  | model C at 1024^3 (measured, 8 GPUs, 1.339 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992) |
 | FD | Ccool | 2048 | H200 | 32 | 111,637 | 2.8082 | 3.6 d | 2,786.66 | 37.2 | ~76 | 31.7 | 365 | E/E |  | model C at 2048^3 (extrapolated, 32 GPUs, 2.83 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992) |

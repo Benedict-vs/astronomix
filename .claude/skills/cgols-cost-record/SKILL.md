@@ -14,7 +14,9 @@ BENCHMARKED / EXTRAPOLATED) and a source. To keep it that way:
 - Every session that finishes a run **records** it: one JSON file per run in
   `pytests/self_gravity/cgols/cost/incoming/`, written by `cgols_cost_calc.py record`
   from the run's own logs. Separate files, so sessions never clash.
-- **Ingesting** (folding records into the table) happens only when the user asks.
+- Right after recording, the same session runs the **automatic ingest** (step 2): clean, complete runs go
+  into the table and the artifact at once; anything that needs judgement is held in `incoming/` and the
+  user is told in one line.
 
 Run everything on compgpu12 (CPU only, seconds). HoreKa logs must be pulled to compgpu12 first,
 never parse them on a HoreKa login node (one-shot rsync only, see the memory note
@@ -66,9 +68,34 @@ trailers):
 git add pytests/self_gravity/cgols/cost/incoming/<file>.json
 git commit -m "cgols cost: record <tag> (<status>, <gpus> x <gpu type>)"
 ```
-Tell the user in one line what was recorded. Do not ingest unless asked.
 
-## 2. Ingest (only when the user asks)
+## 2. Automatic ingest (every time, right after recording)
+
+```bash
+cd /export/home/bschuber/astronomix
+git pull --rebase                      # another session may have ingested meanwhile
+cd pytests/self_gravity/cgols/cost
+python cgols_cost_calc.py ingest --auto
+```
+`--auto` applies a record only when no judgement is needed: a **complete** 75 Myr run whose action is
+ADD / REPLACE (or a new chemistry / C + cooling cell) and that does not make more GPUs slower than fewer.
+A record equal to the table's value within 10 % is archived as NO CHANGE. Everything else stays in
+`incoming/` as **HELD**: crashed / partial / benchmark runs, other cooling curves or non-Pallas model B,
+fp64 non-chemistry runs, a value more than 10 % off the table's measured one, a "more GPUs but slower"
+conflict.
+
+If it printed `APPLIED`:
+1. Republish the artifact (the link must show the new numbers): Artifact tool, `action: "publish"`,
+   `file_path` = `/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cost/cgols_cost_artifact.html`,
+   `url` = **https://claude.ai/artifact/445nCQuuZ8s7W7imYsZ4r2** (do `action: "read"` on that url first if
+   this session has not published it).
+2. Commit `cgols_cost_table.json`, `COST_TABLE.md`, `cgols_cost_calculator.html`, `cgols_cost_artifact.html`
+   and the records moved to `incoming/ingested/` in one commit; push as usual.
+
+Tell the user in one or two lines: what was recorded, what was APPLIED (with the new number), and what
+is HELD and why. Held records wait for the user; do not force them in.
+
+## 3. Manual ingest (only when the user asks, e.g. for held records)
 
 ```bash
 cd /export/home/bschuber/astronomix/pytests/self_gravity/cgols/cost
@@ -76,7 +103,7 @@ python cgols_cost_calc.py ingest           # dry run: one line per record
 python cgols_cost_calc.py ingest --apply   # update table, rebuild COST_TABLE.md + HTML, archive
 ```
 
-What the rules do (show the dry run to the user before `--apply`):
+What the rules do (show the dry run to the user before `--apply`; `--auto` uses the same rules):
 - `complete` -> MEASURED layout (GPU count x GPU type); `bench` -> BENCHMARKED.
 - A new layout is ADDED; an existing one is REPLACED only if the new flag is better
   (MEASURED beats BENCHMARKED beats EXTRAPOLATED); otherwise KEEP with the % difference, worth
@@ -100,12 +127,5 @@ To look at the result: `python cgols_cost_calc.py compare -s fd fv -m b -r 256 5
 horeka_b200 -n 100 -N 8 --sort` (all combinations side by side), or the "Compare" section of the
 HTML page (pinned setups + cost-vs-resolution chart, H200 vs B200 view).
 
-After `--apply`, `build` has also refreshed the data in `cgols_cost_artifact.html`, the page behind the
-claude.ai artifact **https://claude.ai/artifact/445nCQuuZ8s7W7imYsZ4r2** ("CGOLS Run Cost"). Republish it so
-the link shows the new numbers: Artifact tool, `action: "publish"`, `file_path` =
-`/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cost/cgols_cost_artifact.html`,
-`url` = the link above (read it first with `action: "read"` if this session has not published it).
-
-After `--apply`: commit `cgols_cost_table.json`, `COST_TABLE.md`, `cgols_cost_calculator.html`
-and the moved records together, then offer to report the change to the status-page manager
-(`/cgols-status-report`).
+After `--apply`: republish the artifact and commit exactly as in step 2, then offer to report the change
+to the status-page manager (`/cgols-status-report`).

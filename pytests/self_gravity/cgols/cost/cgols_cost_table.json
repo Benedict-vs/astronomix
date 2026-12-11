@@ -1,7 +1,7 @@
 {
  "meta": {
   "title": "CGOLS run cost table (H200)",
-  "updated": "2026-12-10",
+  "updated": "2026-12-11",
   "description": "Time and cost of one CGOLS run (box N^2 x 2N, to 75 Myr) per scheme, model and resolution on NVIDIA H200 (HoreKa gpu-h200 and compgpu12). Single source of truth for cgols_cost_calc.py (CLI + markdown table) and cgols_cost_calculator.html (embedded copy, rebuilt by `python cgols_cost_calc.py build`).",
   "provenance_flags": {
    "MEASURED": "full run to 75 Myr; s/step = time_integration wall (incl. JIT compile + frame/checkpoint I/O) / number of steps",
@@ -814,10 +814,10 @@
    "status": "not_recommended"
   },
   "FD|Ccool|256": {
-   "steps": 11367,
-   "steps_prov": "EXTRAPOLATED",
-   "frames_gb": 0.25,
-   "ckpt_gb": 0.73,
+   "steps": 11443,
+   "steps_prov": "MEASURED",
+   "frames_gb": 0.496,
+   "ckpt_gb": 0.731,
    "layouts": [
     {
      "gpus": 1,
@@ -827,6 +827,15 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "model C at 256^3 (measured, 1 GPUs, 0.179 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992)"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.087,
+     "mem_gib": 5,
+     "mem_approx": true,
+     "prov": "MEASURED",
+     "source": "_C256cool horeka_b200 jobs [157864] (a4ec3e8+fuv_clusters_central.diff), 995.5 s / 11,443 steps; record incoming/ingested/2026-12-11_C256cool_job157864.json"
     }
    ],
    "note": "no C + cooling run at 256^3: model C at this resolution x the ratios measured at 512^3 (steps 0.984, per step 0.992; Pallas cooling costs ~nothing)"
