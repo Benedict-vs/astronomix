@@ -1,0 +1,60 @@
+{
+ "tag": "_C256cool",
+ "scheme": "FD",
+ "model": "C",
+ "res": 256,
+ "status": "complete",
+ "gpu_type": "B200",
+ "platform": "horeka_b200",
+ "partition": "dev-gpu-b200",
+ "job_ids": [
+  157864
+ ],
+ "code_commit": "a4ec3e8+fuv_clusters_central.diff",
+ "gpus": 1,
+ "nodes": 1,
+ "split": "(1, 1, 1, 1)",
+ "env": {
+  "CGOLS_SOLVER": "fd",
+  "CGOLS_DIM": "256",
+  "CGOLS_FEEDBACK": "clusters",
+  "CGOLS_NUM_CLUSTERS": "16",
+  "CGOLS_CLUSTER_KERNEL": "local",
+  "CGOLS_CLUSTER_OVERLAP": "sum",
+  "CGOLS_COOLING": "1",
+  "CGOLS_FUV_CLUSTERS": "central",
+  "CGOLS_COOLING_DT_LIMIT": "0",
+  "CGOLS_COOLING_SUBCYCLES": "32",
+  "CGOLS_COOLING_PALLAS": "1",
+  "CGOLS_FUV_KS_A": "2.5e-4",
+  "CGOLS_IC_MODE": "insitu",
+  "CGOLS_NUM_SNAPSHOTS": "60",
+  "CGOLS_CHECKPOINT_KEEP": "0"
+ },
+ "config": {
+  "precision": "fp32",
+  "cooling_pallas": null,
+  "feedback": "clusters",
+  "riemann": null,
+  "fv_fofc": null,
+  "chemistry": null
+ },
+ "t_end_myr": 75.0,
+ "steps": 11443,
+ "time_integration_s": 995.5,
+ "time_integration_s_estimated_part": null,
+ "s_per_step": 0.087,
+ "bench_elapsed_s": null,
+ "mem_compiled_mib_per_gpu": null,
+ "mem_nvidia_smi_gib_peak": null,
+ "ckpt_gb_each": 0.731,
+ "frames_gb_total": 0.496,
+ "sources": {
+  "logs": [
+   "/export/scratch/bschuber/studies/m82_verna/data/horeka_logs/run_C256cool_console.log"
+  ],
+  "diag_log": "/export/scratch/bschuber/studies/m82_verna/data/horeka_logs/cgols_diag_C256cool.log"
+ },
+ "recorded": "2026-12-11T12:51:26",
+ "notes": "Model C WITH cooling (recorded with --force): KI02 curve + FUV heating from model B's central source (opt-in CGOLS_FUV_CLUSTERS=central; HoreKa code copy ~/astronomix-ccool-ki02 = a4ec3e8 + fuv_clusters_central.diff, _site_env.sh of the b200 copy: XLA autotune level 0), Pallas cooling, 32 sub-cycles; 16 clusters (R = 119.1 pc), local kernel; 1 GB200 on dev-gpu-b200 (node hk2n0102, 8 CPUs, not exclusive, env astro-arm jax 0.10.1), start 12:27:03, end 12:44:44 on 2026-12-11 (Slurm 17:41 incl. preflight); 60 checkpoints 41G; M82 follow-up, 12-11 plan test a"
+}
