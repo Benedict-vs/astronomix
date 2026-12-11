@@ -1,0 +1,64 @@
+### window (20, 40] Myr
+_B256 dx = 39.1 pc, n = 16
+  off-disk: L = 9.541e+39 erg/s, f_unres(power) = 0.351, f_unres(net power) = 0.284
+  disk              M = 2.18e+09 Msun, L = 1.71e+43, Lnet = 1.01e+42 erg/s | f(l<dx) mass 0.599 power 0.542 net 0.879 | log10 l/dx q10/50/90 mass [-1.5 -0.3  1. ] power [-1.6 -0.3  1.2] | l_adv power median 0.0438 kpc
+  cool clouds       M = 1.15e+06 Msun, L = 2.50e+39, Lnet = 4.18e+38 erg/s | f(l<dx) mass 0.392 power 0.656 net 0.992 | log10 l/dx q10/50/90 mass [-1.3  0.3  1. ] power [-1.8 -0.6  1.2] | l_adv power median 0.174 kpc
+  mixing            M = 2.88e+05 Msun, L = 1.09e+39, Lnet = 1.08e+39 erg/s | f(l<dx) mass 0.474 power 0.923 net 0.924 | log10 l/dx q10/50/90 mass [-1.2  0.   1.8] power [-1.6 -1.1 -0.1] | l_adv power median 0.0277 kpc
+  warm halo         M = 6.53e+02 Msun, L = 1.30e+35, Lnet = 1.07e+35 erg/s | f(l<dx) mass 0.086 power 0.426 net 0.465 | log10 l/dx q10/50/90 mass [0.2 1.8 2.7] power [-1.   0.4  2. ] | l_adv power median nan kpc
+  wind              M = 1.94e+07 Msun, L = 5.90e+39, Lnet = 5.89e+39 erg/s | f(l<dx) mass 0.012 power 0.119 net 0.119 | log10 l/dx q10/50/90 mass [1.  1.4 2. ] power [-0.1  1.4  2.2] | l_adv power median 13.9 kpc
+  hot slow (shell)  M = 1.85e+05 Msun, L = 5.58e+37, Lnet = 5.58e+37 erg/s | f(l<dx) mass 0.000 power 0.014 net 0.014 | log10 l/dx q10/50/90 mass [2.4 4.  4.8] power [0.3 0.8 2.1] | l_adv power median 0.695 kpc
+_B512 dx = 19.5 pc, n = 16
+  off-disk: L = 1.538e+40 erg/s, f_unres(power) = 0.084, f_unres(net power) = 0.047
+  disk              M = 2.13e+09 Msun, L = 8.05e+42, Lnet = 7.91e+41 erg/s | f(l<dx) mass 0.620 power 0.663 net 0.854 | log10 l/dx q10/50/90 mass [-1.4 -0.4  1.3] power [-1.2 -0.4  1.4] | l_adv power median 0.011 kpc
+  cool clouds       M = 4.90e+05 Msun, L = 1.16e+39, Lnet = 2.33e+38 erg/s | f(l<dx) mass 0.610 power 0.724 net 0.991 | log10 l/dx q10/50/90 mass [-1.2 -0.2  0.9] power [-1.7 -0.6  0.9] | l_adv power median 0.11 kpc
+  mixing            M = 5.03e+04 Msun, L = 4.72e+38, Lnet = 4.72e+38 erg/s | f(l<dx) mass 0.589 power 0.931 net 0.931 | log10 l/dx q10/50/90 mass [-1.2 -0.2  1.2] power [-1.6 -1.  -0.1] | l_adv power median 0.0138 kpc
+  warm halo         M = 3.52e+00 Msun, L = 1.46e+32, Lnet = 1.46e+32 erg/s | f(l<dx) mass 0.000 power 0.000 net 0.000 | log10 l/dx q10/50/90 mass [2.6 2.9 3.2] power [2.4 2.8 3.1] | l_adv power median nan kpc
+  wind              M = 3.55e+07 Msun, L = 1.37e+40, Lnet = 1.37e+40 erg/s | f(l<dx) mass 0.000 power 0.001 net 0.001 | log10 l/dx q10/50/90 mass [1.3 1.6 2.1] power [1.4 2.  2.4] | l_adv power median 17.4 kpc
+  hot slow (shell)  M = 2.15e+04 Msun, L = 2.41e+37, Lnet = 2.41e+37 erg/s | f(l<dx) mass 0.002 power 0.065 net 0.065 | log10 l/dx q10/50/90 mass [1.6 3.8 5.1] power [0.2 0.8 1.6] | l_adv power median 0.347 kpc
+_B1024 dx = 9.8 pc, n = 16
+  off-disk: L = 2.184e+40 erg/s, f_unres(power) = 0.038, f_unres(net power) = 0.028
+  disk              M = 2.08e+09 Msun, L = 4.02e+42, Lnet = 5.61e+41 erg/s | f(l<dx) mass 0.646 power 0.676 net 0.794 | log10 l/dx q10/50/90 mass [-1.  -0.3  1.5] power [-1.5 -0.2  1.5] | l_adv power median 0.00549 kpc
+  cool clouds       M = 4.09e+05 Msun, L = 6.69e+38, Lnet = 2.99e+38 erg/s | f(l<dx) mass 0.607 power 0.764 net 0.990 | log10 l/dx q10/50/90 mass [-1.  -0.2  0.8] power [-1.8 -0.7  0.5] | l_adv power median 0.0691 kpc
+  mixing            M = 1.84e+04 Msun, L = 1.25e+38, Lnet = 1.24e+38 erg/s | f(l<dx) mass 0.577 power 0.857 net 0.857 | log10 l/dx q10/50/90 mass [-0.9 -0.1  1. ] power [-1.1 -0.6  0.2] | l_adv power median 0.0275 kpc
+  wind              M = 4.59e+07 Msun, L = 2.10e+40, Lnet = 2.10e+40 erg/s | f(l<dx) mass 0.000 power 0.010 net 0.010 | log10 l/dx q10/50/90 mass [1.5 1.7 2.3] power [1.6 2.2 2.6] | l_adv power median 13.8 kpc
+  hot slow (shell)  M = 1.39e+03 Msun, L = 7.81e+35, Lnet = 7.81e+35 erg/s | f(l<dx) mass 0.000 power 0.000 net 0.000 | log10 l/dx q10/50/90 mass [1.9 5.4 5.6] power [1.  1.5 2.2] | l_adv power median 1.1 kpc
+_B2048 dx = 4.9 pc, n = 16
+  off-disk: L = 2.599e+40 erg/s, f_unres(power) = 0.007, f_unres(net power) = 0.006
+  disk              M = 2.04e+09 Msun, L = 2.53e+42, Lnet = 4.22e+41 erg/s | f(l<dx) mass 0.628 power 0.520 net 0.732 | log10 l/dx q10/50/90 mass [-0.8 -0.2  1.7] power [-1.5 -0.   1.6] | l_adv power median 0.00275 kpc
+  cool clouds       M = 1.34e+05 Msun, L = 1.81e+38, Lnet = 9.13e+37 erg/s | f(l<dx) mass 0.416 power 0.659 net 0.979 | log10 l/dx q10/50/90 mass [-0.8  0.3  1.2] power [-1.6 -0.5  1. ] | l_adv power median 0.0435 kpc
+  mixing            M = 6.96e+03 Msun, L = 6.74e+37, Lnet = 6.74e+37 erg/s | f(l<dx) mass 0.424 power 0.794 net 0.794 | log10 l/dx q10/50/90 mass [-0.7  0.2  1.4] power [-1.1 -0.5  0.4] | l_adv power median 0.0138 kpc
+  wind              M = 5.18e+07 Msun, L = 2.57e+40, Lnet = 2.57e+40 erg/s | f(l<dx) mass 0.000 power 0.001 net 0.001 | log10 l/dx q10/50/90 mass [1.7 2.  2.6] power [1.8 2.4 2.9] | l_adv power median 13.8 kpc
+  hot slow (shell)  M = 1.37e+03 Msun, L = 1.04e+36, Lnet = 1.04e+36 erg/s | f(l<dx) mass 0.000 power 0.000 net 0.000 | log10 l/dx q10/50/90 mass [2.3 5.8 5.8] power [0.9 1.5 2.4] | l_adv power median 0.548 kpc
+### window (60, 75] Myr
+_B256 dx = 39.1 pc, n = 12
+  off-disk: L = 8.048e+38 erg/s, f_unres(power) = 0.103, f_unres(net power) = 0.098
+  disk              M = 2.31e+09 Msun, L = 7.03e+42, Lnet = 2.06e+41 erg/s | f(l<dx) mass 0.556 power 0.612 net 0.894 | log10 l/dx q10/50/90 mass [-1.5 -0.2  1.3] power [-1.1 -0.2  1.5] | l_adv power median 0.011 kpc
+  cool clouds       M = 3.62e+05 Msun, L = 2.59e+37, Lnet = 7.82e+36 erg/s | f(l<dx) mass 0.119 power 0.471 net 0.847 | log10 l/dx q10/50/90 mass [-0.   0.5  1.4] power [-0.8  0.   0.9] | l_adv power median 1.39 kpc
+  mixing            M = 3.83e+05 Msun, L = 1.59e+38, Lnet = 1.59e+38 erg/s | f(l<dx) mass 0.098 power 0.319 net 0.319 | log10 l/dx q10/50/90 mass [0.  0.8 2.2] power [-0.3  0.3  1. ] | l_adv power median 0.552 kpc
+  warm halo         M = 4.98e+04 Msun, L = 8.85e+36, Lnet = 8.81e+36 erg/s | f(l<dx) mass 0.101 power 0.255 net 0.255 | log10 l/dx q10/50/90 mass [-0.   0.7  1.4] power [-0.2  0.4  1. ] | l_adv power median nan kpc
+  wind              M = 4.31e+06 Msun, L = 6.03e+38, Lnet = 6.03e+38 erg/s | f(l<dx) mass 0.003 power 0.029 net 0.029 | log10 l/dx q10/50/90 mass [1.  2.  2.9] power [0.5 1.5 2.4] | l_adv power median 8.75 kpc
+  hot slow (shell)  M = 1.10e+04 Msun, L = 7.51e+36, Lnet = 7.51e+36 erg/s | f(l<dx) mass 0.000 power 0.000 net 0.000 | log10 l/dx q10/50/90 mass [1.2 2.4 3.1] power [1.  1.3 1.5] | l_adv power median 2.77 kpc
+_B512 dx = 19.5 pc, n = 12
+  off-disk: L = 9.720e+37 erg/s, f_unres(power) = 0.241, f_unres(net power) = 0.212
+  disk              M = 2.21e+09 Msun, L = 4.23e+42, Lnet = 2.01e+41 erg/s | f(l<dx) mass 0.582 power 0.634 net 0.906 | log10 l/dx q10/50/90 mass [-1.1 -0.2  1.6] power [-1.5 -0.2  0.9] | l_adv power median 0.00276 kpc
+  cool clouds       M = 1.93e+05 Msun, L = 3.29e+37, Lnet = 1.58e+37 erg/s | f(l<dx) mass 0.349 power 0.625 net 0.899 | log10 l/dx q10/50/90 mass [-0.4  0.4  1.4] power [-0.7 -0.2  1. ] | l_adv power median 2.76 kpc
+  mixing            M = 9.55e+03 Msun, L = 3.25e+35, Lnet = 3.25e+35 erg/s | f(l<dx) mass 0.000 power 0.000 net 0.000 | log10 l/dx q10/50/90 mass [1.8 2.8 3.7] power [1.5 2.1 3. ] | l_adv power median 5.5 kpc
+  warm halo         M = 4.20e+04 Msun, L = 1.48e+37, Lnet = 1.48e+37 erg/s | f(l<dx) mass 0.113 power 0.192 net 0.191 | log10 l/dx q10/50/90 mass [-0.   0.5  1.5] power [-0.1  0.4  1. ] | l_adv power median nan kpc
+  wind              M = 2.97e+06 Msun, L = 4.91e+37, Lnet = 4.91e+37 erg/s | f(l<dx) mass 0.000 power 0.000 net 0.000 | log10 l/dx q10/50/90 mass [3.2 3.7 4.2] power [3.2 3.7 4.4] | l_adv power median 1.1e+03 kpc
+  hot slow (shell)  M = 5.71e+03 Msun, L = 1.08e+35, Lnet = 1.08e+35 erg/s | f(l<dx) mass 0.000 power 0.000 net 0.000 | log10 l/dx q10/50/90 mass [3.3 3.8 4.2] power [2.9 3.6 4. ] | l_adv power median 174 kpc
+_B1024 dx = 9.8 pc, n = 12
+  off-disk: L = 8.541e+37 erg/s, f_unres(power) = 0.066, f_unres(net power) = 0.061
+  disk              M = 2.12e+09 Msun, L = 2.41e+42, Lnet = 1.91e+41 erg/s | f(l<dx) mass 0.600 power 0.681 net 0.912 | log10 l/dx q10/50/90 mass [-0.8 -0.2  1.7] power [-1.9 -0.5  1. ] | l_adv power median 0.00138 kpc
+  cool clouds       M = 3.22e+04 Msun, L = 5.98e+36, Lnet = 4.45e+36 erg/s | f(l<dx) mass 0.285 power 0.757 net 0.907 | log10 l/dx q10/50/90 mass [-0.4  0.5  1.5] power [-0.8 -0.3  0.8] | l_adv power median 0.0219 kpc
+  mixing            M = 2.02e+03 Msun, L = 1.85e+36, Lnet = 1.85e+36 erg/s | f(l<dx) mass 0.090 power 0.359 net 0.359 | log10 l/dx q10/50/90 mass [0.  2.1 3.4] power [-0.4  0.3  1.5] | l_adv power median 0.138 kpc
+  warm halo         M = 6.89e+03 Msun, L = 3.31e+36, Lnet = 3.30e+36 erg/s | f(l<dx) mass 0.056 power 0.126 net 0.126 | log10 l/dx q10/50/90 mass [0.2 0.8 2. ] power [-0.   0.5  1.4] | l_adv power median nan kpc
+  wind              M = 3.99e+06 Msun, L = 7.41e+37, Lnet = 7.41e+37 erg/s | f(l<dx) mass 0.000 power 0.000 net 0.000 | log10 l/dx q10/50/90 mass [3.6 3.9 4.4] power [3.9 4.  4.7] | l_adv power median 1.1e+03 kpc
+  hot slow (shell)  M = 2.94e+03 Msun, L = 1.24e+35, Lnet = 1.24e+35 erg/s | f(l<dx) mass 0.000 power 0.000 net 0.000 | log10 l/dx q10/50/90 mass [3.1 4.2 5.1] power [2.1 3.1 4.1] | l_adv power median 34.6 kpc
+_B2048 dx = 4.9 pc, n = 12
+  off-disk: L = 1.029e+38 erg/s, f_unres(power) = 0.000, f_unres(net power) = 0.000
+  disk              M = 2.06e+09 Msun, L = 1.27e+42, Lnet = 1.01e+41 erg/s | f(l<dx) mass 0.612 power 0.821 net 0.912 | log10 l/dx q10/50/90 mass [-0.7 -0.1  1.8] power [-2.8 -0.8  0.5] | l_adv power median 0.000548 kpc
+  cool clouds       M = 2.06e+01 Msun, L = 2.11e+34, Lnet = 2.04e+34 erg/s | f(l<dx) mass 0.626 power 0.964 net 0.975 | log10 l/dx q10/50/90 mass [-0.8 -0.1  0.8] power [-1.2 -0.8 -0.2] | l_adv power median 0.0218 kpc
+  mixing            M = 1.08e+01 Msun, L = 2.95e+34, Lnet = 2.95e+34 erg/s | f(l<dx) mass 0.233 power 0.519 net 0.519 | log10 l/dx q10/50/90 mass [-0.2  0.7  2.6] power [-0.3 -0.   0.9] | l_adv power median 0.0548 kpc
+  warm halo         M = 1.67e+00 Msun, L = 6.56e+32, Lnet = 6.56e+32 erg/s | f(l<dx) mass 0.009 power 0.030 net 0.030 | log10 l/dx q10/50/90 mass [0.5 1.3 2.7] power [0.4 1.  2. ] | l_adv power median nan kpc
+  wind              M = 4.78e+06 Msun, L = 1.03e+38, Lnet = 1.03e+38 erg/s | f(l<dx) mass 0.000 power 0.000 net 0.000 | log10 l/dx q10/50/90 mass [3.8 4.2 4.8] power [4.2 4.3 5. ] | l_adv power median 1.09e+03 kpc
+  hot slow (shell)  M = 8.37e+00 Msun, L = 1.39e+32, Lnet = 1.39e+32 erg/s | f(l<dx) mass 0.000 power 0.000 net 0.000 | log10 l/dx q10/50/90 mass [4.  6.1 6.6] power [2.4 3.2 4.9] | l_adv power median 21.8 kpc
