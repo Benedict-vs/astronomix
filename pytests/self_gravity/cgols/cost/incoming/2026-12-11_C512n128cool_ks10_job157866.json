@@ -1,0 +1,61 @@
+{
+ "tag": "_C512n128cool_ks10",
+ "scheme": "FD",
+ "model": "C",
+ "res": 512,
+ "status": "complete",
+ "gpu_type": "H100",
+ "platform": "horeka",
+ "partition": "gpu-h100",
+ "job_ids": [
+  157866
+ ],
+ "code_commit": "a4ec3e8+fuv_clusters_central.diff",
+ "gpus": 1,
+ "nodes": 1,
+ "split": "(1, 1, 1, 1)",
+ "env": {
+  "CGOLS_SOLVER": "fd",
+  "CGOLS_DIM": "512",
+  "CGOLS_FEEDBACK": "clusters",
+  "CGOLS_CLUSTER_KERNEL": "local",
+  "CGOLS_CLUSTER_OVERLAP": "sum",
+  "CGOLS_COOLING": "1",
+  "CGOLS_FUV_CLUSTERS": "central",
+  "CGOLS_COOLING_DT_LIMIT": "0",
+  "CGOLS_COOLING_SUBCYCLES": "32",
+  "CGOLS_COOLING_PALLAS": "1",
+  "CGOLS_IC_MODE": "insitu",
+  "CGOLS_NUM_SNAPSHOTS": "60",
+  "CGOLS_CHECKPOINT_KEEP": "0",
+  "CGOLS_NUM_CLUSTERS": "128",
+  "CGOLS_FUV_KS_A": "2.5e-3"
+ },
+ "config": {
+  "precision": "fp32",
+  "cooling_pallas": null,
+  "feedback": "clusters",
+  "riemann": null,
+  "fv_fofc": null,
+  "chemistry": null
+ },
+ "t_end_myr": 75.0,
+ "steps": 23680,
+ "time_integration_s": 30753.3,
+ "time_integration_s_estimated_part": null,
+ "s_per_step": 1.2987,
+ "bench_elapsed_s": null,
+ "s_per_step_includes_compile": true,
+ "mem_compiled_mib_per_gpu": null,
+ "mem_nvidia_smi_gib_peak": null,
+ "ckpt_gb_each": 5.776,
+ "frames_gb_total": 1.983,
+ "sources": {
+  "logs": [
+   "/export/scratch/bschuber/studies/m82_verna/data/horeka_logs/run_C512n128cool_ks10_console.log"
+  ],
+  "diag_log": "/export/scratch/bschuber/studies/m82_verna/data/horeka_logs/cgols_diag_C512n128cool_ks10.log"
+ },
+ "recorded": "2026-12-11T22:33:17",
+ "notes": "Model C WITH cooling (recorded with --force): KI02 curve + FUV heating from model B's central source (opt-in CGOLS_FUV_CLUSTERS=central; HoreKa code copy ~/astronomix-ccool-ki02 = a4ec3e8 + fuv_clusters_central.diff, _site_env.sh of the b200 copy: XLA autotune level 0), Pallas cooling, 32 sub-cycles, local kernel; 1 H100 on gpu-h100 (node hkn0919, 8 CPUs, not exclusive, env astro jax 0.10.1); the other 512 test ran on the same node at the same time (separate GPU); M82 follow-up, 12-11 plan test c: 128 clusters (R = 59.53 pc), disc FUV Kennicutt-Schmidt coefficient x10 (CGOLS_FUV_KS_A = 2.5e-3); 13:34:45-22:08:15 on 2026-12-11; 60 checkpoints"
+}
