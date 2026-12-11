@@ -78,13 +78,17 @@ cd pytests/self_gravity/cgols/cost
 python cgols_cost_calc.py ingest --auto
 ```
 `--auto` applies a record only when no judgement is needed: a **complete** 75 Myr run whose action is
-ADD / REPLACE (or a new chemistry / C + cooling cell) and that does not make more GPUs slower than fewer.
+ADD / REPLACE (or a new chemistry / C + cooling cell), or a **benchmark** that fills a GPU type the setup has
+no data for at all and whose s/step excludes compilation (it goes in as BENCHMARKED, never MEASURED) - in
+both cases only if it does not make more GPUs slower than fewer.
 A record equal to the table's value within 10 % is archived as NO CHANGE. Everything else stays in
 `incoming/` as **HELD**: crashed / partial / benchmark runs, other cooling curves or non-Pallas model B,
 fp64 non-chemistry runs, a value more than 10 % off the table's measured one, a "more GPUs but slower"
 conflict.
 
-If it printed `APPLIED`:
+Held records are listed on the artifact page under "Waiting for review" (marked NOT INCLUDED, with the
+reason), so the page changes whenever a record is added, applied or held. If the last line says
+`ARTIFACT PAGE CHANGED`:
 1. Republish the artifact (the link must show the new numbers): Artifact tool, `action: "publish"`,
    `file_path` = `/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cost/cgols_cost_artifact.html`,
    `url` = **https://claude.ai/artifact/445nCQuuZ8s7W7imYsZ4r2** (do `action: "read"` on that url first if

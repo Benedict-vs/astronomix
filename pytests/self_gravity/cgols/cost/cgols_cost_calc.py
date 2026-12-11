@@ -288,10 +288,35 @@ def check_monotone(data, quiet=False):
     return bad
 
 
+def held_records(data):
+    """incoming/ records that are NOT in the table, with the reason, for the page's 'Waiting for review' list."""
+    import copy
+    out = []
+    for f in sorted(INCOMING.glob("*.json")):
+        rec = json.loads(f.read_text())
+        rec["_file"] = f"incoming/{f.name}"
+        text, _ = _ingest_one(copy.deepcopy(data), rec)
+        if rec["status"] in ("crashed", "partial"):
+            why = f"{rec['status']} run: stopped at {rec.get('t_end_myr')} Myr"
+        elif rec["status"] == "bench":
+            why = "short benchmark" + ("; s/step includes compilation" if rec.get("s_per_step_includes_compile", True) else "")
+        elif text.startswith("SKIP"):
+            why = text.split(": ", 1)[-1]
+        elif text.startswith("KEEP"):
+            why = "differs from the table's value: " + text.split("layout (", 1)[-1].rstrip(")")
+        else:
+            why = "waiting for review"
+        out.append({"tag": rec["tag"], "scheme": rec["scheme"], "model": rec["model"] + ("chem" if rec["config"].get("chemistry") else ""),
+                    "res": rec["res"], "gpu_type": rec["gpu_type"], "gpus": rec["gpus"], "status": rec["status"],
+                    "s_per_step": rec["s_per_step"], "steps": rec["steps"], "t_end_myr": rec.get("t_end_myr"),
+                    "jobs": rec.get("job_ids") or [], "why": why, "notes": (rec.get("notes") or "")[:300]})
+    return out
+
+
 def build(data):
     check_monotone(data)
     MD.write_text(table_markdown(data))
-    blob = json.dumps(data, separators=(",", ":"))
+    blob = json.dumps(dict(data, held=held_records(data)), separators=(",", ":"))
     for page in (HTML, ARTIFACT):
         html = page.read_text()
         new, n = re.subn(r"(/\*COST_DATA_BEGIN\*/).*?(/\*COST_DATA_END\*/)",
@@ -507,8 +532,9 @@ def _ingest_one(data, rec):
 
 def ingest_auto(files):
     """Apply only the records that need no judgement: a complete run (75 Myr) with an action (ADD / REPLACE /
-    new chemistry or C+cooling cell) that does not create a 'more GPUs but slower' conflict. Everything else is
-    held in incoming/ for the user; a KEEP (the table already has an equal-or-better value) is archived."""
+    new chemistry or C+cooling cell), or a benchmark with the steady s/step (no compilation) that fills a GPU type
+    the setup has no data for at all (BENCHMARKED) - and in both cases no 'more GPUs but slower' conflict.
+    Everything else is held in incoming/ and listed on the page; a KEEP within 10 % is archived."""
     import copy
     data = load()
     base_bad = len(check_monotone(data, quiet=True))
@@ -525,8 +551,20 @@ def ingest_auto(files):
             else:
                 held.append((f, text + (" [held: differs by more than 10 % from the table's value]" if text.startswith("KEEP") else "")))
             continue
-        if rec["status"] != "complete":
-            held.append((f, text + " [held: not a complete 75 Myr run]"))
+        gap_bench = False
+        if rec["status"] == "bench" and rec.get("s_per_step_includes_compile") is False and "ADD layout" in text:
+            cell = data["cells"].get(text.split(" <- ")[0])  # a benchmark may fill a GPU type with no data at all
+            gap_bench = cell is not None and not any(L.get("gpu_type", "H200") == rec["gpu_type"] for L in cell["layouts"])
+        if rec["status"] != "complete" and not gap_bench:
+            if rec["status"] != "bench":
+                why = "not a complete 75 Myr run"
+            elif rec.get("s_per_step_includes_compile") is not False:
+                why = "benchmark whose s/step includes compilation (re-record it with the current parser)"
+            elif "ADD layout" not in text:
+                why = "benchmark that would replace existing data"
+            else:
+                why = "benchmark, and the setup already has data on this GPU type"
+            held.append((f, text + f" [held: {why}]"))
             continue
         fn()
         if len(check_monotone(trial, quiet=True)) > base_bad:
@@ -541,15 +579,17 @@ def ingest_auto(files):
         print("  NO CHANGE", t)
     for f, t in held:
         print("  HELD (needs Benedict)", t)
+    before = ARTIFACT.read_text()
     if applied:
         data["meta"]["updated"] = __import__("datetime").date.today().isoformat()
         TABLE.write_text(json.dumps(data, indent=1) + "\n")
-        build(data)
     (INCOMING / "ingested").mkdir(exist_ok=True)
     for f, _ in applied + kept:
         f.rename(INCOMING / "ingested" / f.name)
-    print(f"auto-ingest: {len(applied)} applied, {len(kept)} no change, {len(held)} held in incoming/"
-          + (" - republish the artifact (see the cgols-cost-record skill)" if applied else ""))
+    build(data)  # always: the page also lists the held records
+    changed = ARTIFACT.read_text() != before
+    print(f"auto-ingest: {len(applied)} applied, {len(kept)} no change, {len(held)} held in incoming/ - "
+          + ("ARTIFACT PAGE CHANGED: republish it (see the cgols-cost-record skill)" if changed else "artifact page unchanged"))
 
 
 def ingest(a):
