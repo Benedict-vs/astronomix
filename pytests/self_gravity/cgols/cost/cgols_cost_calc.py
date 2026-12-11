@@ -315,7 +315,7 @@ def record(a):
     gpus = split = res = crash_t = None
     mem = []
     fv = cooling = False
-    nodes, parts, bench_elapsed = set(), set(), 0.0
+    nodes, parts, rank_elapsed = set(), set(), []
     for path in a.logs:
         for line in open(path, errors="replace"):
             if m := re.search(r"time_integration wall time: ([0-9.]+) s .*on (\d+) GPU\(s\), split (\([^)]*\))", line):
@@ -333,7 +333,7 @@ def record(a):
             elif m := re.search(r"Running on node: (\S+) \(([^)]+)\)", line):
                 nodes.add(m.group(1)); parts.add(m.group(2))
             elif m := re.search(r"Time elapsed: ([0-9.]+) seconds", line):
-                bench_elapsed += float(m.group(1))
+                rank_elapsed.append(float(m.group(1)))  # one line per process (rank)
     if gpus is None:
         raise SystemExit("no 'time_integration wall time' line in the logs - is the run finished?")
     ti += a.extra_ti_s
@@ -390,8 +390,11 @@ def record(a):
         "t_end_myr": round(t_end * 75 / T_END_CODE, 3) if t_end else None,
         "steps": steps, "time_integration_s": round(ti, 1),
         "time_integration_s_estimated_part": a.extra_ti_s or None,
-        "s_per_step": round(ti / steps, 5),
-        "bench_elapsed_s": round(bench_elapsed, 2) if bench else None,
+        # a fixed-step benchmark is too short to amortise compilation: use the steady per-step time
+        "s_per_step": round(max(rank_elapsed) / steps, 5) if bench and rank_elapsed else round(ti / steps, 5),
+        # bench: the slowest rank's own timer = elapsed stepping time WITHOUT compilation (ranks run in lockstep)
+        "bench_elapsed_s": round(max(rank_elapsed), 2) if bench and rank_elapsed else None,
+        "s_per_step_includes_compile": not (bench and rank_elapsed),
         "mem_compiled_mib_per_gpu": max(mem) if mem else None,
         "mem_nvidia_smi_gib_peak": a.smi_gib,
         "ckpt_gb_each": a.ckpt_gb, "frames_gb_total": a.frames_gb,
