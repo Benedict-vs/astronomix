@@ -7,7 +7,9 @@
  "gpu_type": "B200",
  "platform": "horeka_b200",
  "partition": "dev-gpu-b200",
- "job_ids": [],
+ "job_ids": [
+  154662
+ ],
  "code_commit": "90c26e6",
  "gpus": 4,
  "nodes": 1,
@@ -34,8 +36,9 @@
  "steps": 100,
  "time_integration_s": 164.3,
  "time_integration_s_estimated_part": null,
- "s_per_step": 1.643,
- "bench_elapsed_s": 558.24,
+ "s_per_step": 1.3967,
+ "bench_elapsed_s": 139.67,
+ "s_per_step_includes_compile": false,
  "mem_compiled_mib_per_gpu": 92281.31,
  "mem_nvidia_smi_gib_peak": null,
  "ckpt_gb_each": null,
@@ -46,6 +49,6 @@
   ],
   "diag_log": null
  },
- "recorded": "2026-12-10T19:35:30",
- "notes": "job 154662 (one job, 4 benches), 1024^3 on 1 node x 4 B200 split (1,2,2,1) = per-GPU load of 2048^3 on 32 GPUs; N=1000 R=60 pc (6.1 cells, as N=1000 at 2048^3); clusters alive from t=0, 100 fixed steps; not --exclusive (4x8 cores)"
+ "recorded": "2026-12-11T18:06:41",
+ "notes": "Job 154662 (one job, 4 benches): 1024^3 on 1 node x 4 B200, split (1,2,2,1) = per-GPU load of 2048^3 on 32 GPUs; N=1000 R=60 pc (6.1 cells, as N=1000 at 2048^3); clusters alive from t=0; 100 fixed steps; not --exclusive (4x8 cores). Result: N=8000 costs the same per step as N=1000 (<0.2 %); N=8000 compiles ~24 s longer. Re-recorded 2026-12-11 with the fixed bench parser (steady s/step)."
 }

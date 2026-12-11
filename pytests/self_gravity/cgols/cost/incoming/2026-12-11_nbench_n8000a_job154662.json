@@ -36,8 +36,9 @@
  "steps": 100,
  "time_integration_s": 187.8,
  "time_integration_s_estimated_part": null,
- "s_per_step": 1.878,
- "bench_elapsed_s": 559.13,
+ "s_per_step": 1.3993,
+ "bench_elapsed_s": 139.93,
+ "s_per_step_includes_compile": false,
  "mem_compiled_mib_per_gpu": 92281.95,
  "mem_nvidia_smi_gib_peak": null,
  "ckpt_gb_each": null,
@@ -48,6 +49,6 @@
   ],
   "diag_log": null
  },
- "recorded": "2026-12-10T19:35:50",
- "notes": "STEADY s/step after compilation = 1.3960 (rank 'Time elapsed' / 100 steps); s_per_step here includes compilation, and bench_elapsed_s sums the 4 ranks' identical timers. Job 154662 (one job, 4 benches): 1024^3 on 1 node x 4 B200, split (1,2,2,1) = per-GPU load of 2048^3 on 32 GPUs; N=8000 R=30 pc (3.1 cells, as N=8000 at 2048^3); clusters alive from t=0; not --exclusive (4x8 cores). Result: N=8000 costs the same per step as N=1000 (<0.2 %)."
+ "recorded": "2026-12-11T18:06:41",
+ "notes": "Job 154662 (one job, 4 benches): 1024^3 on 1 node x 4 B200, split (1,2,2,1) = per-GPU load of 2048^3 on 32 GPUs; N=8000 R=30 pc (3.1 cells, as N=8000 at 2048^3); clusters alive from t=0; 100 fixed steps; not --exclusive (4x8 cores). Result: N=8000 costs the same per step as N=1000 (<0.2 %); N=8000 compiles ~24 s longer. Re-recorded 2026-12-11 with the fixed bench parser (steady s/step)."
 }
