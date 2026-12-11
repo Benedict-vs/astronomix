@@ -114,8 +114,10 @@ CPU-only analysis and data storage for the CGOLS runs use the group's shared ser
 outside the repo, in the user's Claude memory: `~/.claude/projects/-export-home-bschuber-astronomix/memory/jarvis-access.md`.
 Rules for every session that uses it:
 
-- At most 64 CPUs at a time, and only after the user has posted a note in the group's Slack channel #allgemein.
-  The machine is shared: check the load first, use `nice`, and cap threads and memory explicitly.
+- Check first that JARVIS is idle or nearly idle, or has enough free CPUs and memory for the job without squeezing
+  anyone else's (`uptime`, `free -g`, top users); if so, go ahead. Only a job that needs more than 64 CPUs for
+  more than 2 hours also needs a note in the group's Slack channel #allgemein first (the user posts it).
+  The machine is shared: use `nice`, and cap threads and memory explicitly.
 - Run `ipcrm --all=shm -v` before and after any memory-intensive job.
 - Don't crash it: test small first.
 - Its disk has no external backup, so keep copies elsewhere.
