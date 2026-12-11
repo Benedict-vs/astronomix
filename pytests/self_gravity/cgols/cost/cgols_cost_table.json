@@ -542,6 +542,15 @@
      "mem_approx": true,
      "prov": "MEASURED",
      "source": "_C1024 HoreKa job 112298 (8 GPUs, 1 node): 19.24 h, 153.9 GPU-h; N=1000 local-kernel variant 1.338 s/step"
+    },
+    {
+     "gpus": 4,
+     "gpu_type": "B200",
+     "s_per_step": 1.3967,
+     "mem_gib": 90.1,
+     "mem_approx": false,
+     "prov": "BENCHMARKED",
+     "source": "_nbench_n1000a horeka_b200 jobs [154662] (90c26e6), 164.3 s / 100 steps; record incoming/ingested/2026-12-11_nbench_n1000a_job154662.json"
     }
    ]
   },

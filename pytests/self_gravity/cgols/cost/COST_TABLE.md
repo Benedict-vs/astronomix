@@ -30,6 +30,7 @@ One run, box N²×2N, to 75 Myr. M = measured full run, B = benchmarked, E = ext
 | FD | C | 128 | H200 | 1 | 5,650 | 0.0198 | 2 min | 0.03 | 0.000414 | ~0.7 | 0.03 | 0.09 | E/E | not recommended | FD-A128 x C/A ratio |
 | FD | C | 256 | H200 | 1 | 11,547 | 0.179 | 34 min | 0.57 | 0.00766 | ~5 | 0.25 | 0.73 | M/M |  | _C256 local: steps cgols_diag_C256.log, wall 0.573 h from memory note cgols-model-c-todo |
 | FD | C | 512 | H200 | 1 | 24,179 | 0.914 | 6.1 h | 6.14 | 0.0819 | ~28 | 1.98 | 5.73 | M/M |  | _C512 local, 15 ckpts: run_C512_console.log:24280 (6.14 h) |
+| FD | C | 1024 | B200 | 4 | 51,737 | 1.3967 | 20.1 h | 80.29 | 1.07 | 90.1 | 7.93 | 46 | M/B |  | _nbench_n1000a horeka_b200 jobs [154662] (90c26e6), 164.3 s / 100 steps; record incoming/ingested/2026-12-11_nbench_n1000a_job154662.json |
 | FD | C | 1024 | H200 | 4 | 51,737 | 2.48 | 35.6 h | 142.56 | 1.9 | 75.5 | 7.93 | 46 | M/B |  | HoreKa pre-test 133267 (77,307 MiB) x measured steps |
 | FD | C | 1024 | H200 | 8 | 51,737 | 1.339 | 19.2 h | 153.95 | 2.05 | ~69 | 7.93 | 46 | M/M |  | _C1024 HoreKa job 112298 (8 GPUs, 1 node): 19.24 h, 153.9 GPU-h; N=1000 local-kernel variant 1.338 s/step |
 | FD | C | 2048 | H200 | 32 | 113,400 | 2.83 | 3.7 d | 2,852.64 | 38 | ~76 | 31.7 | 365 | E/E |  | scaled from A2048 and C1024 |
