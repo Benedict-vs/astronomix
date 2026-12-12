@@ -17,7 +17,8 @@ Jade (`gpu-b200`) is still "coming soon", so the campaign goes to **Ruby (`gpu-h
 x86, 13 nodes, max 13/job, 2 days)** now, on the existing x86 stack. §3 is done:
 
 - All runners now target HoreKa 2 partitions and ask for `--exclusive`, since the GPU
-  partitions are **shared** by default. `_site_env.sh` has a `horeka2` branch, which is
+  partitions are **shared** by default. (2026-12-12: no longer `--exclusive`, which bills every core
+  of a node; the GPU runners ask for `--gres=gpu:4 --mem=0 --cpus-per-task=8` instead.) `_site_env.sh` has a `horeka2` branch, which is
   now the default: no CUDA module, and nounset-safe `module`/`~/.bashrc`/micromamba.
 - `horeka2_setup.sh`: one-time env + workspace setup on the x86 login node, safe to re-run.
 - The watchdog now returns as soon as srun exits, so short dev jobs no longer sit out the

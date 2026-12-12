@@ -3,10 +3,15 @@
 #SBATCH --account=hk-project-pai00101
 #SBATCH --partition=gpu-h200
 #SBATCH --time=48:00:00
-# HoreKa 2 GPU partitions are SHARED by default; a multi-node SPMD job wants
-# whole nodes (all 4 GPUs visible to every rank for --gpu-bind=none, no
-# co-tenant on the NICs), so ask for them explicitly.
-#SBATCH --exclusive
+# HoreKa 2 GPU partitions are SHARED by default. A multi-node SPMD job needs
+# all 4 GPUs of every node (visible to every rank for --gpu-bind=none):
+# --gres=gpu:4 + --mem=0 give that without booking (and paying for) every core.
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=0
+# No --exclusive (2026-12-12): HoreKa bills an exclusive job for every core of
+# its nodes (192 per H200 node, 144 per B200 node), and the project grants only
+# 19 CPU-h per GPU-h. --gres=gpu:4 keeps all four GPUs, --mem=0 all memory;
+# 4 tasks x 8 cores are billed. _site_env.sh passes the 8 cores on to srun.
 
 #SBATCH --nodes=8
 #SBATCH --ntasks-per-node=4

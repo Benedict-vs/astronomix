@@ -2,7 +2,12 @@
 #SBATCH --job-name=cgols_probe
 #SBATCH --account=hk-project-pai00101
 #SBATCH --partition=dev-gpu-h100
-#SBATCH --exclusive
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=0
+# No --exclusive (2026-12-12): HoreKa bills an exclusive job for every core of
+# its nodes (192 per H200 node, 144 per B200 node), and the project grants only
+# 19 CPU-h per GPU-h. --gres=gpu:4 keeps all four GPUs, --mem=0 all memory;
+# 4 tasks x 8 cores are billed. _site_env.sh passes the 8 cores on to srun.
 #SBATCH --time=00:58:00
 
 #SBATCH --nodes=1
