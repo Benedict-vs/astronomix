@@ -166,6 +166,18 @@
     "note": "shared machine: only fully free GPUs; nothing is guaranteed",
     "gpu_type": "H200",
     "usable_gib": 130
+   },
+   "horeka_h100": {
+    "label": "HoreKa H100",
+    "gpu_type": "H100",
+    "usable_gib": 74,
+    "gpus_per_node": 4,
+    "max_job_h": 48,
+    "queue_wait_days": [
+     1,
+     2
+    ],
+    "restart_overhead_h": 0.1
    }
   },
   "packing": {
@@ -559,16 +571,16 @@
    "steps_prov": "MEASURED",
    "frames_gb": 31.7,
    "ckpt_gb": 365,
-   "note": "steps = C1024 x (A2048/A1024); s/step = A2048 x (C1024/A1024 per step); C2048 jobs 134238-40 queued | 32 x H200 s/step now MEASURED from _C2048 (2026-12-12)",
+   "note": "measured 3-leg run (16 clusters, full kernel), wall time mostly estimated from the job limits; memory ~105 GiB/GPU from the compiler report",
    "layouts": [
     {
      "gpus": 32,
      "gpu_type": "H200",
      "s_per_step": 3.03461,
-     "mem_gib": 76,
+     "mem_gib": 105,
      "mem_approx": true,
      "prov": "MEASURED",
-     "source": "_C2048 horeka jobs [134238, 134239, 154424] (90c26e6), 351,586.4 s / 115,859 steps; record incoming/ingested/2026-12-12_C2048_job134238.json"
+     "source": "_C2048 horeka jobs [134238, 134239, 154424] (90c26e6), 351,586 s / 115,859 steps (344,400 s of it ESTIMATED: legs 1-2 ended at the 48 h limit and print no wall time; estimated as 2 x (48 h - 10 min start-up)). The time of the steps redone after the two restarts (~1.25 Myr each) is included, the steps are not, so s/step is ~2-3 % high; record incoming/ingested/2026-12-12_C2048_job134238.json"
     }
    ]
   },
@@ -826,7 +838,7 @@
      "mem_gib": 0.7,
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
-     "source": "model C at 128^3 (extrapolated, 1 GPUs, 0.0198 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992)"
+     "source": "model C at 128^3 (extrapolated, 1 x H200, 0.0198 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992)"
     }
    ],
    "note": "no C + cooling run at 128^3: model C at this resolution x the ratios measured at 512^3 (steps 0.984, per step 0.992; Pallas cooling costs ~nothing)",
@@ -840,21 +852,21 @@
    "layouts": [
     {
      "gpus": 1,
-     "gpu_type": "H200",
-     "s_per_step": 0.1776,
-     "mem_gib": 5,
-     "mem_approx": true,
-     "prov": "EXTRAPOLATED",
-     "source": "model C at 256^3 (measured, 1 GPUs, 0.179 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992)"
-    },
-    {
-     "gpus": 1,
      "gpu_type": "B200",
      "s_per_step": 0.087,
      "mem_gib": 5,
      "mem_approx": true,
      "prov": "MEASURED",
      "source": "_C256cool horeka_b200 jobs [157864] (a4ec3e8+fuv_clusters_central.diff), 995.5 s / 11,443 steps; record incoming/ingested/2026-12-11_C256cool_job157864.json"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "H200",
+     "s_per_step": 0.1776,
+     "mem_gib": 5,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "source": "model C at 256^3 (measured, 1 x H200, 0.179 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992)"
     }
    ],
    "note": "no C + cooling run at 256^3: model C at this resolution x the ratios measured at 512^3 (steps 0.984, per step 0.992; Pallas cooling costs ~nothing)"
@@ -872,7 +884,7 @@
      "mem_gib": 75.5,
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
-     "source": "model C at 1024^3 (benchmarked, 4 GPUs, 2.48 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992)"
+     "source": "model C at 1024^3 (benchmarked, 4 x H200, 2.48 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992)"
     },
     {
      "gpus": 8,
@@ -881,13 +893,22 @@
      "mem_gib": 69,
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
-     "source": "model C at 1024^3 (measured, 8 GPUs, 1.339 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992)"
+     "source": "model C at 1024^3 (measured, 8 x H200, 1.339 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992)"
+    },
+    {
+     "gpus": 4,
+     "gpu_type": "B200",
+     "s_per_step": 1.3859,
+     "mem_gib": 90.1,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "source": "model C at 1024^3 (benchmarked, 4 x B200, 1.3967 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992)"
     }
    ],
    "note": "no C + cooling run at 1024^3: model C at this resolution x the ratios measured at 512^3 (steps 0.984, per step 0.992; Pallas cooling costs ~nothing)"
   },
   "FD|Ccool|2048": {
-   "steps": 111637,
+   "steps": 114057,
    "steps_prov": "EXTRAPOLATED",
    "frames_gb": 31.7,
    "ckpt_gb": 365,
@@ -895,11 +916,11 @@
     {
      "gpus": 32,
      "gpu_type": "H200",
-     "s_per_step": 2.8082,
-     "mem_gib": 76,
+     "s_per_step": 3.0112,
+     "mem_gib": 105,
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
-     "source": "model C at 2048^3 (extrapolated, 32 GPUs, 2.83 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992)"
+     "source": "model C at 2048^3 (measured, 32 x H200, 3.03461 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992)"
     }
    ],
    "note": "no C + cooling run at 2048^3: model C at this resolution x the ratios measured at 512^3 (steps 0.984, per step 0.992; Pallas cooling costs ~nothing)"

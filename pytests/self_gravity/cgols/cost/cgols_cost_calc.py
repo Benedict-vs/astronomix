@@ -313,8 +313,39 @@ def held_records(data):
     return out
 
 
+def derive_ccool(data):
+    """Recompute the EXTRAPOLATED C + cooling layouts from the CURRENT model C cells (C x the Ccool/C ratios measured
+    at 512^3 on H200), so they follow when a model C value becomes measured. Measured/benchmarked layouts stay."""
+    C = data["cells"]
+    cc, c5 = C.get("FD|Ccool|512"), C.get("FD|C|512")
+    if not cc or not c5:
+        return
+    h = [L for L in cc["layouts"] if L.get("gpu_type", "H200") == "H200" and L["prov"] == "MEASURED"]
+    c1 = [L for L in c5["layouts"] if L.get("gpu_type", "H200") == "H200" and L["gpus"] == h[0]["gpus"]] if h else []
+    if not h or not c1:
+        return
+    rs, rp = cc["steps"] / c5["steps"], h[0]["s_per_step"] / c1[0]["s_per_step"]
+    for res in RESOLUTIONS:
+        k, src = f"FD|Ccool|{res}", C.get(f"FD|C|{res}")
+        if res == 512 or src is None or k not in C:
+            continue
+        cell = C[k]
+        keep = [L for L in cell["layouts"] if L["prov"] != "EXTRAPOLATED"]
+        have = {(L["gpus"], L.get("gpu_type", "H200")) for L in keep}
+        cell["layouts"] = keep + [
+            {"gpus": L["gpus"], "gpu_type": L.get("gpu_type", "H200"), "s_per_step": round(L["s_per_step"] * rp, 4),
+             "mem_gib": L["mem_gib"], "mem_approx": True, "prov": "EXTRAPOLATED",
+             "source": f"model C at {res}^3 ({L['prov'].lower()}, {L['gpus']} x {L.get('gpu_type', 'H200')}, "
+                       f"{L['s_per_step']} s/step) x the C+cooling / C per-step ratio measured at 512^3 ({rp:.3f})"}
+            for L in src["layouts"] if (L["gpus"], L.get("gpu_type", "H200")) not in have]
+        if cell["steps_prov"] != "MEASURED":
+            cell["steps"] = round(src["steps"] * rs)
+
+
 def build(data):
+    derive_ccool(data)
     check_monotone(data)
+    TABLE.write_text(json.dumps(data, indent=1) + "\n")
     MD.write_text(table_markdown(data))
     blob = json.dumps(dict(data, held=held_records(data)), separators=(",", ":"))
     for page in (HTML, ARTIFACT):
@@ -485,7 +516,10 @@ def _ingest_one(data, rec):
     new = {"gpus": rec["gpus"], "gpu_type": gt, "s_per_step": rec["s_per_step"],
            "mem_gib": round(mem, 1) if mem else None, "mem_approx": mem is None, "prov": prov,
            "source": f"{rec['tag']} {rec['platform']} jobs {rec['job_ids'] or '-'} ({rec['code_commit'] or '?'}), "
-                     f"{rec['time_integration_s']:,} s / {rec['steps']:,} steps; record {rec['_file']}"}
+                     f"{rec['time_integration_s']:,} s / {rec['steps']:,} steps"
+                     + (f" ({rec['time_integration_s_estimated_part']:,.0f} s of it ESTIMATED: legs that ended at the job time"
+                        " limit print no wall time)" if rec.get("time_integration_s_estimated_part") else "")
+                     + f"; record {rec['_file']}"}
     old = next((L for L in cell["layouts"] if L["gpus"] == rec["gpus"] and L.get("gpu_type", "H200") == gt), None)
     msgs = []
     if old is None:
@@ -678,14 +712,14 @@ def main():
     e.add_argument("--gpus-per-run", type=int, default=None,
                    help="H200s ONE simulation is split across (domain decomposition); default = the "
                         "cheapest measured layout that fits. Only measured layouts exist")
-    e.add_argument("--platform", default="horeka", choices=["horeka", "horeka_b200", "compgpu12"])
+    e.add_argument("--platform", default="horeka", choices=["horeka", "horeka_b200", "horeka_h100", "compgpu12"])
     e.add_argument("--end", type=float, default=75.0, help="end time in Myr")
     e.add_argument("--json", action="store_true", help="machine-readable output")
     c = sub.add_parser("compare", help="side-by-side table of several setups (all combinations)")
     c.add_argument("-s", "--scheme", nargs="+", default=["fd"], choices=["fd", "fv", "FD", "FV"])
     c.add_argument("-m", "--model", nargs="+", default=["a"], choices=list("abcABC") + ["bchem", "Bchem", "ccool", "Ccool"])
     c.add_argument("-r", "--res", type=int, nargs="+", default=[512], choices=RESOLUTIONS)
-    c.add_argument("--platform", nargs="+", default=["horeka"], choices=["horeka", "horeka_b200", "compgpu12"])
+    c.add_argument("--platform", nargs="+", default=["horeka"], choices=["horeka", "horeka_b200", "horeka_h100", "compgpu12"])
     c.add_argument("-n", "--runs", type=int, default=1)
     c.add_argument("-g", "--gpus", type=int, default=None)
     c.add_argument("-N", "--nodes", type=int, default=None)
@@ -698,7 +732,7 @@ def main():
     rc.add_argument("--tag", required=True, help="CGOLS_RUN_TAG, e.g. _B2048")
     rc.add_argument("-m", "--model", required=True, choices=list("abcABC"))
     rc.add_argument("--gpu-type", required=True, choices=["H200", "B200", "H100"])
-    rc.add_argument("--platform", required=True, choices=["horeka", "horeka_b200", "compgpu12"])
+    rc.add_argument("--platform", required=True, choices=["horeka", "horeka_b200", "horeka_h100", "compgpu12"])
     rc.add_argument("--env", default="", help="the CGOLS_* settings of the run, as one string")
     rc.add_argument("--diag", help="cgols_diag_<tag>.log (default: next to the first log)")
     rc.add_argument("--job", type=int, nargs="*", help="Slurm job id(s), one per leg")
