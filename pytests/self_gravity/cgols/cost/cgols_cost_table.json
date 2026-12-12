@@ -1,7 +1,7 @@
 {
  "meta": {
   "title": "CGOLS run cost table (H200)",
-  "updated": "2026-12-11",
+  "updated": "2026-12-12",
   "description": "Time and cost of one CGOLS run (box N^2 x 2N, to 75 Myr) per scheme, model and resolution on NVIDIA H200 (HoreKa gpu-h200 and compgpu12). Single source of truth for cgols_cost_calc.py (CLI + markdown table) and cgols_cost_calculator.html (embedded copy, rebuilt by `python cgols_cost_calc.py build`).",
   "provenance_flags": {
    "MEASURED": "full run to 75 Myr; s/step = time_integration wall (incl. JIT compile + frame/checkpoint I/O) / number of steps",
@@ -555,19 +555,20 @@
    ]
   },
   "FD|C|2048": {
-   "steps": 113400,
-   "steps_prov": "EXTRAPOLATED",
+   "steps": 115859,
+   "steps_prov": "MEASURED",
    "frames_gb": 31.7,
    "ckpt_gb": 365,
-   "note": "steps = C1024 x (A2048/A1024); s/step = A2048 x (C1024/A1024 per step); C2048 jobs 134238-40 queued",
+   "note": "steps = C1024 x (A2048/A1024); s/step = A2048 x (C1024/A1024 per step); C2048 jobs 134238-40 queued | 32 x H200 s/step now MEASURED from _C2048 (2026-12-12)",
    "layouts": [
     {
      "gpus": 32,
-     "s_per_step": 2.83,
+     "gpu_type": "H200",
+     "s_per_step": 3.03461,
      "mem_gib": 76,
      "mem_approx": true,
-     "prov": "EXTRAPOLATED",
-     "source": "scaled from A2048 and C1024"
+     "prov": "MEASURED",
+     "source": "_C2048 horeka jobs [134238, 134239, 154424] (90c26e6), 351,586.4 s / 115,859 steps; record incoming/ingested/2026-12-12_C2048_job134238.json"
     }
    ]
   },
@@ -788,8 +789,8 @@
   "FD|Ccool|512": {
    "steps": 23803,
    "steps_prov": "MEASURED",
-   "frames_gb": 1.98,
-   "ckpt_gb": 5.77,
+   "frames_gb": 1.983,
+   "ckpt_gb": 5.766,
    "note": "model C with KI02 cooling + FUV heating (Pallas cooling; 128 clusters, local kernel, FUV source central); only this resolution measured",
    "layouts": [
     {
@@ -800,6 +801,15 @@
      "mem_approx": false,
      "prov": "MEASURED",
      "source": "_C512n128cool compgpu12 jobs - (a4ec3e8+fuv_clusters_central.diff), 21,588.2 s / 23,803 steps; record incoming/ingested/2026-12-06_C512n128cool.json"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "H100",
+     "s_per_step": 1.29695,
+     "mem_gib": 47.7,
+     "mem_approx": true,
+     "prov": "MEASURED",
+     "source": "_C512cool horeka jobs [157865] (a4ec3e8+fuv_clusters_central.diff), 31,968.5 s / 24,649 steps; record incoming/ingested/2026-12-11_C512cool_job157865.json"
     }
    ]
   },

@@ -1,6 +1,6 @@
 # CGOLS run cost table (H200)
 
-Generated from `cgols_cost_table.json` (updated 2026-12-11) by `python cgols_cost_calc.py build`; do not edit by hand.
+Generated from `cgols_cost_table.json` (updated 2026-12-12) by `python cgols_cost_calc.py build`; do not edit by hand.
 
 One run, box N²×2N, to 75 Myr. M = measured full run, B = benchmarked, E = extrapolated (flag of steps / of s/step). Wall and GPU-h include compile and I/O.
 
@@ -33,7 +33,7 @@ One run, box N²×2N, to 75 Myr. M = measured full run, B = benchmarked, E = ext
 | FD | C | 1024 | B200 | 4 | 51,737 | 1.3967 | 20.1 h | 80.29 | 1.07 | 90.1 | 7.93 | 46 | M/B |  | _nbench_n1000a horeka_b200 jobs [154662] (90c26e6), 164.3 s / 100 steps; record incoming/ingested/2026-12-11_nbench_n1000a_job154662.json |
 | FD | C | 1024 | H200 | 4 | 51,737 | 2.48 | 35.6 h | 142.56 | 1.9 | 75.5 | 7.93 | 46 | M/B |  | HoreKa pre-test 133267 (77,307 MiB) x measured steps |
 | FD | C | 1024 | H200 | 8 | 51,737 | 1.339 | 19.2 h | 153.95 | 2.05 | ~69 | 7.93 | 46 | M/M |  | _C1024 HoreKa job 112298 (8 GPUs, 1 node): 19.24 h, 153.9 GPU-h; N=1000 local-kernel variant 1.338 s/step |
-| FD | C | 2048 | H200 | 32 | 113,400 | 2.83 | 3.7 d | 2,852.64 | 38 | ~76 | 31.7 | 365 | E/E |  | scaled from A2048 and C1024 |
+| FD | C | 2048 | H200 | 32 | 115,859 | 3.03461 | 4.1 d | 3,125.22 | 41.7 | ~76 | 31.7 | 365 | M/M |  | _C2048 horeka jobs [134238, 134239, 154424] (90c26e6), 351,586.4 s / 115,859 steps; record incoming/ingested/2026-12-12_C2048_job134238.json |
 | FV | B | 128 | H200 | 1 | 6,899 | 0.0109 | 1 min | 0.02 | 0.000279 | 0.62 | 0.03 | 0.08 | E/M | fails | _B128fvcost compgpu12 2026-12-05 (Pallas cooling): 47.4 s / 4,351 steps to 47 Myr; cgols_logs/run_B128fvcost_console.log |
 | FV | B | 256 | H200 | 1 | 25,996 | 0.0325 | 14 min | 0.23 | 0.00313 | 4.91 | 0.25 | 0.6 | E/M | fails | _B256fvcost compgpu12 2026-12-05 (Pallas cooling): 507.3 s / 15,632 steps to 45 Myr; cgols_logs/run_B256fvcost_console.log |
 | FV | B | 512 | H200 | 1 | 15,670 | 0.33 | 1.4 h | 1.44 | 0.0192 | ~40 | 1.98 | 4.8 | E/E | fails | placeholder (FV-A x FD B/A ratios); FV-B never ran this far - it crashed at 128/256 |
@@ -46,7 +46,8 @@ One run, box N²×2N, to 75 Myr. M = measured full run, B = benchmarked, E = ext
 | FV | C | 2048 | H200 | 32 | 84,100 | 0.583 | 13.6 h | 435.82 | 5.81 | ~90 | 31.7 | 305.6 | E/E | never run | FV-A2048 x C/A |
 | FD | Bchem | 256 | H200 | 1 | 8,156 | 5.75462 | 13.0 h | 13.04 | 0.174 | ~57.2 | 1.28 | 5.41 | M/M |  | _chem256fuv_v3 compgpu12 jobs - (6bbf78f), 46,934.7 s / 8,156 steps; record incoming/ingested/2026-12-05_chem256fuv_v3.json; memory = 48,300 MiB compiled (5-step bench of the same code, per the record's note) + ~10 GiB Warp buffers outside XLA; GPU sharing after the start not checked |
 | FD | Bchem | 512 | B200 | 4 | 20,234 | 6.86123 | 38.6 h | 154.26 | 2.06 | 91.1 | 5.2 | 40.8 | M/M |  | _chem512 horeka_b200 jobs [144775, 146725, 149055] (b8c84e4 + runner a4ec3e8 (astronomix-chem copy)), 138,830.1 s / 20,234 steps; record incoming/ingested/2026-12-10_chem512_job144775.json |
-| FD | Ccool | 512 | H200 | 1 | 23,803 | 0.90695 | 6.0 h | 6.00 | 0.08 | 47.7 | 1.98 | 5.77 | M/M |  | _C512n128cool compgpu12 jobs - (a4ec3e8+fuv_clusters_central.diff), 21,588.2 s / 23,803 steps; record incoming/ingested/2026-12-06_C512n128cool.json |
+| FD | Ccool | 512 | H100 | 1 | 23,803 | 1.29695 | 8.6 h | 8.58 | 0.114 | ~47.7 | 1.983 | 5.766 | M/M |  | _C512cool horeka jobs [157865] (a4ec3e8+fuv_clusters_central.diff), 31,968.5 s / 24,649 steps; record incoming/ingested/2026-12-11_C512cool_job157865.json |
+| FD | Ccool | 512 | H200 | 1 | 23,803 | 0.90695 | 6.0 h | 6.00 | 0.08 | 47.7 | 1.983 | 5.766 | M/M |  | _C512n128cool compgpu12 jobs - (a4ec3e8+fuv_clusters_central.diff), 21,588.2 s / 23,803 steps; record incoming/ingested/2026-12-06_C512n128cool.json |
 | FD | Ccool | 128 | H200 | 1 | 5,562 | 0.0196 | 2 min | 0.03 | 0.000404 | ~0.7 | 0.03 | 0.09 | E/E | not recommended | model C at 128^3 (extrapolated, 1 GPUs, 0.0198 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992) |
 | FD | Ccool | 256 | B200 | 1 | 11,443 | 0.087 | 17 min | 0.28 | 0.00369 | ~5 | 0.496 | 0.731 | M/M |  | _C256cool horeka_b200 jobs [157864] (a4ec3e8+fuv_clusters_central.diff), 995.5 s / 11,443 steps; record incoming/ingested/2026-12-11_C256cool_job157864.json |
 | FD | Ccool | 256 | H200 | 1 | 11,443 | 0.1776 | 34 min | 0.56 | 0.00753 | ~5 | 0.496 | 0.731 | M/E |  | model C at 256^3 (measured, 1 GPUs, 0.179 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992) |
