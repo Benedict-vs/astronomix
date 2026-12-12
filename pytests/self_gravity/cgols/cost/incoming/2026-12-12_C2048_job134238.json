@@ -1,0 +1,57 @@
+{
+ "tag": "_C2048",
+ "scheme": "FD",
+ "model": "C",
+ "res": 2048,
+ "status": "complete",
+ "gpu_type": "H200",
+ "platform": "horeka",
+ "partition": "gpu-h200",
+ "job_ids": [
+  134238,
+  134239,
+  154424
+ ],
+ "code_commit": "90c26e6",
+ "gpus": 32,
+ "nodes": 8,
+ "split": "(1, 8, 4, 1)",
+ "env": {
+  "CGOLS_SOLVER": "fd",
+  "CGOLS_COOLING": "0",
+  "CGOLS_FEEDBACK": "clusters",
+  "CGOLS_CLUSTER_KERNEL": "full",
+  "CGOLS_X64": "0",
+  "CGOLS_CHECKPOINT_KEEP": "4",
+  "CGOLS_CHECKPOINT_ARCHIVE_EVERY": "2"
+ },
+ "config": {
+  "precision": "fp32",
+  "cooling_pallas": null,
+  "feedback": "clusters",
+  "riemann": null,
+  "fv_fofc": null,
+  "chemistry": null
+ },
+ "t_end_myr": 75.0,
+ "steps": 115859,
+ "time_integration_s": 351586.4,
+ "time_integration_s_estimated_part": 344400.0,
+ "s_per_step": 3.03461,
+ "bench_elapsed_s": null,
+ "s_per_step_includes_compile": true,
+ "mem_compiled_mib_per_gpu": null,
+ "mem_nvidia_smi_gib_peak": null,
+ "ckpt_gb_each": null,
+ "frames_gb_total": null,
+ "sources": {
+  "logs": [
+   "/tmp/claude-2736/-export-home-bschuber-astronomix/7a853e17-9720-4584-a044-ed937088ecf1/scratchpad/ck/c2048_leg1/cgols_134238.out",
+   "/tmp/claude-2736/-export-home-bschuber-astronomix/7a853e17-9720-4584-a044-ed937088ecf1/scratchpad/ck/c2048_leg1/cgols_134239.out",
+   "/tmp/claude-2736/-export-home-bschuber-astronomix/7a853e17-9720-4584-a044-ed937088ecf1/scratchpad/ck/c2048_leg1/cgols_154424.out"
+  ],
+  "diag_log": "/tmp/claude-2736/-export-home-bschuber-astronomix/7a853e17-9720-4584-a044-ed937088ecf1/scratchpad/ck/c2048_leg1/cgols_diag_C2048.log"
+ },
+ "recorded": "2026-12-12T13:30:11",
+ "notes": "16 clusters, full-grid kernel; 8 nodes x 4 H200, split (1,8,4,1). Legs 1 (134238) and 2 (134239) ran 48 h each with --exclusive and ended at TIMEOUT (47.1 and 74.95 Myr): no wall-time line, so their time_integration is ESTIMATED as 2 x (172,800 s - ~600 s start-up) = 344,400 s; leg 3 (154424) 4 h limit without --exclusive (4x8 cores, --mem=0), measured 7,186 s. Restarts recompute from the last checkpoint (frames every 1.25 Myr), so the step count includes ~1.25 Myr redone per restart. XLA autotune level 0. Compiled memory not printed at 2048 (compiler reported ~105 GiB/GPU)."
+}
