@@ -91,6 +91,9 @@ gravity configuration behaves as upstream.
 ### D7. Boundaries
 `OPEN_BOUNDARY_DIODE = 6` (F10) and the masked-select form of the open fills (F11) in `_geometry/boundaries.py`;
 the passive-scalar ghost fill treats the diode as open.
+Known exception to principle 2 (C2 review): the masked fill is bit-identical to upstream's scatter, but it changes
+what XLA fuses around it, so some default open-boundary runs (FD MHD 3-D, old-style 1-D FV) differ from upstream at
+rounding level (1e-6 in float32, 4e-15 in float64). Accepted: the scatter costs an all-gather on a split axis.
 
 ### D8. Multi-device and multi-process
 - F3: cherry-pick `a76cd6e2` (written against upstream). `dc99fae5` is not applied.

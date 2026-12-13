@@ -398,7 +398,12 @@ def test_diode_runs(scheme):
     solver_mode, solver_config = RUN_SCHEMES[scheme]
     diode = _run(solver_mode, solver_config, OPEN_BOUNDARY_DIODE, "outflow")
     assert np.all(np.isfinite(diode))
-    np.testing.assert_array_equal(_bits(diode), _bits(_run(solver_mode, solver_config, OPEN_BOUNDARY, "outflow")))
+    opened = _run(solver_mode, solver_config, OPEN_BOUNDARY, "outflow")
+    # The diode leaves an outflow untouched, but the extra select can change how the compiler fuses the step, so the
+    # two runs are only guaranteed to agree to rounding; on this suite's CPU backend they agree bit for bit.
+    np.testing.assert_allclose(diode, opened, rtol=1e-5, atol=1e-6)
+    if jax.default_backend() == "cpu":
+        np.testing.assert_array_equal(_bits(diode), _bits(opened))
 
     diode = _run(solver_mode, solver_config, OPEN_BOUNDARY_DIODE, "inflow")
     opened = _run(solver_mode, solver_config, OPEN_BOUNDARY, "inflow")
