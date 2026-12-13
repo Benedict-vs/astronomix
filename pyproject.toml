@@ -8,20 +8,19 @@ packages = [{include = "astronomix"}]
 
 [tool.poetry.dependencies]
 python = ">=3.9"
-# Pinned to the 0.9 line: the Pallas kernels use the Triton lowering, which
-# JAX deprecated in 0.11.0 in favour of Mosaic GPU. The pin is lifted once the
-# kernels are ported or the Triton lowering is confirmed on a newer release.
-jax = ">=0.9.2,<0.10"
+# The Pallas kernels use the Triton lowering, which JAX deprecated in 0.11.0 in
+# favour of Mosaic GPU, so 0.11 is excluded. This fork runs its production on
+# 0.10.1 (upstream pins <0.10); the test suite passes on 0.10.1.
+jax = ">=0.9.2,<0.11"
 scipy = ">=1.0.0"
 astropy = ">=6.0.0"
 numpy = ">=1.0.0"
 equinox = ">=0.10.10"
 beartype = ">=0.19.0"
-# Pinned to the 0.11.0–0.11.10 line: it is the Orbax range whose multi-device
-# (sharded) save/restore round-trips correctly against the project's JAX 0.6.2.
-# Newer Orbax (>=0.11.20) either corrupts sharded restores or calls
-# jax.sharding.set_mesh as a context manager, which JAX 0.6.2 does not support.
-orbax-checkpoint = ">=0.11.0,<0.11.11"
+# This fork runs its production (sharded, multi-process save/restore) on Orbax
+# 0.12.1 with JAX 0.10.1; upstream pins the 0.11.0-0.11.10 line, tested against
+# JAX 0.6.2. Only the 0.12 line is tested here.
+orbax-checkpoint = ">=0.12.0,<0.13"
 
 [build-system]
 requires = ["poetry-core"]
