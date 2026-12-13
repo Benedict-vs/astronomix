@@ -389,6 +389,101 @@ def _current_pallas_spec():
     return _pallas_spec_ctx.get()
 
 
+# fork: the roll over a spec with several named mesh axes (``sharded_roll`` handles one).
+def _sharded_roll_any_axis(x, shift: int, axis: int, mesh, spec_axis_names):
+    """
+    ``sharded_roll`` for a state spec that names several mesh axes, e.g. the
+    ``(VARAXIS, XAXIS, YAXIS, ZAXIS)`` spec of a run split along x and y.
+
+    ``sharded_roll`` handles the single-split-axis case; with more named axes
+    the roll was left to GSPMD, which in the CGOLS runs on GPUs (split
+    1 x 8 x 4 x 1) partitioned the slice + concatenate as an all-to-all of the
+    whole local block, every RK stage. Here the roll axis is located by
+    position, its mesh axis must have more than one device, and the other
+    named axes simply stay sharded inside the ``shard_map``: every shard rolls
+    its block and takes ``|shift|`` planes from its ring neighbour along the
+    roll axis. Pure data movement, bitwise identical to the unsharded roll.
+
+    Unlike the single-axis path, a roll axis split over two devices also takes
+    the halo exchange here.
+
+    As in the single-axis path, the array axes are assumed to be laid out like
+    the state: an array whose axes were permuted (the transverse sweeps of the
+    native finite-difference fluxes) is resharded to the spec by the
+    ``shard_map``, which is correct but moves the whole block.
+
+    Args:
+        x: The array to roll: the ``(var, x, y, z)`` state (as many dimensions
+            as the spec) or a single field (one dimension fewer).
+        shift: The signed number of positions to roll by.
+        axis: The axis along which to roll.
+        mesh: The mesh of the active Pallas mesh context.
+        spec_axis_names: The entries of the state PartitionSpec.
+
+    Returns:
+        The rolled array, or ``None`` when the caller should roll as usual: the
+        array rank matches neither the spec nor the spec without its first
+        entry, the roll axis is not split (a local roll then needs no
+        communication) or is named by a tuple of mesh axes, the axis does not
+        divide evenly over its devices, or ``|shift|`` exceeds one shard.
+    """
+    num_dims = x.ndim
+    if num_dims == len(spec_axis_names):
+        array_axis_names = list(spec_axis_names)
+    elif num_dims == len(spec_axis_names) - 1:
+        # A single field: the spec without its variable axis.
+        array_axis_names = list(spec_axis_names[1:])
+    else:
+        return None
+    axis = axis % num_dims
+    mesh_axis_name = array_axis_names[axis]
+    if mesh_axis_name is None or isinstance(mesh_axis_name, tuple):
+        return None
+    num_devices = mesh.shape[mesh_axis_name]
+    axis_length = x.shape[axis]
+    if num_devices <= 1 or axis_length % num_devices:
+        return None
+    local_length = axis_length // num_devices
+    signed_shift = int(shift) % axis_length
+    if signed_shift > axis_length // 2:
+        signed_shift -= axis_length
+    if signed_shift == 0:
+        return x
+    if abs(signed_shift) > local_length:
+        return None
+
+    def roll_local_block(local_block):
+        """Roll one shard, receiving the wrapped planes from its neighbour."""
+        if signed_shift > 0:
+            # out[i] = in[i - shift]: the first ``shift`` planes come from the
+            # left neighbour along the roll axis.
+            edge = jax.lax.slice_in_dim(local_block, local_length - signed_shift, local_length, axis=axis)
+            perm = [(device, (device + 1) % num_devices) for device in range(num_devices)]
+            halo = jax.lax.ppermute(edge, mesh_axis_name, perm=perm)
+            return jax.lax.concatenate(
+                [halo, jax.lax.slice_in_dim(local_block, 0, local_length - signed_shift, axis=axis)],
+                axis,
+            )
+        # out[i] = in[i + |shift|]: the last ``|shift|`` planes come from the
+        # right neighbour along the roll axis.
+        edge = jax.lax.slice_in_dim(local_block, 0, -signed_shift, axis=axis)
+        perm = [(device, (device - 1) % num_devices) for device in range(num_devices)]
+        halo = jax.lax.ppermute(edge, mesh_axis_name, perm=perm)
+        return jax.lax.concatenate(
+            [jax.lax.slice_in_dim(local_block, -signed_shift, local_length, axis=axis), halo],
+            axis,
+        )
+
+    array_spec = PartitionSpec(*array_axis_names)
+    return shard_map(
+        roll_local_block,
+        mesh=mesh,
+        in_specs=(array_spec,),
+        out_specs=array_spec,
+        check_rep=False,
+    )(x)
+
+
 def sharded_roll(x, shift: int, axis: int):
     """
     Periodic roll along the split axis of the active Pallas mesh, computed as a
@@ -422,6 +517,8 @@ def sharded_roll(x, shift: int, axis: int):
         multi-device context, ``axis`` is not the split axis, the axis does not
         divide evenly over the devices, ``|shift|`` exceeds one shard, or the
         split axis has only two devices (see the note in the body).
+        # fork: a spec that names several mesh axes is handled by
+        # ``_sharded_roll_any_axis``, with its own fallbacks to ``None``.
     """
     mesh = _current_pallas_mesh()
     spec = _current_pallas_spec()
@@ -434,7 +531,9 @@ def sharded_roll(x, shift: int, axis: int):
         position for position, axis_name in enumerate(spec_axis_names) if axis_name is not None
     ]
     if len(split_positions) != 1:
-        return None
+        # fork: a spec that names several mesh axes (e.g. (VARAXIS, XAXIS, YAXIS, ZAXIS) on a 1 x 8 x 4 x 1 mesh)
+        # rolls by a halo exchange along the rolled axis too, instead of GSPMD's all-to-all of the whole block.
+        return _sharded_roll_any_axis(x, shift, axis, mesh, spec_axis_names)
     split_axis = split_positions[0]
     mesh_axis_name = spec_axis_names[split_axis]
     if isinstance(mesh_axis_name, tuple):
