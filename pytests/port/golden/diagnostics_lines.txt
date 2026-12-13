@@ -1,0 +1,40 @@
+## printer
+[diag] t=1.500000e-03  min_rho=1.250e-01  min_P=1.000e-01  max|v|=5.470e-01  max_T(code)=1.004e+00  max_rho=1.000e+00@(95)  mass=5.6249994e-01 dM=n/a
+[ 45.7%] [diag] t=2.500000e-01  min_rho=1.000e-04  min_P=1.032e-05  max|v|=1.927e+01  max_T(code)=7.172e+01  max_rho=9.844e+02@(491,633,1020)  mass=1.7099733e+03 dM=+1.709e+03
+[ 46.1%] [diag] t=2.600000e-01  min_rho=1.000e-04  min_P=1.000e-05  max|v|=1.930e+01  max_T(code)=7.180e+01  max_rho=9.900e+02@(-2,0,1027)  mass=1.7099000e+03 dM=-7.324e-02
+[ 50.0%] [diag] t=3.000000e-01  min_rho=2.000e-03  min_P=4.000e-04  max|v|=3.300e+00  max_T(code)=1.200e+01  max_rho=5.000e+01@(1,2,3)  mass=1.7000000e+03 dM=-9.900e+00  max|B|=1.230e-02  min_beta=1.570e+01  divB=3.20e-07
+[100.0%] [diag] t=nan  min_rho=nan  min_P=nan  max|v|=inf  max_T(code)=nan  max_rho=nan@(0,0,0)  mass=nan dM=+nan  max|B|=nan  min_beta=nan  divB=nan  <-- NaN/inf!
+[100.0%] [diag] t=1.000000e+00  min_rho=5.000e-01  min_P=2.500e-01  max|v|=1.000e+00  max_T(code)=5.000e-01  max_rho=2.000e+00@(7)
+[diag] t=1.000000e-01  min_rho=5.000e-01  min_P=nan  max|v|=1.000e+00  max_T(code)=nan  max_rho=2.000e+00@(3,4)  mass=1.0000000e+00 dM=+nan
+## sod_monitor 229
+0 [diag] t=1.549194e-03  min_rho=1.250e-01  min_P=1.000e-01  max|v|=5.471e-01  max_T(code)=1.004e+00  max_rho=1.000e+00@(95)  mass=5.6249994e-01 dM=n/a
+1 [diag] t=2.635832e-03  min_rho=1.250e-01  min_P=1.000e-01  max|v|=6.568e-01  max_T(code)=1.000e+00  max_rho=1.000e+00@(94)  mass=5.6249994e-01 dM=+0.000e+00
+2 [diag] t=3.668899e-03  min_rho=1.250e-01  min_P=1.000e-01  max|v|=6.979e-01  max_T(code)=1.057e+00  max_rho=1.000e+00@(93)  mass=5.6249994e-01 dM=+0.000e+00
+3 [diag] t=4.697287e-03  min_rho=1.250e-01  min_P=1.000e-01  max|v|=7.143e-01  max_T(code)=1.101e+00  max_rho=1.000e+00@(93)  mass=5.6249994e-01 dM=+0.000e+00
+4 [diag] t=5.681011e-03  min_rho=1.250e-01  min_P=1.000e-01  max|v|=7.667e-01  max_T(code)=1.099e+00  max_rho=1.000e+00@(92)  mass=5.6249988e-01 dM=-5.960e-08
+5 [diag] t=6.624268e-03  min_rho=1.250e-01  min_P=1.000e-01  max|v|=8.038e-01  max_T(code)=1.109e+00  max_rho=1.000e+00@(92)  mass=5.6249994e-01 dM=+5.960e-08
+6 [diag] t=7.559537e-03  min_rho=1.250e-01  min_P=1.000e-01  max|v|=8.187e-01  max_T(code)=1.159e+00  max_rho=1.000e+00@(92)  mass=5.6249988e-01 dM=-5.960e-08
+7 [diag] t=8.501106e-03  min_rho=1.250e-01  min_P=1.000e-01  max|v|=8.254e-01  max_T(code)=1.181e+00  max_rho=1.000e+00@(91)  mass=5.6249982e-01 dM=-5.960e-08
+8 [diag] t=9.421089e-03  min_rho=1.250e-01  min_P=1.000e-01  max|v|=8.288e-01  max_T(code)=1.177e+00  max_rho=1.000e+00@(91)  mass=5.6249982e-01 dM=+0.000e+00
+9 [diag] t=1.032615e-02  min_rho=1.250e-01  min_P=1.000e-01  max|v|=8.308e-01  max_T(code)=1.184e+00  max_rho=1.000e+00@(91)  mass=5.6249976e-01 dM=-5.960e-08
+10 [diag] t=1.122932e-02  min_rho=1.250e-01  min_P=1.000e-01  max|v|=8.354e-01  max_T(code)=1.213e+00  max_rho=1.000e+00@(90)  mass=5.6249970e-01 dM=-5.960e-08
+11 [diag] t=1.213787e-02  min_rho=1.250e-01  min_P=1.000e-01  max|v|=8.392e-01  max_T(code)=1.223e+00  max_rho=1.000e+00@(90)  mass=5.6249970e-01 dM=+0.000e+00
+226 [diag] t=1.991135e-01  min_rho=1.250e-01  min_P=1.000e-01  max|v|=8.417e-01  max_T(code)=1.280e+00  max_rho=1.000e+00@(39)  mass=5.6249738e-01 dM=+5.960e-08
+227 [diag] t=1.999824e-01  min_rho=1.250e-01  min_P=1.000e-01  max|v|=8.417e-01  max_T(code)=1.280e+00  max_rho=1.000e+00@(39)  mass=5.6249738e-01 dM=+0.000e+00
+228 [diag] t=2.000000e-01  min_rho=1.250e-01  min_P=1.000e-01  max|v|=8.417e-01  max_T(code)=1.280e+00  max_rho=1.000e+00@(39)  mass=5.6249726e-01 dM=-1.192e-07
+## sod_monitor_progress 229
+0 [  0.8%] [diag] t=1.549194e-03  min_rho=1.250e-01  min_P=1.000e-01  max|v|=5.471e-01  max_T(code)=1.004e+00  max_rho=1.000e+00@(95)  mass=5.6249994e-01 dM=n/a
+1 [  1.3%] [diag] t=2.635832e-03  min_rho=1.250e-01  min_P=1.000e-01  max|v|=6.568e-01  max_T(code)=1.000e+00  max_rho=1.000e+00@(94)  mass=5.6249994e-01 dM=+0.000e+00
+2 [  1.8%] [diag] t=3.668899e-03  min_rho=1.250e-01  min_P=1.000e-01  max|v|=6.979e-01  max_T(code)=1.057e+00  max_rho=1.000e+00@(93)  mass=5.6249994e-01 dM=+0.000e+00
+3 [  2.3%] [diag] t=4.697287e-03  min_rho=1.250e-01  min_P=1.000e-01  max|v|=7.143e-01  max_T(code)=1.101e+00  max_rho=1.000e+00@(93)  mass=5.6249994e-01 dM=+0.000e+00
+4 [  2.8%] [diag] t=5.681011e-03  min_rho=1.250e-01  min_P=1.000e-01  max|v|=7.667e-01  max_T(code)=1.099e+00  max_rho=1.000e+00@(92)  mass=5.6249988e-01 dM=-5.960e-08
+5 [  3.3%] [diag] t=6.624268e-03  min_rho=1.250e-01  min_P=1.000e-01  max|v|=8.038e-01  max_T(code)=1.109e+00  max_rho=1.000e+00@(92)  mass=5.6249994e-01 dM=+5.960e-08
+6 [  3.8%] [diag] t=7.559537e-03  min_rho=1.250e-01  min_P=1.000e-01  max|v|=8.187e-01  max_T(code)=1.159e+00  max_rho=1.000e+00@(92)  mass=5.6249988e-01 dM=-5.960e-08
+7 [  4.3%] [diag] t=8.501106e-03  min_rho=1.250e-01  min_P=1.000e-01  max|v|=8.254e-01  max_T(code)=1.181e+00  max_rho=1.000e+00@(91)  mass=5.6249982e-01 dM=-5.960e-08
+8 [  4.7%] [diag] t=9.421089e-03  min_rho=1.250e-01  min_P=1.000e-01  max|v|=8.288e-01  max_T(code)=1.177e+00  max_rho=1.000e+00@(91)  mass=5.6249982e-01 dM=+0.000e+00
+9 [  5.2%] [diag] t=1.032615e-02  min_rho=1.250e-01  min_P=1.000e-01  max|v|=8.308e-01  max_T(code)=1.184e+00  max_rho=1.000e+00@(91)  mass=5.6249976e-01 dM=-5.960e-08
+10 [  5.6%] [diag] t=1.122932e-02  min_rho=1.250e-01  min_P=1.000e-01  max|v|=8.354e-01  max_T(code)=1.213e+00  max_rho=1.000e+00@(90)  mass=5.6249970e-01 dM=-5.960e-08
+11 [  6.1%] [diag] t=1.213787e-02  min_rho=1.250e-01  min_P=1.000e-01  max|v|=8.392e-01  max_T(code)=1.223e+00  max_rho=1.000e+00@(90)  mass=5.6249970e-01 dM=+0.000e+00
+226 [ 99.6%] [diag] t=1.991135e-01  min_rho=1.250e-01  min_P=1.000e-01  max|v|=8.417e-01  max_T(code)=1.280e+00  max_rho=1.000e+00@(39)  mass=5.6249738e-01 dM=+5.960e-08
+227 [100.0%] [diag] t=1.999824e-01  min_rho=1.250e-01  min_P=1.000e-01  max|v|=8.417e-01  max_T(code)=1.280e+00  max_rho=1.000e+00@(39)  mass=5.6249738e-01 dM=+0.000e+00
+228 [100.0%] [diag] t=2.000000e-01  min_rho=1.250e-01  min_P=1.000e-01  max|v|=8.417e-01  max_T(code)=1.280e+00  max_rho=1.000e+00@(39)  mass=5.6249726e-01 dM=-1.192e-07

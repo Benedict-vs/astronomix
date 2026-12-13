@@ -119,6 +119,11 @@ from astronomix.time_stepping._progress_bar import (
     _reset_progress_log,
     _show_progress,
 )
+# fork: the per-step diagnostics monitor (PORT_SPEC D10)
+from astronomix.time_stepping._diagnostics_monitor import (
+    _reset_diagnostics_log,
+    build_diagnostics_monitor,
+)
 
 # generic time-integration loop driver
 from astronomix.time_stepping._time_loop import (
@@ -359,6 +364,10 @@ def time_integration(
     # Every run starts a fresh plain-text progress log.
     if config.progress_bar:
         _reset_progress_log()
+    # fork: and a fresh mass change of the diagnostics lines (the first reads
+    # dM=n/a); once per run, so a TO_DISK run continues it across its segments.
+    if config.monitor_diagnostics:
+        _reset_diagnostics_log()
 
     # depending on the boundary handling, we might need to pad the state
     #  - for periodic boundaries implicitly enforced by only rolling arrays
@@ -1176,7 +1185,20 @@ def _integrate_core(
         num_steps=num_steps,
         num_checkpoints=num_checkpoints,
         snapshots=snapshot_spec,
-        progress=_show_progress if config.progress_bar else None,
+        # fork: with the diagnostics monitor on, its line carries the
+        # percentage instead of the bar (the two would overwrite each other on
+        # the same in-place status line); PORT_SPEC D10.
+        progress=(
+            _show_progress
+            if config.progress_bar and not config.monitor_diagnostics
+            else None
+        ),
+        monitor=(
+            build_diagnostics_monitor(config, params, registered_variables)
+            if config.monitor_diagnostics
+            else None
+        ),
+        monitor_interval=config.monitor_diagnostics_interval,
     )
 
     # An adaptive loop also stops, instead of spinning forever, when a step can
@@ -1372,6 +1394,9 @@ def _time_integration_to_disk(
         return_snapshots=False,
         activate_snapshot_callback=False,
         snapshot_storage_mode=ON_DEVICE,
+        # fork: this also keeps the percentage off the diagnostics lines of a
+        # segment (whose t_end is the segment end, not the run's end); the
+        # monitor itself stays on and prints every step, as in the fork.
         progress_bar=False,
     )
 

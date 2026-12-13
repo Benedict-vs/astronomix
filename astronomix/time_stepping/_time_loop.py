@@ -9,6 +9,7 @@ time-stepping loop that are independent of the physics being integrated:
   * collecting snapshots of the evolving state into preallocated buffers at
     chosen times (plus an optional final snapshot);
   * a host-side progress callback;
+  * (fork) an optional traced per-step monitor, every step or every n-th;
   * counting the number of steps taken;
   * stopping an adaptive loop whose timestep can no longer advance the clock.
 
@@ -116,6 +117,9 @@ def integrate(
     num_checkpoints: Optional[int] = None,
     snapshots: Optional[SnapshotSpec] = None,
     progress: Optional[Callable] = None,
+    # fork: the per-step diagnostics monitor (PORT_SPEC D10)
+    monitor: Optional[Callable] = None,
+    monitor_interval: int = 1,
 ):
     """Run a time-integration loop.
 
@@ -130,6 +134,12 @@ def integrate(
         num_checkpoints: Checkpoint count for ``ADAPTIVE_CHECKPOINTED``.
         snapshots: A :class:`SnapshotSpec`, or ``None`` to disable collection.
         progress: ``progress(t, t_end)`` host callback, or ``None``.
+        monitor: fork: ``monitor(t, state)`` traced per-step hook, called after
+            each step with the new clock and state (it computes its own
+            on-device reductions and sends scalars to the host with
+            ``jax.debug.callback``), or ``None``.
+        monitor_interval: fork: call ``monitor`` only on every n-th step
+            (static; the step count of this call of ``integrate``).
 
     Returns:
         ``(t, state, store, num_iterations)``.  ``store`` is the (possibly
@@ -206,6 +216,20 @@ def integrate(
 
         if progress is not None:
             jax.debug.callback(progress, t, t_end)
+
+        # fork: the diagnostics monitor (PORT_SPEC D10). With an interval > 1
+        # it sits in a real conditional, so its reductions and its host
+        # callback run only on the steps that report.
+        if monitor is not None:
+            if monitor_interval <= 1:
+                monitor(t, state)
+            else:
+                jax.lax.cond(
+                    num_iterations % monitor_interval == 0,
+                    lambda operands: monitor(*operands),
+                    lambda operands: None,
+                    (t, state),
+                )
 
         if has_snapshots:
             return (t, state, snapshot_index, num_iterations, store, compensation, advanced)
