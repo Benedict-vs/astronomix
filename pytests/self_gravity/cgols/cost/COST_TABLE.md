@@ -1,6 +1,6 @@
 # CGOLS run cost table (H200)
 
-Generated from `cgols_cost_table.json` (updated 2026-12-12) by `python cgols_cost_calc.py build`; do not edit by hand.
+Generated from `cgols_cost_table.json` (updated 2026-12-13) by `python cgols_cost_calc.py build`; do not edit by hand.
 
 One run, box N²×2N, to 75 Myr. M = measured full run, B = benchmarked, E = extrapolated (flag of steps / of s/step). Wall and GPU-h include compile and I/O.
 
@@ -26,7 +26,7 @@ One run, box N²×2N, to 75 Myr. M = measured full run, B = benchmarked, E = ext
 | FD | B | 1024 | H200 | 4 | 41,911 | 2.53 | 29.5 h | 117.82 | 1.57 | ~116 | 7.93 | 45.6 | M/M |  | _B1024 (KI02, Pallas cooling) HoreKa job 130591: 29.5 h, ~118 GPU-h (memory note only); memory = 2 x the 8-GPU smoke |
 | FD | B | 1024 | H200 | 8 | 41,911 | 1.27 | 14.8 h | 118.28 | 1.58 | 57.8 | 7.93 | 45.6 | M/B |  | 2-node smoke 134332 (1,309 steps to 6.2 Myr, early time only) x measured steps; 59,207 MiB compiled |
 | FD | B | 2048 | B200 | 32 | 85,958 | 1.87747 | 44.8 h | 1,434.52 | 19.1 | 101.3 | 31.7 | 344 | M/M |  | _B2048 horeka_b200 jobs [144754, 146535] (20abca6 + horeka2arm + token workspace check + 5dd4a0f (astronomix-bseries-b200)), 161,383.3 s / 85,958 steps; record incoming/ingested/2026-12-09_B2048_job144754.json |
-| FD | B | 2048 | H200 | 32 | 85,958 | 2.54 | 2.5 d | 1,940.74 | 25.9 | ~116 | 31.7 | 344 | M/E |  | memory note cgols-b2048 |
+| FD | B | 2048 | H200 | 32 | 85,958 | 3.117 | 3.1 d | 2,381.61 | 31.8 | ~116 | 31.7 | 344 | M/E |  | measured B2048 on 32 GB200 (1.877 s/step, whole run) x the measured H200/GB200 per-step ratio 1.66 from identical 1024^3 2-node tests (H200 smoke 134332 1.35 s/step vs GB200 repeat 0.81 s/step, busy span, first ~6-8 Myr); the earlier value 2.54 (2 x the H200 smoke alone) missed the late-time slowdown |
 | FD | C | 128 | H200 | 1 | 5,650 | 0.0198 | 2 min | 0.03 | 0.000414 | ~0.7 | 0.03 | 0.09 | E/E | not recommended | FD-A128 x C/A ratio |
 | FD | C | 256 | H200 | 1 | 11,547 | 0.179 | 34 min | 0.57 | 0.00766 | ~5 | 0.25 | 0.73 | M/M |  | _C256 local: steps cgols_diag_C256.log, wall 0.573 h from memory note cgols-model-c-todo |
 | FD | C | 512 | H200 | 1 | 24,179 | 0.914 | 6.1 h | 6.14 | 0.0819 | ~28 | 1.98 | 5.73 | M/M |  | _C512 local, 15 ckpts: run_C512_console.log:24280 (6.14 h) |

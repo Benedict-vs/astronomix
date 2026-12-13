@@ -1,7 +1,7 @@
 {
  "meta": {
   "title": "CGOLS run cost table (H200)",
-  "updated": "2026-12-12",
+  "updated": "2026-12-13",
   "description": "Time and cost of one CGOLS run (box N^2 x 2N, to 75 Myr) per scheme, model and resolution on NVIDIA H200 (HoreKa gpu-h200 and compgpu12). Single source of truth for cgols_cost_calc.py (CLI + markdown table) and cgols_cost_calculator.html (embedded copy, rebuilt by `python cgols_cost_calc.py build`).",
   "provenance_flags": {
    "MEASURED": "full run to 75 Myr; s/step = time_integration wall (incl. JIT compile + frame/checkpoint I/O) / number of steps",
@@ -463,15 +463,15 @@
    "steps_prov": "MEASURED",
    "frames_gb": 31.7,
    "ckpt_gb": 344.0,
-   "note": "steps = 2 x B1024; s/step = 2 x the 8-GPU B1024 smoke (same per-GPU load); B2048 jobs 134333/134334 queued",
+   "note": "measured on 32 GB200 (1,435 GPU-h); B2048 never ran on H200 - the H200 layout converts the measured run with the measured H200/GB200 ratio 1.66",
    "layouts": [
     {
      "gpus": 32,
-     "s_per_step": 2.54,
+     "s_per_step": 3.117,
      "mem_gib": 116,
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
-     "source": "memory note cgols-b2048"
+     "source": "measured B2048 on 32 GB200 (1.877 s/step, whole run) x the measured H200/GB200 per-step ratio 1.66 from identical 1024^3 2-node tests (H200 smoke 134332 1.35 s/step vs GB200 repeat 0.81 s/step, busy span, first ~6-8 Myr); the earlier value 2.54 (2 x the H200 smoke alone) missed the late-time slowdown"
     },
     {
      "gpus": 32,
