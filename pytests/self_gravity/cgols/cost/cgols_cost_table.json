@@ -463,7 +463,7 @@
    "steps_prov": "MEASURED",
    "frames_gb": 31.7,
    "ckpt_gb": 344.0,
-   "note": "measured on 32 GB200 (1,435 GPU-h); B2048 never ran on H200 - the H200 layout converts the measured run with the measured H200/GB200 ratio 1.66",
+   "note": "B2048 ran only on 32 GB200: 1,435 GPU-h, 44.8 h, MEASURED. The H200 layout is a what-if for planning, never run: ~2,200-2,400 GPU-h (~70-75 h) from three routes - GB200 run x H200/GB200 step ratio 1.66 (identical 1024^3 2-node test) = 2,380; x 1.53 (full B256 runs on both) = 2,200; C2048 measured on H200 (B and C cost the same per step) = 2,320. The layout uses the 1.66 route (top of the range).",
    "layouts": [
     {
      "gpus": 32,
