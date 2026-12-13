@@ -46,7 +46,10 @@ external potential) couple as in Athena++, whose VL2 integrator this is: every
 stage adds the source of ``_add_athena_gravity_source`` built from the
 potential of the stage's initial state and the stage's Riemann mass fluxes,
 optionally with the time-centred energy source of Mullen, Hanawa & Gammie
-(2021). The gravity source runs on the native backend only. With
+(2021). The gravity source runs on the native backend only. (fork: a static
+external potential without self-gravity can instead couple through the
+cell-centred ``SIMPLE_SOURCE``, added after each stage on either backend,
+``_add_vl2_stage_sources``; PORT_SPEC D6.) With
 ``divergence_control=CONSTRAINED_TRANSPORT`` the same step keeps the magnetic
 field divergence-free with the face-centred field of
 ``_divergence/_constrained_transport.py`` instead of the cleaning scalar.
@@ -110,6 +113,14 @@ from astronomix._finite_volume._divergence._constrained_transport import (
 from astronomix._finite_volume._divergence._glm import _cleaning_speed_and_damping
 from astronomix._finite_volume._divergence._induction_source import _parabolic_cleaning
 from astronomix._finite_volume._gravity_coupling import _vl2_gravitational_potential
+# fork: the cell-centred coupling of a static external potential (PORT_SPEC D6)
+from astronomix._finite_volume._gravity_coupling import (
+    _external_gravitational_acceleration,
+    uses_vl2_athena_gravity,
+    uses_vl2_simple_gravity_source,
+)
+from astronomix._fluid_equations._equation_of_state import is_barotropic  # fork: D6
+from astronomix._modules._gravity._gravity import _component_index  # fork: D6
 from astronomix._finite_volume._stage import (
     _conserved_from_primitive,
     _primitive_from_conserved,
@@ -182,6 +193,99 @@ def _add_explicit_sources(
     return _primitive_from_conserved(conserved_state + increment, gamma, config, params, registered_variables)
 
 
+# fork: PORT_SPEC D6 (the fork's ``_van_leer_integrator._add_stage_sources``).
+def _add_vl2_stage_sources(
+    new_primitive_state: STATE_TYPE,
+    stage_primitive_state: STATE_TYPE,
+    stage_time_step,
+    acceleration,
+    gamma: Union[float, Float[Array, ""]],
+    config: SimulationConfig,
+    params: SimulationParams,
+    helper_data: HelperData,
+    registered_variables: RegisteredVariables,
+) -> STATE_TYPE:
+    """
+    The sources added after a VL2 stage's flux update: the cell-centred
+    gravity of a static external potential (``SIMPLE_SOURCE``, when
+    ``acceleration`` is given), then the explicit sources of the modules
+    (``_add_explicit_sources``).
+
+    The gravity source is evaluated at the stage's initial state ``W_stage``,
+    as the explicit sources are:
+
+        (rho v)_d += beta dt rho_stage a_d,    E += beta dt sum_d rho_stage v_stage,d a_d
+
+    so a stage reads ``U = U_base - beta dt [L(W_stage) - S(W_stage)]`` and
+    the update is the same whether the flux part ran natively or in the fused
+    Pallas kernel. With both sources active the state is converted to the
+    conserved form and back once (the floors act once, after both). Without
+    ``acceleration`` this is ``_add_explicit_sources``.
+
+    Args:
+        new_primitive_state: The primitive state after the stage's flux update.
+        stage_primitive_state: The primitive state the stage's fluxes came from.
+        stage_time_step: The stage's time-step weight ``beta * dt``.
+        acceleration: The components of the external acceleration
+            (``_external_gravitational_acceleration``), or ``None``.
+        gamma: The adiabatic index.
+        config: The simulation configuration.
+        params: The simulation parameters.
+        helper_data: The helper data.
+        registered_variables: The registered variables.
+
+    Returns:
+        The primitive state with the sources added; its ghost cells are not up to date.
+    """
+    if acceleration is None:
+        return _add_explicit_sources(
+            new_primitive_state,
+            stage_primitive_state,
+            stage_time_step,
+            gamma,
+            config,
+            params,
+            helper_data,
+            registered_variables,
+        )
+
+    conserved_state = _conserved_from_primitive(new_primitive_state, gamma, config, registered_variables)
+    stage_density = stage_primitive_state[registered_variables.density_index]
+
+    # rho a in the momentum and rho v . a in the energy equation (the
+    # SIMPLE_SOURCE coupling of the finite-difference solver); a barotropic
+    # gas has no energy equation.
+    energy_source = 0.0
+    for spatial_axis, axis_acceleration in enumerate(acceleration):
+        momentum_index = _component_index(registered_variables.momentum_index, spatial_axis)
+        velocity_index = _component_index(registered_variables.velocity_index, spatial_axis)
+        conserved_state = conserved_state.at[momentum_index].add(
+            stage_time_step * stage_density * axis_acceleration
+        )
+        energy_source = energy_source + (
+            stage_density * stage_primitive_state[velocity_index] * axis_acceleration
+        )
+    if not is_barotropic(config):
+        conserved_state = conserved_state.at[registered_variables.energy_index].add(
+            stage_time_step * energy_source
+        )
+
+    # The explicit sources of the modules, evaluated at the same stage state.
+    if has_explicit_sources(config):
+        conserved_state = conserved_state + explicit_sources(
+            _conserved_from_primitive(stage_primitive_state, gamma, config, registered_variables),
+            stage_time_step,
+            gamma,
+            config,
+            params,
+            helper_data,
+            registered_variables,
+            primitive_state=stage_primitive_state,
+        )
+
+    return _primitive_from_conserved(conserved_state, gamma, config, params, registered_variables)
+
+
 def _with_ghost_cells_for_sources(
     primitive_state: STATE_TYPE,
     config: SimulationConfig,
@@ -210,7 +314,8 @@ def _with_ghost_cells_for_sources(
     Returns:
         The output of the stage, its ghost cells filled if sources follow.
     """
-    if not has_explicit_sources(config):
+    # fork: the cell-centred gravity of VL2 converts the whole array as well (PORT_SPEC D6)
+    if not (has_explicit_sources(config) or uses_vl2_simple_gravity_source(config)):
         return primitive_state
     return _update_ghost_cells(primitive_state, config, params, registered_variables)
 
@@ -239,7 +344,10 @@ def vl2_step(
     half step, then the corrector with the van Leer limited PLM, or with donor
     cell when ``reconstruction=DONOR_CELL`` is set (``finalize_config`` sets the
     ``VAN_LEER`` limiter). Runs on the Pallas backend when it supports the configuration and
-    natively otherwise; with gravity or constrained transport always natively.
+    natively otherwise; with gravity or constrained transport always natively
+    (fork: with Athena++'s gravity coupling; the cell-centred coupling of a
+    static external potential adds its source after either backend's stages,
+    PORT_SPEC D6).
 
     Args:
         primitive_state: The primitive state ``W^n``. With constrained
@@ -279,10 +387,23 @@ def vl2_step(
         )
     predictor_damping_factor, corrector_damping_factor = damping_factors
 
+    # fork: the static external acceleration of the cell-centred coupling,
+    # once per step and shared by both stages; its source is added after
+    # each stage, on either backend (PORT_SPEC D6).
+    acceleration = None
+    if uses_vl2_simple_gravity_source(config):
+        acceleration = _external_gravitational_acceleration(
+            primitive_state[registered_variables.density_index],
+            config,
+            params,
+            registered_variables,
+        )
+
     # The gravity source needs every face's mass flux, which the fused Pallas
     # stage kernels never write out (they form the flux divergence in
     # registers), so with gravity the stages run natively.
-    if not config.gravity_config.gravity and _fv_stage_pallas_supported(primitive_state, config):
+    # fork: only Athena++'s coupling needs the mass fluxes; the cell-centred one keeps the Pallas stages (D6)
+    if not uses_vl2_athena_gravity(config) and _fv_stage_pallas_supported(primitive_state, config):
 
         # --------------- ↓ Pallas stages ↓ ----------------
 
@@ -307,8 +428,8 @@ def vl2_step(
             params,
             registered_variables,
         )
-        half_step_primitive_state = _add_explicit_sources(
-            half_step_primitive_state, primitive_state, 0.5 * dt, *source_arguments
+        half_step_primitive_state = _add_vl2_stage_sources(  # fork: + gravity (D6)
+            half_step_primitive_state, primitive_state, 0.5 * dt, acceleration, *source_arguments
         )
         half_step_primitive_state = _update_ghost_cells(
             half_step_primitive_state,
@@ -329,8 +450,8 @@ def vl2_step(
             registered_variables=registered_variables,
         )
 
-        new_primitive_state = _add_explicit_sources(
-            new_primitive_state, half_step_primitive_state, dt, *source_arguments
+        new_primitive_state = _add_vl2_stage_sources(  # fork: + gravity (D6)
+            new_primitive_state, half_step_primitive_state, dt, acceleration, *source_arguments
         )
 
         # --------------- ↑ Pallas stages ↑ ----------------
@@ -343,7 +464,7 @@ def vl2_step(
     # Poisson equation after every stage, so the predictor sees phi(rho^n) and
     # the corrector phi(rho^{n+1/2}).
     initial_potential = None
-    if config.gravity_config.gravity:
+    if uses_vl2_athena_gravity(config):  # fork: Athena++'s coupling only (D6)
         initial_potential = _vl2_gravitational_potential(
             primitive_state[registered_variables.density_index],
             config,
@@ -371,8 +492,8 @@ def vl2_step(
         stage_potential=initial_potential,
         initial_potential=initial_potential,
     )
-    half_step_primitive_state = _add_explicit_sources(
-        half_step_primitive_state, primitive_state, 0.5 * dt, *source_arguments
+    half_step_primitive_state = _add_vl2_stage_sources(  # fork: + gravity (D6)
+        half_step_primitive_state, primitive_state, 0.5 * dt, acceleration, *source_arguments
     )
     half_step_primitive_state = _update_ghost_cells(
         half_step_primitive_state,
@@ -385,7 +506,7 @@ def vl2_step(
     # the half-step density (before the floors, which only matters where they
     # act), so it is reused rather than solved again.
     half_step_potential = half_step_end_potential
-    if config.gravity_config.gravity and half_step_potential is None:
+    if uses_vl2_athena_gravity(config) and half_step_potential is None:  # fork: (D6)
         half_step_potential = _vl2_gravitational_potential(
             half_step_primitive_state[registered_variables.density_index],
             config,
@@ -407,8 +528,8 @@ def vl2_step(
         stage_potential=half_step_potential,
         initial_potential=initial_potential,
     )
-    new_primitive_state = _add_explicit_sources(
-        new_primitive_state, half_step_primitive_state, dt, *source_arguments
+    new_primitive_state = _add_vl2_stage_sources(  # fork: + gravity (D6)
+        new_primitive_state, half_step_primitive_state, dt, acceleration, *source_arguments
     )
 
     # --------------- ↑ Native stages ↑ ----------------

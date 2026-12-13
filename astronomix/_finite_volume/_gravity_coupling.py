@@ -9,11 +9,20 @@ then acts on the momenta alone.
 ``RK2_SSP`` and ``MUSCL_HANCOCK`` take gravity from the explicit sources of the
 modules (``_modules/_explicit_sources.py``), as the finite-difference schemes
 do.
+
+fork: a static external potential without self-gravity can instead couple to
+the VL2 stages through the cell-centred ``SIMPLE_SOURCE`` (``rho a`` and
+``rho v . a`` at the stage's initial state, added after each stage by
+``_integrators._add_vl2_stage_sources``), when the configuration asks for it.
+That source needs no face mass fluxes, so the fused Pallas stages stay usable.
+This module holds its gate and the acceleration ``-grad(phi)``
+(``PORT_SPEC`` D6).
 """
 
 # astronomix constants
 from astronomix.option_classes.simulation_config import (
     FIELD_TYPE,
+    SIMPLE_SOURCE,  # fork: the cell-centred coupling of an external potential (D6)
     STATE_TYPE,
 )
 
@@ -28,7 +37,59 @@ from astronomix._modules._gravity._gravity import (
     _component_index,
     _compute_total_potential,
 )
-from astronomix._stencil_operations._stencil_operations import _shift
+from astronomix._stencil_operations._stencil_operations import (
+    _shift,
+    _stencil_add,  # fork: the centred difference of the external potential (D6)
+)
+
+# -------------------------------------------------------------
+# =========== ↓ fork: choice of the VL2 coupling ↓ ============
+# -------------------------------------------------------------
+
+
+# fork: PORT_SPEC D6.
+def uses_vl2_simple_gravity_source(config: SimulationConfig) -> bool:
+    """
+    Whether a static external potential (without self-gravity) couples to the
+    VL2 stages through the cell-centred ``SIMPLE_SOURCE``, added after each
+    stage's flux update, instead of Athena++'s coupling inside the stage.
+    ``finalize_config`` keeps ``SIMPLE_SOURCE`` for VL2 in this case only.
+
+    Args:
+        config: The simulation configuration.
+
+    Returns:
+        True for the cell-centred coupling.
+    """
+    gravity_config = config.gravity_config
+    return (
+        gravity_config.gravity
+        and gravity_config.external_potential
+        and not gravity_config.self_gravity
+        and gravity_config.self_gravity_version == SIMPLE_SOURCE
+    )
+
+
+# fork: PORT_SPEC D6.
+def uses_vl2_athena_gravity(config: SimulationConfig) -> bool:
+    """
+    Whether gravity couples to the VL2 stages as in Athena++
+    (``_add_athena_gravity_source`` inside the native stage, from the stage's
+    mass fluxes): every VL2 gravity configuration but the cell-centred one of
+    ``uses_vl2_simple_gravity_source``.
+
+    Args:
+        config: The simulation configuration.
+
+    Returns:
+        True for Athena++'s coupling.
+    """
+    return config.gravity_config.gravity and not uses_vl2_simple_gravity_source(config)
+
+
+# -------------------------------------------------------------
+# =========== ↑ fork: choice of the VL2 coupling ↑ ============
+# -------------------------------------------------------------
 
 # -------------------------------------------------------------
 # ============== ↓ Coupling inside the VL2 stage ↓ ============
@@ -154,4 +215,59 @@ def _add_athena_gravity_source(
 
 # -------------------------------------------------------------
 # ============== ↑ Coupling inside the VL2 stage ↑ ============
+# -------------------------------------------------------------
+
+# -------------------------------------------------------------
+# ====== ↓ fork: cell-centred source after the VL2 stage ↓ ====
+# -------------------------------------------------------------
+
+
+# fork: PORT_SPEC D6 (the fork's ``_van_leer_integrator._external_gravitational_acceleration``).
+def _external_gravitational_acceleration(
+    reference_density: FIELD_TYPE,
+    config: SimulationConfig,
+    params: SimulationParams,
+    registered_variables: RegisteredVariables,
+):
+    """
+    The cell-centred acceleration ``-grad(phi)`` of the static external
+    potential, one field per spatial axis, from the second-order centred
+    difference ``-(phi_{i+1} - phi_{i-1}) / (2 dx)`` (the order of the VL2
+    scheme).
+
+    The potential has the layout of the state: with ghost cells it carries
+    them (padded once before the time loop by ``prepare_step_params``, or here
+    by ``_pad_external_potential`` if it arrives on the bare grid), so the
+    cells next to the domain edge read the potential's ghost layer and the
+    difference never wraps around into the domain. The stages share the
+    acceleration: the integrator computes it once per step.
+
+    Args:
+        reference_density: A density field with the layout of the state.
+        config: The simulation configuration.
+        params: The simulation parameters (the external potential).
+        registered_variables: The registered variables.
+
+    Returns:
+        The list of the acceleration components, shaped like the density.
+    """
+    potential = _vl2_gravitational_potential(
+        reference_density,
+        config,
+        params,
+        registered_variables,
+    )
+    return [
+        -_stencil_add(
+            potential,
+            indices=(1, -1),
+            factors=(1.0, -1.0),
+            axis=axis,
+        ) / (2.0 * config.grid_spacing)
+        for axis in range(config.dimensionality)
+    ]
+
+
+# -------------------------------------------------------------
+# ====== ↑ fork: cell-centred source after the VL2 stage ↑ ====
 # -------------------------------------------------------------

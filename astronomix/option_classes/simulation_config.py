@@ -370,6 +370,9 @@ class GravityConfig(NamedTuple):
     #: ``FOURTH_ORDER_CONSERVATIVE`` (finite difference) or
     #: ``ATHENA_SECOND_ORDER`` (the finite-volume VL2 scheme, which
     #: ``finalize_config`` switches to it).
+    #: fork: VL2 keeps an explicit ``SIMPLE_SOURCE`` for a static external
+    #: potential without self-gravity: the cell-centred source added after
+    #: each stage, which keeps the fused Pallas stages (PORT_SPEC D6).
     self_gravity_version: int = FOURTH_ORDER_CONSERVATIVE
 
     #: Enable an external, static gravitational potential provided via
@@ -1669,9 +1672,25 @@ def finalize_config(config: SimulationConfig, state_shape) -> SimulationConfig:
         # (geometry) or fail on the extra state variables. Spherical geometry
         # was already switched to MUSCL_HANCOCK above. Gravity enters through
         # Athena++'s coupling, the only one built on the VL2 stages.
+        # fork: the one exception (PORT_SPEC D6) is a static external
+        # potential without self-gravity with SIMPLE_SOURCE requested: its
+        # cell-centred rho a / rho v.a source is added after each stage, which
+        # keeps the fused Pallas stage kernels usable (they never write out the
+        # face mass fluxes Athena++'s energy source needs).
+        external_simple_source = (
+            config.gravity_config.external_potential
+            and not config.gravity_config.self_gravity
+            and config.gravity_config.self_gravity_version == SIMPLE_SOURCE
+        )
+        if external_simple_source and config.gravity_config.time_centred_energy_source:
+            raise ValueError(
+                "time_centred_energy_source belongs to the ATHENA_SECOND_ORDER coupling; the VL2 scheme with "
+                "self_gravity_version=SIMPLE_SOURCE (a static external potential) has no such energy source."
+            )
         if (
             config.gravity_config.gravity
             and config.gravity_config.self_gravity_version != ATHENA_SECOND_ORDER
+            and not external_simple_source  # fork: D6
         ):
             print("Setting the Athena++ (ATHENA_SECOND_ORDER) gravity coupling for the VL2 scheme.")
             config = config._replace(
