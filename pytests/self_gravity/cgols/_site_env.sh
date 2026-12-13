@@ -270,19 +270,28 @@ cgols_check_workspace() {
     echo "workspace: $(readlink -f data)"
 
     if [ "${SLURM_NNODES:-1}" -gt 1 ]; then
-        local ids
-        ids=$(srun --gpu-bind=none --ntasks-per-node=1 \
-                  bash -c 'stat -Lc "%d:%i" '"$CGOLS_DIR"'/data' 2>/dev/null | sort -u)
-        local n
-        n=$(echo "$ids" | grep -c .)
-        if [ "$n" -ne 1 ]; then
-            echo "ERROR: ./data is NOT the same filesystem object on every node" >&2
-            echo "       (device:inode seen: $(echo "$ids" | tr '\n' ' '))." >&2
+        # Write a token from the batch host and have every node read it back.
+        # device:inode is NOT usable here: on Jade (gpu-b200) the same parallel
+        # filesystem gets a different local device number on each node (job
+        # 143855: 51:367460595 vs 52:367460595, same inode), which the old
+        # check took for two private trees. A node-local ./data would not
+        # contain the token, so this still catches the real failure.
+        local token probe seen n
+        token="$(hostname)-$$-${SLURM_JOB_ID:-local}-$RANDOM"
+        probe="$CGOLS_DIR/data/.wscheck_${SLURM_JOB_ID:-local}"
+        echo "$token" > "$probe" && sync
+        seen=$(srun --gpu-bind=none --ntasks-per-node=1 \
+                   bash -c "cat '$probe' 2>/dev/null || echo MISSING-\$(hostname)" 2>/dev/null | sort -u)
+        rm -f "$probe"
+        n=$(echo "$seen" | grep -c .)
+        if [ "$n" -ne 1 ] || [ "$seen" != "$token" ]; then
+            echo "ERROR: ./data is NOT the same directory on every node" >&2
+            echo "       (token written: $token; read back: $(echo "$seen" | tr '\n' ' '))." >&2
             echo "       A node-local workspace gives each node its own private" >&2
             echo "       checkpoint/frame tree - silent at 1 node, fatal at 8." >&2
             return 1
         fi
-        echo "workspace visible identically on all $SLURM_NNODES nodes ($ids)"
+        echo "workspace visible identically on all $SLURM_NNODES nodes (token read back by every node)"
     fi
 }
 
