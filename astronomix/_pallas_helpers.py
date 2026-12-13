@@ -265,6 +265,11 @@ _pallas_halo_exchange_ctx: contextvars.ContextVar = contextvars.ContextVar(
     "astronomix_pallas_halo_exchange",
     default=PAIR_ALL_TO_ALL,
 )
+# fork: whether ``sharded_roll`` exchanges planes for a spec that names several mesh axes (``multi_axis_roll``).
+_pallas_multi_axis_roll_ctx: contextvars.ContextVar = contextvars.ContextVar(
+    "astronomix_pallas_multi_axis_roll",
+    default=False,
+)
 #: The cells the build writes: inside ``_pallas_call_sharded`` with ``local_output`` the shard (its spatial shape,
 #: the halos of its inputs with ``separate_halos`` or None), inside ``shard_map_on_padded_shards`` a region.
 _pallas_shard_ctx: contextvars.ContextVar = contextvars.ContextVar("astronomix_pallas_shard", default=None)
@@ -336,7 +341,8 @@ def _shard_halos():
 
 
 @contextmanager
-def pallas_mesh_context(mesh, spec=None, halo_exchange=PAIR_ALL_TO_ALL):
+# fork: the ``multi_axis_roll`` keyword.
+def pallas_mesh_context(mesh, spec=None, halo_exchange=PAIR_ALL_TO_ALL, multi_axis_roll: bool = False):
     """
     Set the active mesh (and state PartitionSpec) for Pallas kernel sharding.
 
@@ -365,15 +371,29 @@ def pallas_mesh_context(mesh, spec=None, halo_exchange=PAIR_ALL_TO_ALL):
             ``sharding.spec``), or None.
         halo_exchange: How the halos are exchanged along a split axis
             (``BackendConfig.halo_exchange``).
+        multi_axis_roll: Whether ``sharded_roll`` also exchanges planes when
+            ``spec`` names several mesh axes (``_sharded_roll_any_axis``);
+            otherwise such rolls are left to GSPMD. Meant for the Pallas
+            backend: there the directional sweeps are kernels, and the rolls
+            that remain (gravity stencil and similar) act on arrays laid out
+            like the state, where the exchange of ``|shift|`` planes replaces
+            the whole-block exchange GSPMD produced on GPUs with a
+            (1, 8, 4, 1) split. The native transverse sweeps roll transposed
+            arrays, for which the position-based axis lookup reshards the
+            whole block, more communication than GSPMD's own roll.
     """
     if halo_exchange not in (PPERMUTE, PAIR_ALL_TO_ALL):
         raise ValueError(f"Unknown halo_exchange {halo_exchange!r}.")
     token = _pallas_mesh_ctx.set(mesh)
     token_spec = _pallas_spec_ctx.set(spec)
     token_halo_exchange = _pallas_halo_exchange_ctx.set(halo_exchange)
+    # fork: the multi-axis roll switch, reset with the others (``pallas_mesh_context(None)`` inside a
+    # ``shard_map`` body switches it off together with the mesh).
+    token_multi_axis_roll = _pallas_multi_axis_roll_ctx.set(bool(multi_axis_roll))
     try:
         yield
     finally:
+        _pallas_multi_axis_roll_ctx.reset(token_multi_axis_roll)  # fork
         _pallas_halo_exchange_ctx.reset(token_halo_exchange)
         _pallas_spec_ctx.reset(token_spec)
         _pallas_mesh_ctx.reset(token)
@@ -410,7 +430,12 @@ def _sharded_roll_any_axis(x, shift: int, axis: int, mesh, spec_axis_names):
     As in the single-axis path, the array axes are assumed to be laid out like
     the state: an array whose axes were permuted (the transverse sweeps of the
     native finite-difference fluxes) is resharded to the spec by the
-    ``shard_map``, which is correct but moves the whole block.
+    ``shard_map``, which is correct but moves the whole block. This is why the
+    path is opt-in (``pallas_mesh_context(..., multi_axis_roll=True)``).
+
+    The ``shard_map`` checks replication (``check_rep=True``): without it the
+    transpose rule of reverse mode sums the cotangent over the mesh axes the
+    spec leaves out, which fails for the integer axis names of the state mesh.
 
     Args:
         x: The array to roll: the ``(var, x, y, z)`` state (as many dimensions
@@ -424,8 +449,9 @@ def _sharded_roll_any_axis(x, shift: int, axis: int, mesh, spec_axis_names):
         The rolled array, or ``None`` when the caller should roll as usual: the
         array rank matches neither the spec nor the spec without its first
         entry, the roll axis is not split (a local roll then needs no
-        communication) or is named by a tuple of mesh axes, the axis does not
-        divide evenly over its devices, or ``|shift|`` exceeds one shard.
+        communication) or is named by a tuple of mesh axes, any named axis
+        does not divide evenly over its devices, or ``|shift|`` exceeds one
+        shard.
     """
     num_dims = x.ndim
     if num_dims == len(spec_axis_names):
@@ -440,9 +466,19 @@ def _sharded_roll_any_axis(x, shift: int, axis: int, mesh, spec_axis_names):
     if mesh_axis_name is None or isinstance(mesh_axis_name, tuple):
         return None
     num_devices = mesh.shape[mesh_axis_name]
-    axis_length = x.shape[axis]
-    if num_devices <= 1 or axis_length % num_devices:
+    if num_devices <= 1:
         return None
+    # Every named axis goes into the shard_map, so each one must divide over
+    # its devices (a transposed array of a non-cubic box may not).
+    for length, names in zip(x.shape, array_axis_names, strict=True):
+        if names is None:
+            continue
+        devices_along_axis = 1
+        for name in names if isinstance(names, tuple) else (names,):
+            devices_along_axis *= mesh.shape[name]
+        if length % devices_along_axis:
+            return None
+    axis_length = x.shape[axis]
     local_length = axis_length // num_devices
     signed_shift = int(shift) % axis_length
     if signed_shift > axis_length // 2:
@@ -480,7 +516,7 @@ def _sharded_roll_any_axis(x, shift: int, axis: int, mesh, spec_axis_names):
         mesh=mesh,
         in_specs=(array_spec,),
         out_specs=array_spec,
-        check_rep=False,
+        check_rep=True,
     )(x)
 
 
@@ -517,8 +553,6 @@ def sharded_roll(x, shift: int, axis: int):
         multi-device context, ``axis`` is not the split axis, the axis does not
         divide evenly over the devices, ``|shift|`` exceeds one shard, or the
         split axis has only two devices (see the note in the body).
-        # fork: a spec that names several mesh axes is handled by
-        # ``_sharded_roll_any_axis``, with its own fallbacks to ``None``.
     """
     mesh = _current_pallas_mesh()
     spec = _current_pallas_spec()
@@ -531,8 +565,11 @@ def sharded_roll(x, shift: int, axis: int):
         position for position, axis_name in enumerate(spec_axis_names) if axis_name is not None
     ]
     if len(split_positions) != 1:
-        # fork: a spec that names several mesh axes (e.g. (VARAXIS, XAXIS, YAXIS, ZAXIS) on a 1 x 8 x 4 x 1 mesh)
-        # rolls by a halo exchange along the rolled axis too, instead of GSPMD's all-to-all of the whole block.
+        # fork: with ``multi_axis_roll`` a spec that names several mesh axes (e.g. (VARAXIS, XAXIS, YAXIS, ZAXIS)
+        # on a 1 x 8 x 4 x 1 mesh) rolls by an exchange of |shift| planes along the rolled axis
+        # (``_sharded_roll_any_axis``, with its own fallbacks to None); otherwise GSPMD rolls, as upstream.
+        if not _pallas_multi_axis_roll_ctx.get():
+            return None
         return _sharded_roll_any_axis(x, shift, axis, mesh, spec_axis_names)
     split_axis = split_positions[0]
     mesh_axis_name = spec_axis_names[split_axis]
