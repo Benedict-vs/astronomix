@@ -13,9 +13,13 @@ The hook points of the port in the time step (``port/PORT_SPEC.md``, decisions D
   snapshot diagnostics with the original ones.
 * ``LoopState.chemistry_clock`` passes through ``_integrate_core`` unchanged in every loop backend.
 
-The values that reach the host through ``jax.debug.callback`` can be rounded to float32 (seen with
-``jax.enable_x64`` as a context manager, as the test configuration uses it, on upstream as well). Exact relations
-are therefore evaluated inside the trace; on the host only the same value compares exactly with itself.
+The probes send their values to the host with :func:`_exact_callback`, which transports every float as the bits of
+its float64 value. A plain ``jax.debug.callback`` hands its operands to ``jax.device_put`` in the thread that runs
+the callback, and the test configuration enables 64-bit floats with ``jax.enable_x64``, a context manager whose
+setting is local to the thread that enters it: a callback that XLA:CPU runs on one of its worker threads (where
+64-bit floats are off) receives its float64 operands rounded to float32, one that it runs on the calling thread
+receives them unchanged. Which thread runs which callback depends on the scheduling, so two probes of the same
+traced value could report different host values.
 
     JAX_PLATFORMS=cpu python -m pytest pytests/port/test_step_hooks.py
 """
@@ -70,6 +74,33 @@ time_integration_module = importlib.import_module("astronomix.time_stepping.time
 pytestmark = pytest.mark.x64
 
 NUM_CELLS = 128
+
+
+def _exact_callback(record, *values):
+    """
+    ``jax.debug.callback(record, *values, ordered=True)`` with the float values transported as the bits of their
+    float64 value (two uint32), so that the host gets them unrounded whatever the 64-bit setting of the thread that
+    runs the callback (see the module docstring). ``record`` receives Python floats and bools.
+
+    Args:
+        record: The host function.
+        values: Scalars: floats (traced or not) and booleans.
+    """
+    is_float = tuple(bool(jnp.issubdtype(jnp.result_type(value), jnp.floating)) for value in values)
+    encoded = tuple(
+        jax.lax.bitcast_convert_type(jnp.asarray(value, jnp.float64), jnp.uint32) if floating else jnp.asarray(value)
+        for value, floating in zip(values, is_float)
+    )
+
+    def decode(*host_values):
+        record(
+            *(
+                np.asarray(value, np.uint32).view(np.float64).item() if floating else np.asarray(value).item()
+                for value, floating in zip(host_values, is_float)
+            )
+        )
+
+    jax.debug.callback(decode, *encoded, ordered=True)
 
 
 def _state_checksum(state):
@@ -173,15 +204,14 @@ def _start_time_probe(records):
         )
 
     def per_step_update(primitive_state, dt, current_time, config, params, helper_data, registered_variables):
-        jax.debug.callback(
+        _exact_callback(
             record,
             params.step_start_time,
             dt,
             current_time,
             _state_checksum(primitive_state),
             params.step_start_time + dt == current_time,
-            jnp.asarray(params.dt_max, primitive_state.dtype),
-            ordered=True,
+            params.dt_max,
         )
         return primitive_state
 
@@ -193,18 +223,18 @@ def _assert_start_times(records, t_start, t_end):
     ended (a retried attempt starts where the attempt it repeats started, at half its dt). Returns the number of
     retried attempts."""
     assert records
-    assert records[0][0] == pytest.approx(t_start, rel=1e-6, abs=0.0)
+    assert records[0][0] == pytest.approx(t_start, rel=1e-12, abs=0.0)
     num_retries = 0
     for record, next_record in zip(records, records[1:]):
         if next_record[0] == record[0]:
             # a retry of the same step at half the step size
             num_retries += 1
-            assert next_record[1] == pytest.approx(0.5 * record[1], rel=1e-6)
+            assert next_record[1] == pytest.approx(0.5 * record[1], rel=1e-12)
         else:
-            assert next_record[0] == pytest.approx(record[2], rel=1e-6)
+            assert next_record[0] == pytest.approx(record[2], rel=1e-12)
     for record in records:
         assert record[4]
-    assert records[-1][2] == pytest.approx(t_end, rel=1e-6)
+    assert records[-1][2] == pytest.approx(t_end, rel=1e-12)
     return num_retries
 
 
@@ -218,9 +248,7 @@ def evolve_records(monkeypatch):
 
     def wrap(evolve):
         def recording_evolve(state, dt, gamma, config, params, *rest):
-            jax.debug.callback(
-                record, params.step_start_time, dt, jnp.asarray(params.dt_max, state.dtype), ordered=True
-            )
+            _exact_callback(record, params.step_start_time, dt, params.dt_max)
             return evolve(state, dt, gamma, config, params, *rest)
 
         return recording_evolve
@@ -237,7 +265,7 @@ def estimator_records(monkeypatch):
     estimator = time_integration_module._cfl_time_step_fd_hydro
 
     def recording_estimator(primitive_state, grid_spacing, dt_max, gamma, config, params, *rest):
-        jax.debug.callback(lambda start: records.append(float(start)), params.step_start_time, ordered=True)
+        _exact_callback(records.append, params.step_start_time)
         return estimator(primitive_state, grid_spacing, dt_max, gamma, config, params, *rest)
 
     monkeypatch.setattr(time_integration_module, "_cfl_time_step_fd_hydro", recording_estimator)
@@ -339,7 +367,7 @@ def test_post_step_updates_after_the_evolve_at_mid_step(monkeypatch):
     ):
         # A visible change, to see that the result is what the next step starts from.
         updated_state = primitive_state.at[registered_variables.pressure_index].multiply(1.0 + 1e-3)
-        jax.debug.callback(
+        _exact_callback(
             record,
             dt,
             mid_step_time,
@@ -347,7 +375,6 @@ def test_post_step_updates_after_the_evolve_at_mid_step(monkeypatch):
             _state_checksum(primitive_state),
             _state_checksum(updated_state),
             mid_step_time == params.step_start_time + 0.5 * dt,
-            ordered=True,
         )
         return updated_state
 
@@ -366,7 +393,7 @@ def test_post_step_updates_after_the_evolve_at_mid_step(monkeypatch):
             assert post_dt == dt
             assert post_start == start
             assert is_mid_step
-            assert mid_step_time == pytest.approx(start + 0.5 * dt, rel=1e-6)
+            assert mid_step_time == pytest.approx(start + 0.5 * dt, rel=1e-12)
             # it sees the evolved state, not the one the step started from
             assert checksum_in != checksum_before
         # an accepted attempt's result (pressure raised by 1e-3) is what the next step starts from
@@ -391,7 +418,7 @@ def test_source_time_step_limit_applied_with_the_start_time(monkeypatch):
         limit_records.append((float(time), bool(time_in_params)))
 
     def recording_limit(primitive_state, time, config, params, helper_data, registered_variables):
-        jax.debug.callback(record, time, params.step_start_time == time, ordered=True)
+        _exact_callback(record, time, params.step_start_time == time)
         return jnp.asarray(limit, primitive_state.dtype)
 
     monkeypatch.setattr(time_integration_module, "has_source_time_step_limit", lambda config: True)
@@ -403,14 +430,14 @@ def test_source_time_step_limit_applied_with_the_start_time(monkeypatch):
     assert all(time_in_params for _, time_in_params in limit_records)
     dts = [record[1] for record in pre_records]
     assert len(dts) == 5
-    assert dts[:-1] == pytest.approx([limit] * 4, rel=1e-6)
-    assert dts[-1] == pytest.approx(0.0005, rel=1e-5)
+    assert dts[:-1] == pytest.approx([limit] * 4, rel=1e-12)
+    assert dts[-1] == pytest.approx(0.0005, rel=1e-12)
 
     limit_records.clear()
     pre_records = []
     _run(_start_time_probe(pre_records), t_end=0.01, fixed_timestep=True, num_timesteps=4)
     assert limit_records == []
-    assert [record[1] for record in pre_records] == pytest.approx([0.0025] * 4, rel=1e-6)
+    assert [record[1] for record in pre_records] == pytest.approx([0.0025] * 4, rel=1e-12)
 
 
 def test_the_step_runs_with_the_prepared_params(monkeypatch, evolve_records):
