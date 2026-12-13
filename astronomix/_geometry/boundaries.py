@@ -25,6 +25,7 @@ from astronomix.option_classes.simulation_config import (
     MAGNETIC_FIELD_ONLY,
     MHD_JET_BOUNDARY,
     OPEN_BOUNDARY,
+    OPEN_BOUNDARY_DIODE,  # fork
     PERIODIC_BOUNDARY,
     REFLECTIVE_BOUNDARY,
     STATE_TYPE,
@@ -58,10 +59,27 @@ def _axis_slice(axis: int, start, stop, ndim: int) -> tuple:
     )
  
  
+# fork: index-range mask for the masked-select ghost fills below.
+def _axis_range_mask(shape: tuple, axis: int, start: int, stop: int) -> jax.Array:
+    """Boolean mask, broadcastable against ``shape``, that is True for indices
+    ``start <= i < stop`` along ``axis`` (length ``shape[axis]`` on that axis,
+    1 elsewhere)."""
+    idx = jax.lax.broadcasted_iota(
+        jnp.int32, tuple(n if d == axis else 1 for d, n in enumerate(shape)), axis
+    )
+    return (idx >= start) & (idx < stop)
+
+
 # -----------------------------------------------------------------------------
 # Open boundaries — broadcast the first/last interior cell into all ghost cells
 # -----------------------------------------------------------------------------
  
+# fork: the open (and diode) ghost fills are elementwise selects against an
+# index mask instead of ``.at[ghosts].set(...)``. On an axis that is sharded
+# across devices, GSPMD lowers that scatter to an all-gather of the whole state
+# along the axis (in every RK stage), while the select only needs the
+# one-cell-thick edge slab on the other shards. The values are bit-identical.
+
 @partial(jax.jit, static_argnames=["axis", "num_ghost_cells"])
 def _open_left_boundary(
     primitive_state: STATE_TYPE, num_ghost_cells: int, axis: int
@@ -69,8 +87,8 @@ def _open_left_boundary(
     """All left ghost cells ← first interior cell (via length-1 broadcast)."""
     ndim = primitive_state.ndim
     src = _axis_slice(axis, num_ghost_cells, num_ghost_cells + 1, ndim)
-    dst = _axis_slice(axis, 0, num_ghost_cells, ndim)
-    return primitive_state.at[dst].set(primitive_state[src])
+    mask = _axis_range_mask(primitive_state.shape, axis, 0, num_ghost_cells)  # fork
+    return jnp.where(mask, primitive_state[src], primitive_state)  # fork
  
  
 @partial(jax.jit, static_argnames=["axis", "num_ghost_cells"])
@@ -79,10 +97,72 @@ def _open_right_boundary(
 ) -> STATE_TYPE:
     """All right ghost cells ← last interior cell (via length-1 broadcast)."""
     ndim = primitive_state.ndim
-    src = _axis_slice(axis, -num_ghost_cells - 1, -num_ghost_cells, ndim)
-    dst = _axis_slice(axis, -num_ghost_cells, None, ndim)
-    return primitive_state.at[dst].set(primitive_state[src])
- 
+    n = primitive_state.shape[axis]  # fork
+    src = _axis_slice(axis, n - num_ghost_cells - 1, n - num_ghost_cells, ndim)
+    mask = _axis_range_mask(primitive_state.shape, axis, n - num_ghost_cells, n)  # fork
+    return jnp.where(mask, primitive_state[src], primitive_state)  # fork
+
+
+# -----------------------------------------------------------------------------
+# fork: diode boundaries — open copy, then forbid inflow through the boundary
+# -----------------------------------------------------------------------------
+
+def _diode_normal_index(axis: int, type_handled: int):
+    """The variable index of the boundary-normal velocity that the diode clamps,
+    or ``None`` when nothing is clamped. Full gas states (primitive or
+    conservative) hold it at ``axis``, the convention the reflective boundary
+    uses (momentum has the sign of the velocity, so the same clamp is valid on
+    the conservative state); a bare (vx, vy, vz) stack at ``axis - 1``.
+    Magnetic fields carry no inflow, so they get the plain open copy."""
+    if type_handled == MAGNETIC_FIELD_ONLY:
+        return None
+    if type_handled == VELOCITY_ONLY:
+        return axis - 1
+    return axis
+
+
+def _diode_clamp(primitive_state, start, stop, axis, normal_index, clamp):
+    """Apply ``clamp`` (``jnp.minimum`` / ``jnp.maximum`` against 0) to the
+    variable ``normal_index`` in the ghost range ``[start, stop)`` along
+    ``axis``. ``None`` or an out-of-range ``normal_index`` (e.g. the single
+    dummy variable of the padded external potential) leaves the state as it
+    is."""
+    if normal_index is None or not 0 <= normal_index < primitive_state.shape[0]:
+        return primitive_state
+    mask = _axis_range_mask(primitive_state.shape, axis, start, stop)
+    mask = mask & _axis_range_mask(
+        primitive_state.shape, 0, normal_index, normal_index + 1
+    )
+    return jnp.where(mask, clamp(primitive_state, 0.0), primitive_state)
+
+
+@partial(jax.jit, static_argnames=["axis", "num_ghost_cells", "normal_index"])
+def _diode_left_boundary(
+    primitive_state: STATE_TYPE, num_ghost_cells: int, axis: int, normal_index
+) -> STATE_TYPE:
+    """Open boundary with a "diode" condition (outflow only, cf. Schneider &
+    Robertson 2018): the ghost cells copy the first interior cell, then the
+    boundary-normal velocity there is clamped to <= 0, so the ghost region
+    never feeds gas into the domain."""
+    primitive_state = _open_left_boundary(primitive_state, num_ghost_cells, axis)
+    return _diode_clamp(
+        primitive_state, 0, num_ghost_cells, axis, normal_index, jnp.minimum
+    )
+
+
+@partial(jax.jit, static_argnames=["axis", "num_ghost_cells", "normal_index"])
+def _diode_right_boundary(
+    primitive_state: STATE_TYPE, num_ghost_cells: int, axis: int, normal_index
+) -> STATE_TYPE:
+    """Mirror image of ``_diode_left_boundary``: the right ghost cells' normal
+    velocity is clamped to >= 0 (outflow through the right face only)."""
+    primitive_state = _open_right_boundary(primitive_state, num_ghost_cells, axis)
+    n = primitive_state.shape[axis]
+    return _diode_clamp(
+        primitive_state, n - num_ghost_cells, n, axis, normal_index, jnp.maximum
+    )
+
+
  
 # -----------------------------------------------------------------------------
 # Periodic boundaries — wrap interior cells to the opposite ghost region
@@ -236,11 +316,19 @@ def _apply_axis_bcs(
         primitive_state = _open_left_boundary(primitive_state, num_ghost_cells, axis=axis)
     elif bs.left_boundary == REFLECTIVE_BOUNDARY:
         primitive_state = _reflective_left_boundary(primitive_state, num_ghost_cells, axis=axis)
+    elif bs.left_boundary == OPEN_BOUNDARY_DIODE:  # fork
+        primitive_state = _diode_left_boundary(
+            primitive_state, num_ghost_cells, axis=axis, normal_index=_diode_normal_index(axis, type_handled)
+        )
  
     if bs.right_boundary == OPEN_BOUNDARY:
         primitive_state = _open_right_boundary(primitive_state, num_ghost_cells, axis=axis)
     elif bs.right_boundary == REFLECTIVE_BOUNDARY:
         primitive_state = _reflective_right_boundary(primitive_state, num_ghost_cells, axis=axis)
+    elif bs.right_boundary == OPEN_BOUNDARY_DIODE:  # fork
+        primitive_state = _diode_right_boundary(
+            primitive_state, num_ghost_cells, axis=axis, normal_index=_diode_normal_index(axis, type_handled)
+        )
  
     if (
         bs.left_boundary == PERIODIC_BOUNDARY
@@ -317,9 +405,11 @@ def _apply_axis_bcs(
 
     return primitive_state
 
-@partial(jax.jit, static_argnames=["num_ghost_cells", "bs"])
+# fork: ``type_handled`` added (static), read only by the diode boundary.
+@partial(jax.jit, static_argnames=["num_ghost_cells", "bs", "type_handled"])
 def _apply_axis_bcs_1d(
-    primitive_state: STATE_TYPE, params: SimulationParams, num_ghost_cells: int, bs
+    primitive_state: STATE_TYPE, params: SimulationParams, num_ghost_cells: int, bs,
+    type_handled: int = PRIMITIVE_GAS_STATE,
 ) -> STATE_TYPE:
     """1D has a flat ``boundary_settings`` (no x/y/z split). The general
     reflective functions handle ``axis=1`` correctly — in 1D the normal-velocity
@@ -329,11 +419,19 @@ def _apply_axis_bcs_1d(
         primitive_state = _open_left_boundary(primitive_state, num_ghost_cells, axis=1)
     elif bs.left_boundary == REFLECTIVE_BOUNDARY:
         primitive_state = _reflective_left_boundary(primitive_state, num_ghost_cells, axis=1)
+    elif bs.left_boundary == OPEN_BOUNDARY_DIODE:  # fork
+        primitive_state = _diode_left_boundary(
+            primitive_state, num_ghost_cells, axis=1, normal_index=_diode_normal_index(1, type_handled)
+        )
  
     if bs.right_boundary == OPEN_BOUNDARY:
         primitive_state = _open_right_boundary(primitive_state, num_ghost_cells, axis=1)
     elif bs.right_boundary == REFLECTIVE_BOUNDARY:
         primitive_state = _reflective_right_boundary(primitive_state, num_ghost_cells, axis=1)
+    elif bs.right_boundary == OPEN_BOUNDARY_DIODE:  # fork
+        primitive_state = _diode_right_boundary(
+            primitive_state, num_ghost_cells, axis=1, normal_index=_diode_normal_index(1, type_handled)
+        )
  
     if (
         bs.left_boundary == PERIODIC_BOUNDARY
@@ -382,7 +480,9 @@ def _boundary_handler(
     ng = config.num_ghost_cells
  
     if config.dimensionality == 1:
-        return _apply_axis_bcs_1d(primitive_state, params, ng, config.boundary_settings)
+        return _apply_axis_bcs_1d(
+            primitive_state, params, ng, config.boundary_settings, type_handled=type_handled  # fork: for the diode
+        )
  
     # 2D / 3D: dispatch per axis. Each call is a single traced branch.
     primitive_state = _apply_axis_bcs(

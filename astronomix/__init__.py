@@ -45,6 +45,7 @@ from astronomix.option_classes.simulation_config import (
     FORWARDS,
     BACKWARDS,
     OPEN_BOUNDARY,
+    OPEN_BOUNDARY_DIODE,  # fork: outflow-only open boundary
     REFLECTIVE_BOUNDARY,
     PERIODIC_BOUNDARY,
     CARTESIAN,

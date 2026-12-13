@@ -180,6 +180,10 @@ PERIODIC_BOUNDARY = 2
 FIXED_BOUNDARY = 3
 MHD_JET_BOUNDARY = 4
 FIXED_BOUNDARY_OPEN_MOMENTUM = 5
+# fork: open boundary that lets gas leave but never enter: ghost cells copy the
+# edge cell, then the boundary-normal velocity there is limited to outflow
+# (Schneider & Robertson 2018). Every other part of the code treats it as open.
+OPEN_BOUNDARY_DIODE = 6
 
 PRIMITIVE_GAS_STATE = 0
 CONSERVATIVE_GAS_STATE = 1
@@ -1963,6 +1967,8 @@ def finalize_config(config: SimulationConfig, state_shape) -> SimulationConfig:
                     OPEN_BOUNDARY,
                     REFLECTIVE_BOUNDARY,
                 }
+                # fork: the diode is the open ghost-cell fill with the inflow clipped, so it is served like open.
+                served = served | {OPEN_BOUNDARY_DIODE}
                 not_checked["boundaries other than periodic and open (and reflective without a field)"] = not (
                     boundary_types <= served
                 )

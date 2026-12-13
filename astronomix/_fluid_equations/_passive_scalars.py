@@ -84,6 +84,7 @@ from astronomix.option_classes.simulation_config import (
     FINITE_DIFFERENCE,
     GHOST_CELLS,
     OPEN_BOUNDARY,
+    OPEN_BOUNDARY_DIODE,  # fork
     PERIODIC_BOUNDARY,
     REFLECTIVE_BOUNDARY,
     STATE_TYPE,
@@ -762,7 +763,8 @@ def _fill_scalar_ghost_cells(scalars, config: SimulationConfig):
             )
             continue
 
-        if left == OPEN_BOUNDARY:
+        # fork: a scalar has no direction, so the diode boundary fills it like open.
+        if left in (OPEN_BOUNDARY, OPEN_BOUNDARY_DIODE):
             scalars = scalars.at[axis_slice(0, num_ghost)].set(
                 scalars[axis_slice(num_ghost, num_ghost + 1)]
             )
@@ -771,7 +773,7 @@ def _fill_scalar_ghost_cells(scalars, config: SimulationConfig):
                 jnp.flip(scalars[axis_slice(num_ghost, 2 * num_ghost)], axis=array_axis)
             )
 
-        if right == OPEN_BOUNDARY:
+        if right in (OPEN_BOUNDARY, OPEN_BOUNDARY_DIODE):  # fork: diode = open for scalars
             scalars = scalars.at[axis_slice(-num_ghost, None)].set(
                 scalars[axis_slice(-num_ghost - 1, -num_ghost)]
             )
