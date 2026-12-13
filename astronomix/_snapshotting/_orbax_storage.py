@@ -25,7 +25,24 @@ present; its absence on load is reported as ``driving_state = None``), its key
 as raw key data (``jax.random.key_data`` -> a plain uint32 array tensorstore
 can serialise), rebuilt with ``jax.random.wrap_key_data`` on load. It holds
 modes, not grid cells, and is restored replicated.
+
+Multi-process contract
+----------------------
+``Checkpointer.save`` / ``.restore`` are **collectives**: orbax runs the
+multihost handshake itself (save_start / save / finalize barriers via
+``multihost.sync_global_processes``, with the ``force=True`` rmtree and the
+atomic commit performed by the primary host only), and the barrier keys include
+a global operation-id counter. Every process must therefore reach every
+``save`` / ``restore`` / :func:`latest_step`, in the same order and the same
+number of times. **Never put these calls behind a rank guard**: a guard on one
+process deadlocks all the others. Rank-guard only the surrounding host-side
+bookkeeping (directory cleanup, retention pruning, logging), and follow such a
+guard with a named barrier (:func:`astronomix.parallel.barrier`) so it cannot
+race the collective. With several processes a restore needs an explicit
+``sharding`` (see :func:`load_loop_checkpoint`). Every one of these barriers is
+a no-op at ``process_count == 1``, so single-process behaviour is unchanged.
 """
+# fork: the "Multi-process contract" section above
 
 # general
 from contextlib import contextmanager
@@ -147,16 +164,36 @@ def save_loop_checkpoint(
 
 
 def latest_step(directory) -> Optional[int]:
-    """The most recent checkpoint step in ``directory``, or ``None`` if empty."""
-    root = Path(directory)
-    if not root.exists():
-        return None
-    steps = [
-        int(child.name)
-        for child in root.iterdir()
-        if child.is_dir() and child.name.isdigit()
-    ]
-    return max(steps) if steps else None
+    """The most recent checkpoint step in ``directory``, or ``None`` if empty.
+
+    Multi-process safe: the directory is listed on rank 0 only and the result
+    broadcast, so a prune or a write racing the listing on another rank cannot
+    make two ranks pick different steps (which would restore two different
+    states into one run, or number two segments' checkpoints differently).
+
+    This is a collective (a barrier and a broadcast): every process must call
+    it, in the same order. Do not wrap it in a rank guard.
+    """
+    # fork: barrier, rank-0 scan, broadcast (single-process: a plain scan)
+    from astronomix.parallel.rank import barrier, broadcast_from_primary, is_primary
+
+    def _scan() -> int:
+        # -1 stands for "no checkpoint": the broadcast carries a number, not None
+        root = Path(directory)
+        if not root.exists():
+            return -1
+        steps = [
+            int(child.name)
+            for child in root.iterdir()
+            if child.is_dir() and child.name.isdigit()
+        ]
+        return max(steps) if steps else -1
+
+    # Let every rank finish what it was doing to the directory before rank 0
+    # lists it, so the listing reflects a settled state.
+    barrier(f"astronomix:latest_step:{directory}")
+    step = int(broadcast_from_primary(_scan() if is_primary() else -1))
+    return None if step < 0 else step
 
 
 def _abstract_pytree(tree_metadata, sharding, replicated_keys=("turbulence_driving",)):
@@ -213,11 +250,26 @@ def load_loop_checkpoint(
         sharding: Target :class:`~jax.sharding.NamedSharding` for the
             primitive state — pass the sharding the resumed run will use so
             each device reads only its shard. When ``None`` the arrays are
-            restored onto the default device.
+            restored onto the default device (single process only: with
+            several processes a sharding is required).
 
     Returns:
         A :class:`LoopCheckpoint`.
+
+    Raises:
+        ValueError: if ``sharding`` is ``None`` while ``jax.process_count() > 1``.
     """
+    # fork: without a sharding the target is jax.devices()[0], which only
+    # process 0 can address; the other processes would leave the restore early
+    # while process 0 waits in Orbax's barrier (a hang). Every process raises
+    # here, before any collective, so the job ends instead.
+    if sharding is None and jax.process_count() > 1:
+        raise ValueError(
+            "load_loop_checkpoint / restart_from_latest_checkpoint: with "
+            f"{jax.process_count()} JAX processes a sharding must be passed "
+            "(the sharding of the resumed run); restoring with sharding=None "
+            "targets jax.devices()[0], which only process 0 can address."
+        )
     _require_orbax()
     if step is None:
         step = latest_step(directory)

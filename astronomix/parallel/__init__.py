@@ -9,4 +9,23 @@ functions that need it.
 
 from astronomix.parallel.distributed import DistInfo, init_distributed
 
-__all__ = ["DistInfo", "init_distributed"]
+# fork: rank helpers for multi-process runs (rank-guarded host I/O, named
+# barriers, rank 0's value on every process); jax is imported lazily there too
+from astronomix.parallel.rank import (
+    barrier,
+    broadcast_from_primary,
+    is_primary,
+    process_count,
+    process_index,
+)
+
+__all__ = [
+    "DistInfo",
+    "init_distributed",
+    # fork: rank helpers
+    "barrier",
+    "broadcast_from_primary",
+    "is_primary",
+    "process_count",
+    "process_index",
+]

@@ -18,6 +18,29 @@ import time
 #: even when the progress percentage has not moved.
 _HEARTBEAT_SECONDS = 60.0
 
+# fork: rank guard for the progress output. The progress callback is driven
+# from inside the jitted loop via jax.debug.callback, which can fire on every
+# process of a multi-process run (where it runs depends on the JAX version and
+# platform; with jax 0.10.1 on two CPU processes only process 0 runs it): at
+# 32 ranks stdout would hold 32 interleaved copies of every line. The reported
+# time is the same on every rank, so rank 0's copy is the complete record and
+# the other ranks print nothing.
+#
+# Resolved on first use and then cached: the rank never changes during a run,
+# and a per-callback jax.process_index() would sit in the per-step host path.
+# Not resolved at import time, which would create the JAX backend before a
+# driver had the chance to call jax.distributed.initialize().
+_is_primary_cache = []
+
+
+def _is_primary() -> bool:
+    """True on rank 0 (and always in a single-process run)."""
+    if not _is_primary_cache:
+        from astronomix.parallel.rank import is_primary
+
+        _is_primary_cache.append(is_primary())
+    return _is_primary_cache[0]
+
 
 class _PlainTextProgressLog:
     """
@@ -80,6 +103,11 @@ def _show_progress(
         fill: Character used for the filled portion of the bar.
         printEnd: Line terminator; ``"\\r"`` keeps overwriting the same line.
     """
+    # fork: one bar / one log, not one per process (see _is_primary above);
+    # this covers the terminal bar and the plain-text log below.
+    if not _is_primary():
+        return
+
     # On a blow-up the simulation time goes non-finite, and ``int(NaN)`` would
     # raise and abort the whole run. Clamp to ``total`` so the bar finishes
     # cleanly instead of crashing; the diagnostics elsewhere report the NaN.

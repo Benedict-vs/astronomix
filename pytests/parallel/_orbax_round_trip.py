@@ -43,7 +43,8 @@ def parse_arguments(argv=None):
     parser.add_argument("--cells", type=int, default=32, help="cells per side (default 32)")
     parser.add_argument("--t-end", type=float, default=0.125, help="end time; keep it dyadic (default 1/8)")
     parser.add_argument("--try-unsharded-restore", action="store_true",
-                        help="with several processes, also try load_loop_checkpoint(..., sharding=None) (hangs)")
+                        help="with several processes, also try load_loop_checkpoint(..., sharding=None) "
+                             "(raises a ValueError on every process)")
     parser.add_argument("--coordinator", default=None, help="host:port of the coordinator (multi-process mode)")
     parser.add_argument("--num-processes", type=int, default=1)
     parser.add_argument("--process-id", type=int, default=0)
@@ -251,8 +252,9 @@ def round_trip(workdir, cells=32, open_boundaries=False, t_end=0.125, sharding=N
                                               (directory_a / "4").rglob("*") if p.is_file())))
 
     # restoring without a sharding targets jax.devices()[0]: fine with one process; with several, only process 0 can
-    # address that device, and the other processes leave the restore early while process 0 waits in Orbax's barrier
-    # (a hang), so it is tried there only on request
+    # address that device, and the other processes would leave the restore early while process 0 waits in Orbax's
+    # barrier (a hang); since port task C4a load_loop_checkpoint raises a ValueError there on every process instead.
+    # It is tried with several processes only on request
     if jax.process_count() == 1 or try_unsharded_restore:
         try:
             unsharded = load_loop_checkpoint(directory_a, NUM_SEGMENTS).primitive_state
