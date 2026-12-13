@@ -76,6 +76,16 @@ from astronomix._modules._per_step_updates import (
     _apply_density_floor,
     per_step_updates,
 )
+# fork: the hook points of the port (PORT_SPEC D3)
+from astronomix._modules._post_step_updates import (
+    has_post_step_updates,
+    post_step_updates,
+)
+from astronomix._modules._source_time_step_limits import (
+    has_source_time_step_limit,
+    source_time_step_limit,
+)
+from astronomix.time_stepping._step_params import prepare_step_params
 from astronomix._modules._turbulence_driving import (
     advance_turbulence_driving,
     init_turbulence_driving,
@@ -127,9 +137,14 @@ class LoopState(NamedTuple):
         driving_state: The ``TurbulenceDrivingState`` of the turbulence driving
             (mode amplitudes, pattern number, key; a few kilobytes), or
             ``None`` without driving.
+        chemistry_clock: The hydro time since the last reaction of the
+            chemistry sub-cycling (a scalar), or ``None`` without it. Not
+            checkpointed: every segment end is a reaction time.
     """
     primitive_state: Any
     driving_state: Any = None
+    # fork: the clock of the chemistry sub-cycling (PORT_SPEC D8, D9)
+    chemistry_clock: Any = None
 
 
 def _compiler_options(config: SimulationConfig, primitive_state, params: SimulationParams) -> Union[dict, NoneType]:
@@ -780,6 +795,18 @@ def _integrate_core(
     # =============== ↑ Setup of the snapshot array ↑ =============
     # -------------------------------------------------------------
 
+    # fork: the parameters of the step, with the static derived fields (padded
+    # external potential, FUV line-of-sight cache) built once here instead of
+    # in every stage (PORT_SPEC D3). The step uses them; the snapshot
+    # diagnostics run on the unpadded grid and keep ``params``.
+    prepared_params = prepare_step_params(
+        params,
+        config,
+        helper_data_pad,
+        registered_variables,
+        initial_loop_state.primitive_state.shape,
+    )
+
     # -------------------------------------------------------------
     # ================ ↓ step / record closures ↓ =================
     # -------------------------------------------------------------
@@ -796,6 +823,7 @@ def _integrate_core(
         end time, runs the per-step modules and evolves the state.  Returns
         ``(dt, new_state)``; the driver advances the time.
         """
+        params = prepared_params  # fork: the prepared parameters, see above
         primitive_state = state.primitive_state
         driving_state = state.driving_state
         driving = config.turbulence_driving_config.turbulence_driving
@@ -854,6 +882,23 @@ def _integrate_core(
         else:
             dt = params.t_end / config.num_timesteps
 
+        # fork: the time-step limits of the sources (CGOLS wind onset, cooling
+        # time), after the estimate of the scheme (PORT_SPEC D3).
+        if has_source_time_step_limit(config) and not config.fixed_timestep:
+            dt = jnp.minimum(
+                dt,
+                hold(
+                    source_time_step_limit(
+                        primitive_state,
+                        time,
+                        config,
+                        params,
+                        helper_data_pad,
+                        registered_variables,
+                    )
+                ),
+            )
+
         # The turbulence driving limits the time step to half its update
         # interval, as FLASH does (TurbGen, plugins/flash/StirMain/Stir_computeDt.F90).
         if driving and not config.fixed_timestep:
@@ -904,22 +949,27 @@ def _integrate_core(
                     params.turbulence_driving_params,
                     measured_dispersion,
                 )
+            # fork: the per-step updates and every stage of the evolve see the
+            # time at the start of the step (also in a retried step) through
+            # ``params.step_start_time`` (PORT_SPEC D2).
+            step_params = params._replace(step_start_time=time)
             new_state = per_step_updates(
                 primitive_state,
                 step_size,
                 config,
-                params,
+                step_params,
                 helper_data_pad,
                 registered_variables,
                 time + step_size,
+                chemistry_dt=None,  # fork: task M3 passes the time of the chemistry sub-cycling
             )
             if config.solver_mode == FINITE_VOLUME:
                 new_state = _evolve_state_fv(
                     new_state,
                     step_size,
-                    params.gamma,
+                    step_params.gamma,
                     config,
-                    params,
+                    step_params,
                     helper_data_pad,
                     registered_variables,
                     step_index,
@@ -929,12 +979,24 @@ def _integrate_core(
                 new_state = _evolve_state_fd(
                     new_state,
                     step_size,
-                    params.gamma,
+                    step_params.gamma,
                     config,
-                    params,
+                    step_params,
                     helper_data_pad,
                     registered_variables,
                     new_driving_state,
+                )
+            # fork: the operator-split updates after the evolve (cooling, g
+            # resync), at the middle of the step (PORT_SPEC D3).
+            if has_post_step_updates(config):
+                new_state = post_step_updates(
+                    new_state,
+                    step_size,
+                    config,
+                    step_params,
+                    helper_data_pad,
+                    registered_variables,
+                    time + 0.5 * step_size,
                 )
             return new_driving_state, new_state
 
@@ -984,7 +1046,8 @@ def _integrate_core(
                 params.maximum_alfven_speed,
             )
 
-        return dt, LoopState(primitive_state, driving_state)
+        # fork: the chemistry clock passes through unchanged until task M3 updates it.
+        return dt, LoopState(primitive_state, driving_state, state.chemistry_clock)
 
     def _record_snapshot(time, state, store, idx):
         """Record snapshot ``idx`` (the requested diagnostics)."""

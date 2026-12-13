@@ -15,6 +15,7 @@ stages is ``_explicit_sources.py``.
 from functools import partial
 
 # typing
+from types import NoneType  # fork: chemistry_dt
 from typing import Union
 from jaxtyping import Array, Float
 
@@ -125,6 +126,7 @@ def per_step_updates(
     helper_data: HelperData,
     registered_variables: RegisteredVariables,
     current_time: Union[float, Float[Array, ""]],
+    chemistry_dt: Union[NoneType, Float[Array, ""]] = None,  # fork: the chemistry sub-cycling (PORT_SPEC D9)
 ) -> STATE_TYPE:
     """
     Apply the operator-split updates that run between two solver steps.
@@ -137,6 +139,9 @@ def per_step_updates(
         helper_data: The helper data.
         registered_variables: The registered variables.
         current_time: The time at the end of the step that follows.
+        chemistry_dt: The time over which the chemistry reacts in this step
+            (its sub-cycling clock), or ``None`` for the step's ``dt``. Not
+            used yet (the chemistry task fills it in).
 
     Returns:
         The primitive state with the updates applied.

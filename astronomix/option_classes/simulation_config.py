@@ -24,6 +24,9 @@ import jax
 
 # astronomix containers
 from astronomix._modules._cooling.cooling_options import CoolingConfig
+# fork: the CGOLS wind and the chemistry options (PORT_SPEC D12)
+from astronomix._modules._cgols_wind.cgols_wind_options import CGOLSWindConfig
+from astronomix._modules._chemistry.chemistry_options import ChemistryConfig
 from astronomix._modules._stellar_wind.stellar_wind_options import WindConfig
 from astronomix._modules._turbulence_driving._turbulence_driving_options import TurbulenceDrivingConfig
 
@@ -965,6 +968,17 @@ class SimulationConfig(NamedTuple):
     #: ``SimulationParams.turbulence_driving_params``.
     turbulence_driving_config: TurbulenceDrivingConfig = TurbulenceDrivingConfig()
 
+    # fork: the CGOLS wind and the chemistry modules (PORT_SPEC D12)
+    #: The configuration of the CGOLS-style starburst wind module (central
+    #: sphere, star clusters or a smooth disk); its parameters are
+    #: ``SimulationParams.cgols_wind_params``.
+    cgols_wind_config: CGOLSWindConfig = CGOLSWindConfig()
+
+    #: The configuration of the chemistry module (reaction network, species
+    #: transport; finite differences only); its parameters are
+    #: ``SimulationParams.chemistry_params``.
+    chemistry_config: ChemistryConfig = ChemistryConfig()
+
     #: User-supplied update of the primitive state, called once per time
     #: step before the hydro update (after the stellar wind and cooling
     #: updates, before viscosity):
@@ -1056,6 +1070,20 @@ class SimulationConfig(NamedTuple):
 
     #: Activate progress bar
     progress_bar: bool = False
+
+    # fork: the diagnostics monitor (PORT_SPEC D10)
+    #: Print per-step diagnostic scalars (min density, min pressure, max |v|,
+    #: max temperature, NaN flag) via a host callback. Cheap (scalar reductions
+    #: only); use to localise in time which variable diverges first.
+    monitor_diagnostics: bool = False
+
+    #: Evaluate the diagnostics of ``monitor_diagnostics`` only on every n-th
+    #: step (of the current loop; the count restarts with each ``TO_DISK``
+    #: segment). The monitor costs about ten full-grid reductions and a host
+    #: synchronisation per call; 1 (default) keeps the per-step line. With
+    #: n > 1 the printed mass change ``dM`` is the change since the previous
+    #: printed line, i.e. over n steps.
+    monitor_diagnostics_interval: int = 1
 
     #: Debug runtime errors, throws exceptions
     #: on e.g. negative pressure or density.
@@ -1761,6 +1789,9 @@ def finalize_config(config: SimulationConfig, state_shape) -> SimulationConfig:
             ("gravity_config.time_centred_energy_source", config.gravity_config.time_centred_energy_source),
             ("wind_config.stellar_wind", config.wind_config.stellar_wind),
             ("wind_config.trace_wind_density", config.wind_config.trace_wind_density),
+            # fork: the CGOLS wind injects thermal energy, the chemistry can heat and cool (PORT_SPEC D12)
+            ("cgols_wind_config.cgols_wind", config.cgols_wind_config.cgols_wind),
+            ("chemistry_config.chemistry", config.chemistry_config.chemistry),
         )
         for option, is_set in acts_on_the_energy_equation:
             if is_set:
@@ -1802,6 +1833,14 @@ def finalize_config(config: SimulationConfig, state_shape) -> SimulationConfig:
                 "wind_config.stellar_wind is implemented in 3D (every scheme) and on the spherical 1D grid "
                 "(solver_mode=FINITE_VOLUME, geometry=SPHERICAL): use one of them."
             )
+
+    # fork: the port carries the chemistry (species transport and reactions) in the finite-difference scheme
+    # only; the finite-volume path of the fork was not ported (port/PORT_SPEC.md, section 3).
+    if config.chemistry_config.chemistry and finite_volume:
+        raise NotImplementedError(
+            "chemistry_config.chemistry is implemented for solver_mode=FINITE_DIFFERENCE only: the "
+            "finite-volume chemistry of the fork was not ported (see port/PORT_SPEC.md, section 3)."
+        )
 
     # A retried step needs a step size to reduce, and its data-dependent loop
     # has no reverse-mode derivative.

@@ -15,6 +15,9 @@ import jax.numpy as jnp
 
 # astronomix containers
 from astronomix._modules._cooling.cooling_options import CoolingParams
+# fork: the CGOLS wind and the chemistry parameters (PORT_SPEC D12)
+from astronomix._modules._cgols_wind.cgols_wind_options import CGOLSWindParams
+from astronomix._modules._chemistry.chemistry_options import ChemistryParams
 from astronomix._modules._stellar_wind.stellar_wind_options import WindParams
 from astronomix._modules._turbulence_driving._turbulence_driving_options import TurbulenceDrivingParams
 
@@ -122,6 +125,15 @@ class SimulationParams(NamedTuple):
     #: The final time of the simulation.
     t_end: float = 0.2
 
+    # fork: the simulation time for the sources inside a step (PORT_SPEC D2)
+    #: The time at the start of the current step. Set by the time loop for
+    #: everything that runs inside a step (the per-step updates and every
+    #: stage of the evolve), so that time-dependent sources see the
+    #: start-of-step time without a time argument through the schemes; a
+    #: retried step keeps it. The time loop overwrites the value given here,
+    #: which only reaches a source that is called outside the time loop.
+    step_start_time: float = 0.0
+
     #: Snapshot timepoints
     snapshot_timepoints: jnp.array = jnp.array([0.0])
 
@@ -139,6 +151,15 @@ class SimulationParams(NamedTuple):
 
     #: The parameters of the cooling module.
     cooling_params: CoolingParams = CoolingParams()
+
+    # fork: the CGOLS wind and the chemistry modules (PORT_SPEC D12)
+    #: The parameters of the CGOLS-style starburst wind module
+    #: (``SimulationConfig.cgols_wind_config``).
+    cgols_wind_params: CGOLSWindParams = CGOLSWindParams()
+
+    #: The parameters of the chemistry module
+    #: (``SimulationConfig.chemistry_config``).
+    chemistry_params: ChemistryParams = ChemistryParams()
 
     #: Parameters of the user-supplied ``config.per_step_update`` (any
     #: pytree, for example network weights). The simulation can be
