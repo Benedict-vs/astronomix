@@ -1134,7 +1134,22 @@ FUV_KS_N = float(os.environ.get("CGOLS_FUV_KS_N", "1.4"))
 COOLING_TABLE_LOOKUP = os.environ.get("CGOLS_COOLING_TABLE_LOOKUP", "direct")
 if COOLING_TABLE_LOOKUP not in ("search", "direct"):
     raise ValueError(f"CGOLS_COOLING_TABLE_LOOKUP must be 'search' or 'direct', got {COOLING_TABLE_LOOKUP!r}")
-if KI02 and FUV and FEEDBACK != "central":
+# CGOLS_FUV_CLUSTERS=central (opt-in; unset = the NotImplementedError below):
+# a ki02gf12 run with CGOLS_FEEDBACK=clusters keeps model B's FUV field
+# unchanged - the one point source at the box centre with the feedback
+# schedule's SFR, the same softening (r_s = 300 pc), line-of-sight attenuation
+# and disk term (build_fuv_source_params) - and only the mechanical feedback is
+# clustered, a one-variable change against the model-B runs. An approximation:
+# the default preset spreads the clusters over the disk (exponential surface
+# density of scale 1.14 kpc, truncated at R = 2 kpc), so inside the disk the
+# starburst term is too concentrated on the centre (and, attenuated along rays
+# from the centre, too weak near off-centre clusters); far above the disk,
+# where distances exceed the 2 kpc spread, the difference is small. The
+# smooth limit (CGOLS_FEEDBACK=smooth) is not covered.
+FUV_CLUSTERS = os.environ.get("CGOLS_FUV_CLUSTERS", "")
+if FUV_CLUSTERS not in ("", "central"):
+    raise ValueError(f"CGOLS_FUV_CLUSTERS must be unset or 'central', got {FUV_CLUSTERS!r}")
+if KI02 and FUV and FEEDBACK != "central" and not (CLUSTERS and FUV_CLUSTERS == "central"):
     raise NotImplementedError(
         "CGOLS_FUV point sources follow the central starburst only; the moving "
         "model-C clusters are not wired in yet (use CGOLS_FUV=0 or central feedback)"
