@@ -1,6 +1,6 @@
 # PORT_SPEC: our astronomix fork on Leonard's upstream API
 
-Lead: session "upstream-port". Written 2026-12-13; v2 the same day after Benedict's answers (section 7). Status of the work: `PORT_STATUS.md` in the main checkout.
+Lead: session "upstream-port". Written 2026-12-13; v3 the same day after Benedict's answers (section 7). Status of the work: `PORT_STATUS.md` in the main checkout.
 
 - Target base: upstream `4e18d3a` (branch `port-upstream`, worktree `/export/scratch/bschuber/worktrees/port_upstream`).
 - Source ("ours"): main `7e6f28aa` in `/export/home/bschuber/astronomix` (library identical to `e876fe23`), plus
@@ -108,7 +108,7 @@ the passive-scalar ghost fill treats the diode as open.
 - Checkpoint tree and `LoopState` = upstream's (`driving_state`). `chemistry_clock` is added to `LoopState` only
   (not saved; every segment end is a reaction time).
 
-### D9. Chemistry (FD first, then upstream's FV schemes)
+### D9. Chemistry (FD only; FV waits for Lorenzo)
 - Files: `_modules/_chemistry/` = ours; `setup_helpers/chemistry_setup.py` (the CO-table default path becomes a
   required argument or an env var, not another user's scratch).
 - Registry: `chemistry_species_index`, `num_chemical_species`, `chemistry_species_active`; the block is the last
@@ -120,10 +120,10 @@ the passive-scalar ghost fill treats the diode as open.
   for the radiation field, `shard_map` over the Pallas mesh on several devices, g resync. Sub-cycling:
   `LoopState.chemistry_clock`, `chemistry_dt` passed into `per_step_updates` as a keyword.
 - Hard floor scales the FD species.
-- FV (task M3b, after the FD path works): the same species block, split off and reattached in
-  `_finite_volume/_evolve_state.py` with the same transport (upstream advects passive scalars in every FV scheme);
-  the reaction hook is solver-independent. Until M3b lands, `chemistry` with `FINITE_VOLUME` raises in
-  `finalize_config`. The flux-form species reconstruction of the old FV solver is not ported (section 3).
+- FV: not our job (Benedict 12-13). `chemistry` with `FINITE_VOLUME` raises in `finalize_config`. Whether and how
+  chemistry is attached to upstream's new FV schemes is decided after Lorenzo answers (possible route M3b: the same
+  species block and transport in `_finite_volume/_evolve_state.py`). The species reconstruction inside the old FV
+  fluxes is not ported (section 3).
 
 ### D10. Diagnostics monitor (F16)
 `SimulationConfig.monitor_diagnostics`, `monitor_diagnostics_interval`; `integrate(monitor=, monitor_interval=)` in
@@ -145,7 +145,7 @@ parse it).
 | Item | Reason | Consequence |
 |---|---|---|
 | `_finite_volume/_sharding.py` and its hooks (F26) | never activated | none |
-| Old FV solver pieces: split-FV fixes (F23, F24), FV NaN backstop, species reconstruction inside the FV fluxes | Leonard replaced the old FV solver upstream (new: RK2_SSP, MUSCL_HANCOCK, VL2); Lorenzo's branch `lorenzo/feature/multi-gpu-sharding` still builds on the old one | chemistry runs on the new FV schemes through M3b; the old FV stays in the tagged old main and in Lorenzo's fork |
+| Old FV solver pieces: split-FV fixes (F23, F24), FV NaN backstop, species reconstruction inside the FV fluxes | Leonard replaced the old FV solver upstream (new: RK2_SSP, MUSCL_HANCOCK, VL2); Lorenzo's branch `lorenzo/feature/multi-gpu-sharding` still builds on the old one | chemistry with FV raises on the port until Lorenzo decides; the old FV stays in the tagged old main and in his fork |
 | `HLLC_EINFELDT`, step-start flux correction (branch `fv-cooling-hllce`) | never on main; no FV + cooling run planned | branch kept; port on demand |
 | `host_helper_data` | removed upstream | file-IC runs build helper data as upstream |
 | Townsend functions, `per_step_specific_floor`, cosmic rays, old forcing, `ASTRONOMIX_STEP_DEBUG`, emulator-only FV paths | dead or removed upstream and unused by CGOLS | none |
@@ -190,7 +190,7 @@ Phase 3, physics.
 | M2 | D4 cooling | `test_ki02_gf12_cooling.py`, `test_fuv_point_source_heating.py`, `test_cooling_solver.py`, `pytests/cooling/cie_cooling.py`; `cgols_cooling_operator_check.py` (native vs Pallas interpret vs tabulated); golden: `update_pressure_by_cooling` equals main's output; operator-split order test (cooling after the evolve, g resynced) |
 | M2b (lead) | regenerate `_cooling_pallas.py` with `pallasify` | regenerated kernel equals the copied one in the operator check |
 | M3 | D9 chemistry (after M1, M2) | `pytests/chemistry/` tests that need no GPU; `chemistry_multidevice.py --solver fd` on 4 CPU devices; clock test (retry-safe, flushed at segment end) |
-| M3b | D9 chemistry on upstream's FV schemes (after M3) | the FD-vs-FV two-body network test of `test_fd_species_transport.py`; `chemistry_multidevice.py --solver fv`; element totals conserved to rounding in a VL2 advection test |
+| M3b (ON HOLD, waits for Lorenzo) | D9 chemistry on upstream's FV schemes | the FD-vs-FV two-body network test of `test_fd_species_transport.py`; `chemistry_multidevice.py --solver fv`; element totals conserved to rounding in a VL2 advection test |
 | M4 | D11 emission + chemistry setup helpers (after M2) | `pytests/emission/test_emission_kernels.py` |
 
 Phase 4, driver.
@@ -205,7 +205,8 @@ Phase 4, driver.
 
 Purpose (Benedict, 12-13): the port takes Leonard's solver, which may differ from ours for good reasons. The runs
 do not have to reproduce the old numbers. They have to show that our physics is attached correctly and that the
-headline numbers of each model are still the same physical picture. Proposed by the lead, to be confirmed.
+headline numbers of each model are still the same physical picture. Agreed by Benedict 12-13. No full run starts
+before everything is ported and merged (phases 2-4 done, L0 and L1 passed).
 
 Hard rule: a port run never uses an existing run tag. Tags are `_port<name>` (frames, checkpoints, logs).
 
@@ -214,7 +215,9 @@ Hard rule: a port run never uses an existing run tag. Tags are `_port<name>` (fr
   Leonard changed almost nothing, so agreement at rounding level is expected; every larger difference is traced to a
   named upstream change and listed. This is the test that finds mistakes of the port.
 - L2, full runs to 75 Myr on one GPU each, same switches as the reference (S4 section 8): A256, B256, C256, A512,
-  A512fv, chem256fuv (about 30 GPU-hours; B256 alone 16 h). No B512 and no C512 rerun.
+  B512, A512fv, chem256fuv. Run costs: take them from `pytests/self_gravity/cgols/cost/COST_TABLE.md` (Benedict:
+  B256 16 min, B512 5.7 GPU-h on one H200; the 16.4 h in the old B256 console log is not the current cost).
+  The B512 reference is on JARVIS only: fetch its numbers or frames before the comparison.
   Reported side by side with the reference, with the seed-to-seed scatter as the yardstick where it is measured:
   mass and energy outflow rate through the 5 kpc planes (mean over 40-75 Myr, peak); mass budget (in the box vs
   injected); axis profiles of n, T, v at 75 Myr; step count and seconds per step; floor and step-retry activity from
@@ -231,15 +234,11 @@ After L0-L3 pass and Benedict agrees: tag the old main, merge `port-upstream` in
 upstream tests from the port and everything else (figures, cost data, analysis scripts) from main; update CLAUDE.md
 (tests are a pytest suite; new config layout). Running jobs finish on their code copies.
 
-## 7. Questions and answers
+## 7. Questions and answers (Benedict, 12-13)
 
-- Q1. Push `port-upstream` to origin? OPEN.
-- Q2. FV extras. Benedict 12-13: nothing may be left out if a run then falls back to the slower native stages.
-  So FV2 (sharded VL2 Pallas stage with ghost cells) is in scope. Lead's proposal for the other two, which do not
-  affect speed: PPM as a small follow-up (FV3), HLLC-Einfeldt + step-start correction stay on their branch.
-- Q3. FV chemistry. Benedict 12-13: Lorenzo runs only FV. Facts: his branch `lorenzo/feature/multi-gpu-sharding`
-  (522fa878, 7 Dec) = our main at 5ec8602e + one commit, on the OLD FV solver, which Leonard replaced upstream.
-  Decision: chemistry is also attached to upstream's new FV schemes (M3b). Which configuration Lorenzo needs is to
-  be asked (message drafted for Benedict 12-13).
-- Q4. Model B: lead proposes 256 only (no local B512 reference; a rerun costs about 10 GPU-days). To be confirmed.
-- Q5. Pass criteria: replaced by section 5 (v2). To be confirmed.
+- Push `port-upstream` to origin: not answered; nothing is pushed.
+- FV extras: FV2 (sharded VL2 Pallas stage with ghost cells) in scope; PPM as a small follow-up (FV3);
+  HLLC-Einfeldt + step-start correction stay on their branch.
+- FV chemistry: wait for Lorenzo, not our job. M3b on hold.
+- Model B: B256 and B512 (B512 costs 5.7 GPU-h).
+- Comparison runs: section 5 as written; port and finish everything first.
