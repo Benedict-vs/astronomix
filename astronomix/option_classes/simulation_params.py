@@ -126,12 +126,13 @@ class SimulationParams(NamedTuple):
     t_end: float = 0.2
 
     # fork: the simulation time for the sources inside a step (PORT_SPEC D2)
-    #: The time at the start of the current step. Set by the time loop for
-    #: everything that runs inside a step (the per-step updates and every
-    #: stage of the evolve), so that time-dependent sources see the
-    #: start-of-step time without a time argument through the schemes; a
-    #: retried step keeps it. The time loop overwrites the value given here,
-    #: which only reaches a source that is called outside the time loop.
+    #: The time at the start of the current step. The time loop sets it at the
+    #: start of every step, so everything inside the step sees it (the time
+    #: step estimators and source limits, the per-step updates, every stage of
+    #: the evolve, the post-step updates and the end-of-step floor), and
+    #: time-dependent sources need no time argument through the schemes; a
+    #: retried step keeps it. Outside the time loop the field keeps the
+    #: caller's value.
     step_start_time: float = 0.0
 
     #: Snapshot timepoints

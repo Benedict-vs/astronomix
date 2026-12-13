@@ -59,7 +59,8 @@ def post_step_updates(
         primitive_state: The (padded) primitive state after the evolve.
         dt: The time step just taken (the retried one after a step retry).
         config: The simulation configuration.
-        params: The simulation parameters of the step (``step_start_time`` set).
+        params: The simulation parameters of the step (``step_start_time`` is
+            the time at the start of the step).
         helper_data: The (padded) helper data.
         registered_variables: The registered variables.
         mid_step_time: The time at the middle of the step just taken.

@@ -823,7 +823,12 @@ def _integrate_core(
         end time, runs the per-step modules and evolves the state.  Returns
         ``(dt, new_state)``; the driver advances the time.
         """
-        params = prepared_params  # fork: the prepared parameters, see above
+        # fork: the prepared parameters (see above), with the time at the start of
+        # the step in ``params.step_start_time`` for everything inside the step:
+        # the estimators and source limits, the per-step updates, every stage of
+        # the evolve (also of a retried attempt) and the post-step updates
+        # (PORT_SPEC D2).
+        params = prepared_params._replace(step_start_time=time)
         primitive_state = state.primitive_state
         driving_state = state.driving_state
         driving = config.turbulence_driving_config.turbulence_driving
@@ -949,15 +954,11 @@ def _integrate_core(
                     params.turbulence_driving_params,
                     measured_dispersion,
                 )
-            # fork: the per-step updates and every stage of the evolve see the
-            # time at the start of the step (also in a retried step) through
-            # ``params.step_start_time`` (PORT_SPEC D2).
-            step_params = params._replace(step_start_time=time)
             new_state = per_step_updates(
                 primitive_state,
                 step_size,
                 config,
-                step_params,
+                params,
                 helper_data_pad,
                 registered_variables,
                 time + step_size,
@@ -967,9 +968,9 @@ def _integrate_core(
                 new_state = _evolve_state_fv(
                     new_state,
                     step_size,
-                    step_params.gamma,
+                    params.gamma,
                     config,
-                    step_params,
+                    params,
                     helper_data_pad,
                     registered_variables,
                     step_index,
@@ -979,9 +980,9 @@ def _integrate_core(
                 new_state = _evolve_state_fd(
                     new_state,
                     step_size,
-                    step_params.gamma,
+                    params.gamma,
                     config,
-                    step_params,
+                    params,
                     helper_data_pad,
                     registered_variables,
                     new_driving_state,
@@ -993,7 +994,7 @@ def _integrate_core(
                     new_state,
                     step_size,
                     config,
-                    step_params,
+                    params,
                     helper_data_pad,
                     registered_variables,
                     time + 0.5 * step_size,

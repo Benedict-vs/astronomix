@@ -1,14 +1,21 @@
 """
 The hook points of the port in the time step (``port/PORT_SPEC.md``, decisions D2 and D3).
 
-* ``params.step_start_time`` is the time at the start of the step inside the per-step updates (probed with a
-  ``config.per_step_update`` callable, which gets the end-of-step time and dt), also in a step that the step retry
-  repeats at half the step size.
+* ``params.step_start_time`` is the time at the start of the step everywhere inside the step: in the time-step
+  estimator, in the per-step updates (probed with a ``config.per_step_update`` callable, which gets the end-of-step
+  time and dt) and in the evolve, also in a step that the step retry repeats at half the step size.
 * The static gates ``has_post_step_updates`` and ``has_source_time_step_limit`` are False for default
   configurations, so the time loop traces nothing new there.
 * With a gate monkeypatched to True, ``post_step_updates`` runs after the evolve of every attempt of a step, at the
   middle of the step, and ``source_time_step_limit`` limits the time step with the start-of-step time (not with
-  ``fixed_timestep``).
+  ``fixed_timestep``); both see the start-of-step time in ``params.step_start_time``.
+* The step (estimator, per-step updates, evolve) runs with the parameters ``prepare_step_params`` returns, the
+  snapshot diagnostics with the original ones.
+* ``LoopState.chemistry_clock`` passes through ``_integrate_core`` unchanged in every loop backend.
+
+The values that reach the host through ``jax.debug.callback`` can be rounded to float32 (seen with
+``jax.enable_x64`` as a context manager, as the test configuration uses it, on upstream as well). Exact relations
+are therefore evaluated inside the trace; on the host only the same value compares exactly with itself.
 
     JAX_PLATFORMS=cpu python -m pytest pytests/port/test_step_hooks.py
 """
@@ -28,6 +35,7 @@ import numpy as np
 
 # astronomix constants
 from astronomix import (
+    BACKWARDS,
     FINITE_VOLUME,
     NATIVE_JAX,
     OPEN_BOUNDARY,
@@ -37,12 +45,14 @@ from astronomix.option_classes.simulation_config import VL2
 # astronomix containers
 from astronomix import (
     BackendConfig,
+    BoundarySettings,
     BoundarySettings1D,
     FDSolverConfig,
     FVSolverConfig,
     PositivityConfig,
     SimulationConfig,
     SimulationParams,
+    SnapshotSettings,
 )
 
 # astronomix functions
@@ -53,6 +63,7 @@ from astronomix import (
     time_integration,
 )
 from astronomix._modules import _post_step_updates, _source_time_step_limits
+
 # the module (the package re-exports the function under the same name)
 time_integration_module = importlib.import_module("astronomix.time_stepping.time_integration")
 
@@ -67,62 +78,98 @@ def _state_checksum(state):
     return jnp.sum(weights * state**2)
 
 
-def _run(per_step_update, C_cfl=0.4, step_retry=False, t_end=0.02, fixed_timestep=False, num_timesteps=10):
+def _build(per_step_update=None, solver="fd", C_cfl=0.4, step_retry=False, t_start=0.0, t_end=0.02, **options):
     """
-    Run a 1D finite-difference problem on 128 cells with a per-step update callable.
+    Build a small problem: 1D finite differences on 128 cells, or a 3D VL2 blast on 12^3 cells (``solver="vl2"``).
 
-    At C_cfl 0.4 the problem is a Sod shock tube; at a larger CFL number it is the double rarefaction u = -+3.7
-    (positivity-preserving WENO), whose oversized steps the step retry repeats at half the step size.
+    In 1D at C_cfl 0.4 the problem is a Sod shock tube; at a larger CFL number it is the double rarefaction
+    u = -+3.7 (positivity-preserving WENO), whose oversized steps the step retry repeats at half the step size.
 
     Returns:
-        The final primitive state.
+        The primitive state, the finalized configuration, the parameters and the registered variables.
     """
-    oversized = C_cfl > 1.0
-    config = SimulationConfig(
-        dimensionality=1,
-        num_cells=NUM_CELLS,
-        backend_config=BackendConfig(backend=NATIVE_JAX),
-        boundary_settings=BoundarySettings1D(OPEN_BOUNDARY, OPEN_BOUNDARY),
-        solver_config=FDSolverConfig(weno_positivity_preserving=oversized),
-        positivity_config=PositivityConfig(step_retry=step_retry),
-        per_step_update=per_step_update,
-        fixed_timestep=fixed_timestep,
-        num_timesteps=num_timesteps,
-    )
-    params = SimulationParams(t_end=t_end, gamma=1.4, C_cfl=C_cfl)
-    registered_variables = get_registered_variables(config)
-    x = (jnp.arange(NUM_CELLS) + 0.5) / NUM_CELLS
-    if oversized:
-        density = jnp.ones_like(x)
-        velocity = jnp.where(x < 0.5, -3.7, 3.7)
-        pressure = jnp.full_like(x, 0.4)
+    if solver == "fd":
+        oversized = C_cfl > 1.0
+        config = SimulationConfig(
+            dimensionality=1,
+            num_cells=NUM_CELLS,
+            backend_config=BackendConfig(backend=NATIVE_JAX),
+            boundary_settings=BoundarySettings1D(OPEN_BOUNDARY, OPEN_BOUNDARY),
+            solver_config=FDSolverConfig(weno_positivity_preserving=oversized),
+            positivity_config=PositivityConfig(step_retry=step_retry),
+            per_step_update=per_step_update,
+            **options,
+        )
+        gamma = 1.4
+        registered_variables = get_registered_variables(config)
+        x = (jnp.arange(NUM_CELLS) + 0.5) / NUM_CELLS
+        if oversized:
+            fields = dict(
+                density=jnp.ones_like(x),
+                velocity_x=jnp.where(x < 0.5, -3.7, 3.7),
+                gas_pressure=jnp.full_like(x, 0.4),
+            )
+        else:
+            fields = dict(
+                density=jnp.where(x < 0.5, 1.0, 0.125),
+                velocity_x=jnp.zeros_like(x),
+                gas_pressure=jnp.where(x < 0.5, 1.0, 0.1),
+            )
     else:
-        density = jnp.where(x < 0.5, 1.0, 0.125)
-        velocity = jnp.zeros_like(x)
-        pressure = jnp.where(x < 0.5, 1.0, 0.1)
-    state = construct_primitive_state(
-        config=config,
-        registered_variables=registered_variables,
-        density=density,
-        velocity_x=velocity,
-        gas_pressure=pressure,
-    )
+        num_cells = 12
+        open_axis = BoundarySettings1D(OPEN_BOUNDARY, OPEN_BOUNDARY)
+        config = SimulationConfig(
+            dimensionality=3,
+            num_cells=num_cells,
+            solver_mode=FINITE_VOLUME,
+            solver_config=FVSolverConfig(time_integrator=VL2),
+            backend_config=BackendConfig(backend=NATIVE_JAX),
+            boundary_settings=BoundarySettings(open_axis, open_axis, open_axis),
+            positivity_config=PositivityConfig(step_retry=step_retry),
+            per_step_update=per_step_update,
+            **options,
+        )
+        gamma = 5.0 / 3.0
+        registered_variables = get_registered_variables(config)
+        centres = (jnp.arange(num_cells) + 0.5) / num_cells - 0.5
+        x, y, z = jnp.meshgrid(centres, centres, centres, indexing="ij")
+        radius = jnp.sqrt(x**2 + y**2 + z**2)
+        fields = dict(
+            density=1.0 + 0.2 * jnp.exp(-(radius / 0.2) ** 2),
+            velocity_x=0.1 * jnp.sin(2.0 * jnp.pi * y),
+            velocity_y=jnp.zeros_like(x),
+            velocity_z=jnp.zeros_like(x),
+            gas_pressure=jnp.where(radius < 0.2, 10.0, 0.1),
+        )
+    params = SimulationParams(t_start=t_start, t_end=t_end, gamma=gamma, C_cfl=C_cfl)
+    state = construct_primitive_state(config=config, registered_variables=registered_variables, **fields)
     config = finalize_config(config, state.shape)
-    return np.asarray(time_integration(state, config, params, registered_variables))
+    return state, config, params, registered_variables
+
+
+def _run(per_step_update, **options):
+    """Run :func:`_build`'s problem with ``time_integration`` and return the final state."""
+    state, config, params, registered_variables = _build(per_step_update, **options)
+    final = np.asarray(time_integration(state, config, params, registered_variables))
+    jax.effects_barrier()
+    return final
 
 
 def _start_time_probe(records):
     """A ``config.per_step_update`` that records (step_start_time, dt, current_time, checksum of its input state,
-    whether ``step_start_time + dt == current_time`` in the traced precision) and leaves the state unchanged.
+    whether ``step_start_time + dt == current_time`` in the traced precision, ``params.dt_max``) and leaves the state
+    unchanged."""
 
-    The exact relation is evaluated inside the trace: the values that reach the host can be rounded to float32
-    (seen with ``jax.enable_x64`` as a context manager, as the test configuration uses it, on upstream as well), so
-    on the host only the same value compares exactly with itself.
-    """
-
-    def record(step_start_time, dt, current_time, checksum, end_is_start_plus_dt):
+    def record(step_start_time, dt, current_time, checksum, end_is_start_plus_dt, dt_max):
         records.append(
-            (float(step_start_time), float(dt), float(current_time), float(checksum), bool(end_is_start_plus_dt))
+            (
+                float(step_start_time),
+                float(dt),
+                float(current_time),
+                float(checksum),
+                bool(end_is_start_plus_dt),
+                float(dt_max),
+            )
         )
 
     def per_step_update(primitive_state, dt, current_time, config, params, helper_data, registered_variables):
@@ -133,6 +180,7 @@ def _start_time_probe(records):
             current_time,
             _state_checksum(primitive_state),
             params.step_start_time + dt == current_time,
+            jnp.asarray(params.dt_max, primitive_state.dtype),
             ordered=True,
         )
         return primitive_state
@@ -140,38 +188,98 @@ def _start_time_probe(records):
     return per_step_update
 
 
-def _assert_start_times(records, t_end):
+def _assert_start_times(records, t_start, t_end):
     """Every attempt's start time plus its dt is its end time; each step starts where the previous accepted one
-    ended (a retried attempt starts where the attempt it repeats started, at half its dt)."""
-    assert records[0][0] == 0.0
+    ended (a retried attempt starts where the attempt it repeats started, at half its dt). Returns the number of
+    retried attempts."""
+    assert records
+    assert records[0][0] == pytest.approx(t_start, rel=1e-6, abs=0.0)
     num_retries = 0
-    for (start, dt, end, _, _), (next_start, next_dt, _, _, _) in zip(records, records[1:]):
-        if next_start == start:
+    for record, next_record in zip(records, records[1:]):
+        if next_record[0] == record[0]:
             # a retry of the same step at half the step size
             num_retries += 1
-            assert next_dt == pytest.approx(0.5 * dt, rel=1e-6)
+            assert next_record[1] == pytest.approx(0.5 * record[1], rel=1e-6)
         else:
-            assert next_start == pytest.approx(end, rel=1e-6)
-    for _, _, _, _, end_is_start_plus_dt in records:
-        assert end_is_start_plus_dt
+            assert next_record[0] == pytest.approx(record[2], rel=1e-6)
+    for record in records:
+        assert record[4]
     assert records[-1][2] == pytest.approx(t_end, rel=1e-6)
     return num_retries
 
 
-def test_step_start_time_is_the_loop_time():
-    """``params.step_start_time`` is the start of the step in every per-step update of an adaptive run."""
+@pytest.fixture
+def evolve_records(monkeypatch):
+    """Wrap both evolves in the time-integration module; each call records (step_start_time, dt, dt_max)."""
     records = []
-    _run(_start_time_probe(records))
-    assert len(records) >= 4
-    assert _assert_start_times(records, 0.02) == 0
+
+    def record(step_start_time, dt, dt_max):
+        records.append((float(step_start_time), float(dt), float(dt_max)))
+
+    def wrap(evolve):
+        def recording_evolve(state, dt, gamma, config, params, *rest):
+            jax.debug.callback(
+                record, params.step_start_time, dt, jnp.asarray(params.dt_max, state.dtype), ordered=True
+            )
+            return evolve(state, dt, gamma, config, params, *rest)
+
+        return recording_evolve
+
+    monkeypatch.setattr(time_integration_module, "_evolve_state_fd", wrap(time_integration_module._evolve_state_fd))
+    monkeypatch.setattr(time_integration_module, "_evolve_state_fv", wrap(time_integration_module._evolve_state_fv))
+    return records
 
 
-def test_step_start_time_kept_in_a_retried_step():
-    """A step that the retry repeats at half the step size keeps its start time."""
+@pytest.fixture
+def estimator_records(monkeypatch):
+    """Wrap the finite-difference hydro estimator; each call records params.step_start_time."""
     records = []
-    final = _run(_start_time_probe(records), C_cfl=2.5, step_retry=True)
+    estimator = time_integration_module._cfl_time_step_fd_hydro
+
+    def recording_estimator(primitive_state, grid_spacing, dt_max, gamma, config, params, *rest):
+        jax.debug.callback(lambda start: records.append(float(start)), params.step_start_time, ordered=True)
+        return estimator(primitive_state, grid_spacing, dt_max, gamma, config, params, *rest)
+
+    monkeypatch.setattr(time_integration_module, "_cfl_time_step_fd_hydro", recording_estimator)
+    return records
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        dict(),
+        dict(t_start=0.3, t_end=0.32),
+        dict(C_cfl=2.5, step_retry=True),
+        dict(fixed_timestep=True, num_timesteps=8),
+    ],
+    ids=["adaptive", "t_start", "step_retry", "fixed_step"],
+)
+def test_step_start_time_is_the_loop_time(case, evolve_records, estimator_records):
+    """``params.step_start_time`` is the start of the step in the estimator, in every per-step update and in every
+    evolve, also in the attempts of a retried step."""
+    records = []
+    final = _run(_start_time_probe(records), **case)
     assert np.all(np.isfinite(final))
-    assert _assert_start_times(records, 0.02) >= 1
+    num_retries = _assert_start_times(records, case.get("t_start", 0.0), case.get("t_end", 0.02))
+    if case.get("step_retry"):
+        assert num_retries >= 1
+    else:
+        assert num_retries == 0
+    # the evolve of every attempt sees the same start time and dt as the per-step update before it
+    assert [(start, dt) for start, dt, _ in evolve_records] == [(record[0], record[1]) for record in records]
+    # the estimator (once per step, not per attempt) sees the start of each step
+    if case.get("fixed_timestep"):
+        assert estimator_records == []
+    else:
+        assert estimator_records == list(dict.fromkeys(record[0] for record in records))
+
+
+def test_step_start_time_in_the_vl2_evolve(evolve_records):
+    """The finite-volume (VL2) evolve sees the start of the step too."""
+    records = []
+    _run(_start_time_probe(records), solver="vl2")
+    assert _assert_start_times(records, 0.0, 0.02) == 0
+    assert [(start, dt) for start, dt, _ in evolve_records] == [(record[0], record[1]) for record in records]
 
 
 @pytest.mark.parametrize(
@@ -209,8 +317,9 @@ def test_skeleton_bodies_are_identities():
 
 
 def test_post_step_updates_after_the_evolve_at_mid_step(monkeypatch):
-    """With the gate on, ``post_step_updates`` gets the evolved state of every attempt with its dt and the time at
-    the middle of the step, and its result is the state the next step starts from."""
+    """With the gate on, ``post_step_updates`` gets the evolved state of every attempt with its dt, the time at the
+    middle of the step and the start of the step in ``params.step_start_time``, and its result is the state the next
+    step starts from."""
     post_records = []
 
     def record(dt, mid_step_time, step_start_time, checksum_in, checksum_out, is_mid_step):
@@ -252,7 +361,7 @@ def test_post_step_updates_after_the_evolve_at_mid_step(monkeypatch):
         # one post-step update per attempt, with the attempt's dt, at its mid-step time
         assert len(post_records) == len(pre_records)
         for pre_record, post_record in zip(pre_records, post_records):
-            start, dt, _, checksum_before, _ = pre_record
+            start, dt, _, checksum_before, _, _ = pre_record
             post_dt, mid_step_time, post_start, checksum_in, _, is_mid_step = post_record
             assert post_dt == dt
             assert post_start == start
@@ -273,16 +382,16 @@ def test_post_step_updates_after_the_evolve_at_mid_step(monkeypatch):
 
 
 def test_source_time_step_limit_applied_with_the_start_time(monkeypatch):
-    """With the gate on, the limit caps the adaptive step and is evaluated with the start-of-step time; with a fixed
-    time step it is not evaluated."""
+    """With the gate on, the limit caps the adaptive step and is evaluated with the start-of-step time, as its
+    argument and in ``params.step_start_time``; with a fixed time step it is not evaluated."""
     limit_records = []
     limit = 1.0e-3
 
-    def record(time):
-        limit_records.append(float(time))
+    def record(time, time_in_params):
+        limit_records.append((float(time), bool(time_in_params)))
 
     def recording_limit(primitive_state, time, config, params, helper_data, registered_variables):
-        jax.debug.callback(record, time, ordered=True)
+        jax.debug.callback(record, time, params.step_start_time == time, ordered=True)
         return jnp.asarray(limit, primitive_state.dtype)
 
     monkeypatch.setattr(time_integration_module, "has_source_time_step_limit", lambda config: True)
@@ -290,7 +399,8 @@ def test_source_time_step_limit_applied_with_the_start_time(monkeypatch):
 
     pre_records = []
     _run(_start_time_probe(pre_records), t_end=0.0045)
-    assert [record[0] for record in pre_records] == limit_records
+    assert [record[0] for record in pre_records] == [time for time, _ in limit_records]
+    assert all(time_in_params for _, time_in_params in limit_records)
     dts = [record[1] for record in pre_records]
     assert len(dts) == 5
     assert dts[:-1] == pytest.approx([limit] * 4, rel=1e-6)
@@ -301,3 +411,89 @@ def test_source_time_step_limit_applied_with_the_start_time(monkeypatch):
     _run(_start_time_probe(pre_records), t_end=0.01, fixed_timestep=True, num_timesteps=4)
     assert limit_records == []
     assert [record[1] for record in pre_records] == pytest.approx([0.0025] * 4, rel=1e-6)
+
+
+def test_the_step_runs_with_the_prepared_params(monkeypatch, evolve_records):
+    """``prepare_step_params`` gets the padded state shape; the estimator, the per-step updates and the evolve run
+    with the parameters it returns, the snapshot diagnostics with the original ones."""
+    marker = 12345.0  # a dt_max no other code sets; large, so that the estimator's clamp to it does nothing
+    traced = {"prepare_calls": [], "estimator_dt_max": [], "snapshot_params": []}
+    prepare_step_params = time_integration_module.prepare_step_params
+    estimator = time_integration_module._cfl_time_step_fd_hydro
+    record_snapshot = time_integration_module.record_snapshot
+
+    def marking_prepare(params, config, helper_data, registered_variables, state_shape):
+        traced["prepare_calls"].append(state_shape)
+        traced["original_params"] = params
+        prepared = prepare_step_params(params, config, helper_data, registered_variables, state_shape)
+        traced["marked_dt_max"] = jnp.asarray(marker)
+        return prepared._replace(dt_max=traced["marked_dt_max"])
+
+    def tracing_estimator(primitive_state, grid_spacing, dt_max, gamma, config, params, *rest):
+        traced["estimator_dt_max"].append(dt_max)
+        return estimator(primitive_state, grid_spacing, dt_max, gamma, config, params, *rest)
+
+    def tracing_record_snapshot(store, idx, time, state, helper_data, params, config, registered_variables):
+        traced["snapshot_params"].append(params)
+        return record_snapshot(store, idx, time, state, helper_data, params, config, registered_variables)
+
+    monkeypatch.setattr(time_integration_module, "prepare_step_params", marking_prepare)
+    monkeypatch.setattr(time_integration_module, "_cfl_time_step_fd_hydro", tracing_estimator)
+    monkeypatch.setattr(time_integration_module, "record_snapshot", tracing_record_snapshot)
+
+    pre_records = []
+    state, config, params, registered_variables = _build(
+        _start_time_probe(pre_records),
+        return_snapshots=True,
+        num_snapshots=2,
+        snapshot_settings=SnapshotSettings(return_states=True),
+    )
+    params = params._replace(dt_max=1.0)
+    snapshots = time_integration(state, config, params, registered_variables)
+    jax.effects_barrier()
+
+    assert traced["prepare_calls"] == [(3, NUM_CELLS + 2 * config.num_ghost_cells)]
+    # the step: estimator (at trace time), per-step updates and evolves (at run time) see the marked dt_max
+    assert traced["estimator_dt_max"]
+    assert all(dt_max is traced["marked_dt_max"] for dt_max in traced["estimator_dt_max"])
+    assert pre_records and all(record[5] == marker for record in pre_records)
+    assert evolve_records and all(dt_max == marker for _, _, dt_max in evolve_records)
+    # the snapshot recorder keeps the original params (with the snapshot clamp of dt_max)
+    assert traced["snapshot_params"]
+    for snapshot_params in traced["snapshot_params"]:
+        assert snapshot_params is traced["original_params"]
+        assert snapshot_params.dt_max is not traced["marked_dt_max"]
+    assert np.all(np.isfinite(np.asarray(snapshots.states)))
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        dict(),
+        dict(C_cfl=2.5, step_retry=True),
+        dict(fixed_timestep=True, num_timesteps=4),
+        dict(differentiation_mode=BACKWARDS, num_checkpoints=4),
+    ],
+    ids=["adaptive_while", "step_retry", "fixed_step", "checkpointed"],
+)
+def test_chemistry_clock_passes_through_the_loop(case):
+    """A non-None ``LoopState.chemistry_clock`` comes back unchanged from ``_integrate_core``."""
+    state, config, params, registered_variables = _build(t_end=0.005, **case)
+    padded_state = time_integration_module._prepare_padded_state(
+        time_integration_module._seed_internal_energy(state, params, registered_variables),
+        config,
+        params,
+        registered_variables,
+    )
+    loop_state = time_integration_module.LoopState(padded_state, None, jnp.asarray(0.25))
+
+    @jax.jit
+    def run(loop_state, params):
+        return time_integration_module._integrate_core(
+            config, params, registered_variables, None, None, loop_state, state.shape
+        )
+
+    _, final_loop_state, _, num_iterations = run(loop_state, params)
+    assert int(num_iterations) > 0
+    assert float(final_loop_state.chemistry_clock) == 0.25
+    assert np.all(np.isfinite(np.asarray(final_loop_state.primitive_state)))

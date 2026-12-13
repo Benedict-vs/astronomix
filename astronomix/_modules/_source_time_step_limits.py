@@ -60,7 +60,8 @@ def source_time_step_limit(
         primitive_state: The (padded) primitive state at the start of the step.
         time: The time at the start of the step.
         config: The simulation configuration.
-        params: The simulation parameters of the step.
+        params: The simulation parameters of the step (``step_start_time`` is
+            the time at the start of the step, the same as ``time``).
         helper_data: The (padded) helper data.
         registered_variables: The registered variables.
 
