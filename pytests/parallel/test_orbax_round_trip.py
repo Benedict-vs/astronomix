@@ -6,8 +6,9 @@ of the directory and into the directory itself, ends bit for bit where the unint
 checkpoints equal the saved ones and keep their per-device shards (see ``_orbax_round_trip.py``). Here on the four
 CPU devices of one process (float32, periodic, 16^3 in the default suite; float64, open, 32^3 marked ``slow``); the
 second test, also ``slow``, runs the same checks on two processes with one CPU device each
-(``run_orbax_round_trip_2proc.sh``, gloo collectives). Both also run with ``donate_state`` and a snapshot callable
-(port, ``port/PORT_SPEC.md`` D8 F19; the float32 single-process variant in the default suite).
+(``run_orbax_round_trip_2proc.sh``, gloo collectives), in float64 and in float32. Both also run with
+``donate_state`` and a snapshot callable (port, ``port/PORT_SPEC.md`` D8 F19; the float32 single-process variant in
+the default suite).
 """
 
 # general
@@ -59,8 +60,18 @@ def test_restart_from_the_middle_checkpoint_is_bit_identical(
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("port_options", [[], ["--donate", "--callback"]], ids=["plain", "donate-callback"])
-def test_two_processes(tmp_path, port_options):
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["--dp", "--open"],
+        ["--dp", "--open", "--donate", "--callback"],
+        # float32: the parameters reach the replicated device_put as float32 arrays from Python floats, the case the
+        # jnp.asarray of the parameter placement is for (a raw float64 scalar fails the cross-process check)
+        ["--open", "--donate", "--callback"],
+    ],
+    ids=["float64-open", "float64-open-donate-callback", "float32-open-donate-callback"],
+)
+def test_two_processes(tmp_path, options):
     environment = dict(os.environ)
     # the processes import the astronomix of this checkout, like this process
     environment["PYTHONPATH"] = os.pathsep.join(
@@ -69,8 +80,7 @@ def test_two_processes(tmp_path, port_options):
     environment["PYTHON"] = sys.executable
     environment.setdefault("TIMEOUT", "300")
     result = subprocess.run(
-        ["bash", str(HERE / "run_orbax_round_trip_2proc.sh"), str(tmp_path / "round_trip"), "--dp", "--open"]
-        + port_options,
+        ["bash", str(HERE / "run_orbax_round_trip_2proc.sh"), str(tmp_path / "round_trip")] + options,
         env=environment,
         capture_output=True,
         text=True,

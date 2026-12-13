@@ -111,6 +111,7 @@ from astronomix.data_classes.simulation_helper_data import (
 )
 from astronomix._geometry.boundaries import _boundary_handler
 from astronomix._pallas_helpers import pallas_mesh_context
+from astronomix._pallas_helpers import _backend_is_pallas  # fork: see _pallas_context_options
 from astronomix._finite_difference._interface_fluxes._riemann_flux_pallas import _riemann_flux_pallas_supported
 
 # progress bar
@@ -267,6 +268,24 @@ def _raise_with_time_integration_hint(error: Exception, config: SimulationConfig
         print("\n".join(["", *hints, ""]))
 
     raise error
+
+
+def _pallas_context_options(config: SimulationConfig) -> dict:
+    """
+    fork: the extra keywords of ``pallas_mesh_context`` for this run
+    (PORT_SPEC D8, F4).
+
+    With the Pallas backend the multi-axis sharded roll is switched on: the
+    directional sweeps are kernels there, and the rolls that remain (gravity
+    stencil and similar) act on arrays laid out like the state, where an
+    exchange of ``|shift|`` planes replaces the whole-block exchange GSPMD
+    produces for a split over several mesh axes (see the docstring of
+    ``pallas_mesh_context``). Other backends pass no keyword, so the call is
+    upstream's (and a caller that patched in its own default keeps it).
+    """
+    if _backend_is_pallas(config):
+        return {"multi_axis_roll": True}
+    return {}
 
 
 def time_integration(
@@ -461,6 +480,7 @@ def time_integration(
                 pallas_mesh,
                 pallas_spec,
                 config.backend_config.halo_exchange,
+                **_pallas_context_options(config),  # fork: multi-axis roll with Pallas
             ):
                 compiled_step = time_integration_jit.lower(
                     primitive_state,
@@ -503,6 +523,7 @@ def time_integration(
                     pallas_mesh,
                     pallas_spec,
                     config.backend_config.halo_exchange,
+                    **_pallas_context_options(config),  # fork: multi-axis roll with Pallas
                 ):
                     time_integration_jit.lower(
                         primitive_state,
@@ -521,6 +542,7 @@ def time_integration(
                 pallas_mesh,
                 pallas_spec,
                 config.backend_config.halo_exchange,
+                **_pallas_context_options(config),  # fork: multi-axis roll with Pallas
             ):
                 final_state = time_integration_jit(
                     primitive_state,
@@ -1412,6 +1434,7 @@ def _time_integration_to_disk(
             pallas_mesh,
             pallas_spec,
             config.backend_config.halo_exchange,
+            **_pallas_context_options(config),  # fork: multi-axis roll with Pallas
         ):
             _frame_jit(time, frame_state, frame_params)
         # The host callbacks run asynchronously: wait for them before the
@@ -1451,6 +1474,7 @@ def _time_integration_to_disk(
                 pallas_mesh,
                 pallas_spec,
                 config.backend_config.halo_exchange,
+                **_pallas_context_options(config),  # fork: multi-axis roll with Pallas
             ):
                 t_final, primitive_state, driving_state, num_iterations = run_segment_jit(
                     primitive_state,

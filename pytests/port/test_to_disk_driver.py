@@ -4,7 +4,10 @@ The disk-checkpointing driver (``snapshot_storage_mode=TO_DISK``) of the port (`
 * With ``activate_snapshot_callback`` the user callable is called with the padded state at ``t_start`` (cold start
   only) and at every segment end, each time after that segment's checkpoint has been written: ``num_snapshots + 1``
   calls on a cold start, ``num_snapshots`` on a restart, at the snapshot times. The interior of each state it gets
-  equals the checkpoint of that time, its ghost cells are those the next segment starts from.
+  equals the checkpoint of that time (with the dual energy the frame's ``g`` row is seeded again as ``p / (gamma -
+  1)``, as the next segment does on entry, and can differ from the checkpointed ``g`` by rounding; every other row is
+  identical), its ghost cells are those the next segment starts from. A cold start into a directory that already
+  holds checkpoints continues their step numbering and emits no frame at ``t_start``.
 * With ``donate_state`` every segment donates its input state: the run gives the same result bit for bit, and the
   caller's input array is consumed.
 
@@ -41,6 +44,7 @@ from astronomix import (
 from astronomix import (
     BackendConfig,
     BoundarySettings,
+    FDSolverConfig,
     BoundarySettings1D,
     SimulationConfig,
     SimulationParams,
@@ -66,10 +70,11 @@ TIMES = [T_END * k / NUM_SEGMENTS for k in range(NUM_SEGMENTS + 1)]
 SPLITS = [False, pytest.param(True, marks=pytest.mark.devices(4))]
 
 
-def _setup(directory, donate_state=False, callback=False):
+def _setup(directory, donate_state=False, callback=False, dual_energy=False):
     """Configuration, parameters, registered variables and the initial state of a smooth 3D flow."""
     boundary = BoundarySettings1D(OPEN_BOUNDARY, OPEN_BOUNDARY)
     config = SimulationConfig(
+        solver_config=FDSolverConfig(dual_energy=dual_energy),
         solver_mode=FINITE_DIFFERENCE,
         backend_config=BackendConfig(backend=NATIVE_JAX),
         dimensionality=3,
@@ -129,9 +134,11 @@ class _FrameRecorder:
         jax.debug.callback(self._record, time, state)
 
 
-def _run(directory, donate_state=False, sharding=None, recorder=None):
+def _run(directory, donate_state=False, sharding=None, recorder=None, dual_energy=False):
     """A cold-start run into ``directory``; returns the final state, the configuration and the parameters."""
-    config, params, registered_variables, state = _setup(directory, donate_state, callback=recorder is not None)
+    config, params, registered_variables, state = _setup(
+        directory, donate_state, callback=recorder is not None, dual_energy=dual_energy
+    )
     if sharding is not None:
         state = jax.device_put(state, sharding)
     final = time_integration(state, config, params, registered_variables, snapshot_callable=recorder,
@@ -233,3 +240,42 @@ def test_frames_are_jitted(tmp_path):
     config, params, registered_variables, state = _setup(tmp_path / "A", callback=True)
     time_integration(state, config, params, registered_variables, snapshot_callable=callable_)
     assert seen and all(seen)
+
+
+def test_cold_start_into_a_directory_with_checkpoints(tmp_path):
+    """A second cold start into the same directory numbers its checkpoints after the existing ones (5 .. 8) and,
+    since ``latest_step`` is not 0, emits no frame at ``t_start``; its frames and checkpoints repeat the first run's."""
+    directory = tmp_path / "A"
+    first = _FrameRecorder(directory)
+    _run(directory, recorder=first)
+    second = _FrameRecorder(directory)
+    _run(directory, recorder=second)
+
+    assert [time for time, _, _ in second.frames] == TIMES[1:]
+    assert [steps for _, _, steps in second.frames] == [
+        list(range(1, NUM_SEGMENTS + k + 1)) for k in range(1, NUM_SEGMENTS + 1)
+    ]
+    for (_, frame, _), (_, first_frame, _) in zip(second.frames, first.frames[1:]):
+        np.testing.assert_array_equal(frame, first_frame)
+    for step in range(1, NUM_SEGMENTS + 1):
+        np.testing.assert_array_equal(
+            np.asarray(load_loop_checkpoint(directory, NUM_SEGMENTS + step).primitive_state),
+            np.asarray(load_loop_checkpoint(directory, step).primitive_state),
+        )
+
+
+def test_frames_with_the_dual_energy(tmp_path):
+    """With the dual energy the frame's ``g`` row is ``p / (gamma - 1)`` of the checkpoint, seeded again as the next
+    segment does on entry: equal to the checkpointed ``g`` to rounding; every other row is the checkpoint's."""
+    directory = tmp_path / "A"
+    recorder = _FrameRecorder(directory)
+    _, _, config, _, registered_variables = _run(directory, recorder=recorder, dual_energy=True)
+    assert registered_variables.internal_energy_active
+    g = registered_variables.internal_energy_index
+    others = [index for index in range(registered_variables.num_vars) if index != g]
+    assert len(recorder.frames) == NUM_SEGMENTS + 1
+    for step in range(1, NUM_SEGMENTS + 1):
+        interior = np.asarray(_unpad(jnp.asarray(recorder.frames[step][1]), config))
+        checkpoint = np.asarray(load_loop_checkpoint(directory, step).primitive_state)
+        np.testing.assert_array_equal(interior[others], checkpoint[others])
+        np.testing.assert_allclose(interior[g], checkpoint[g], rtol=1e-5, atol=0)

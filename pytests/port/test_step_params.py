@@ -6,8 +6,13 @@ The parameters of the time step (``port/PORT_SPEC.md``, decisions D3 and D8, fea
   gate is on the potential leaf only: a 1-D ``(6,)`` array in another field stays replicated, also in a 1D run. The
   same placement reaches the run through ``time_integration`` and every ``TO_DISK`` segment.
 * ``prepare_step_params``: with an external potential on a ghost-cell grid the step gets the potential padded once,
-  before the time loop, split like the state; nothing is padded inside the loop any more, and the results are bit for
-  bit those of padding in every stage (finite differences and VL2, open boundaries, one device and four).
+  before the time loop, split like the state; nothing is padded inside the loop any more. On one device the results
+  are bit for bit those of padding in every stage (finite differences and VL2, open boundaries); on four devices
+  both agree with the one-device run to rounding. The compiled four-device program moves only thin slabs of the
+  potential and of the state between devices (no all-gather, no all-to-all).
+* With the Pallas backend ``time_integration`` enters its Pallas mesh context with the multi-axis sharded roll
+  switched on (off for the native backend); a Pallas-interpret run with an external potential on a 2 x 2 split
+  equals the one-device run to rounding.
 
     JAX_PLATFORMS=cpu python -m pytest pytests/port/test_step_params.py
 """
@@ -15,6 +20,7 @@ The parameters of the time step (``port/PORT_SPEC.md``, decisions D3 and D8, fea
 # general
 import functools
 import importlib
+import re
 
 # testing
 import pytest
@@ -34,6 +40,7 @@ from astronomix import (
     FINITE_VOLUME,
     NATIVE_JAX,
     OPEN_BOUNDARY,
+    PALLAS,
     TO_DISK,
 )
 from astronomix.option_classes.simulation_config import VL2
@@ -56,6 +63,8 @@ from astronomix import (
     get_registered_variables,
     time_integration,
 )
+from astronomix import _pallas_helpers
+from astronomix._pallas_helpers import pallas_mesh_context
 from astronomix.data_classes.simulation_helper_data import _helper_data_requirements, get_helper_data
 from astronomix.time_stepping._step_params import _place_params_on_mesh, prepare_step_params
 
@@ -84,7 +93,7 @@ def _gravity_problem(solver, **options):
     else:
         scheme = dict(solver_mode=FINITE_VOLUME, solver_config=FVSolverConfig(time_integrator=VL2))
     boundary = BoundarySettings1D(OPEN_BOUNDARY, OPEN_BOUNDARY)
-    config = SimulationConfig(
+    settings = dict(
         dimensionality=3,
         box_size=1.0,
         num_cells=NUM_CELLS,
@@ -93,8 +102,8 @@ def _gravity_problem(solver, **options):
         gravity_config=GravityConfig(external_potential=True),
         progress_bar=False,
         **scheme,
-        **options,
     )
+    config = SimulationConfig(**{**settings, **options})
     registered_variables = get_registered_variables(config)
     centres = (jnp.arange(NUM_CELLS) + 0.5) / NUM_CELLS
     x, y, z = jnp.meshgrid(centres, centres, centres, indexing="ij")
@@ -308,13 +317,27 @@ def _final_states(solver, shardings):
 
 @pytest.mark.devices(4)
 @pytest.mark.parametrize("solver", ["fd", "vl2"])
-def test_padding_once_gives_the_same_run(monkeypatch, fresh_traces, solver):
-    """Padding once gives bit for bit the run that pads in every stage: on one device, and on four devices for the
-    finite differences.
+def _largest_relative_difference(result, reference):
+    """The largest difference of a variable, in units of that variable's largest magnitude, over the variables."""
+    return max(
+        np.max(np.abs(result[index] - reference[index])) / np.max(np.abs(reference[index]))
+        for index in range(reference.shape[0])
+    )
 
-    For VL2 on the 2 x 2 split, the run that pads in every stage differs from the one-device run in the last bit of
-    float32 in a few cells (XLA partitions the pad of the split potential in every stage and rounds a few cells of
-    the stage differently). Padding once gives on four devices exactly the one-device result there."""
+
+#: Tolerance of a four-device run against the one-device run, relative to the largest magnitude of each variable.
+#: Measured (jax 0.10.1, CPU, float32): finite differences 3.9e-7 of the largest value (the split program rounds 15000
+#: of 20480 values differently, padded once or in every stage alike); VL2 padded in every stage 8e-8 (3251 values, up
+#: to 10 ulp), padded once 0 here. Both depend on XLA's code generation, hence the margin.
+FOUR_DEVICE_TOLERANCE = 1e-5
+
+
+@pytest.mark.devices(4)
+@pytest.mark.parametrize("solver", ["fd", "vl2"])
+def test_padding_once_gives_the_same_run(monkeypatch, fresh_traces, solver):
+    """Padding once gives bit for bit the one-device run that pads in every stage (the same program up to where the
+    potential is padded, and the pad only moves values). On four devices the partitioned programs round differently
+    from one device: both variants are compared with the one-device run to rounding."""
     shardings = [None, _sharding()]
     prepared_one, prepared_four = _final_states(solver, shardings)
     jax.clear_caches()
@@ -322,8 +345,100 @@ def test_padding_once_gives_the_same_run(monkeypatch, fresh_traces, solver):
     per_stage_one, per_stage_four = _final_states(solver, shardings)
 
     np.testing.assert_array_equal(prepared_one, per_stage_one)
-    if solver == "fd":
-        np.testing.assert_array_equal(prepared_four, per_stage_four)
-    else:
-        np.testing.assert_array_equal(prepared_four, prepared_one)
-        np.testing.assert_allclose(prepared_four, per_stage_four, rtol=1e-6, atol=0)
+    for four in (prepared_four, per_stage_four):
+        assert _largest_relative_difference(four, prepared_one) <= FOUR_DEVICE_TOLERANCE
+
+
+# -------------------------------------------------------------
+# ============ collectives of the four-device program ===========
+# -------------------------------------------------------------
+
+_COLLECTIVE = re.compile(
+    r"= (\S+) (all-to-all|all-reduce|collective-permute|all-gather|reduce-scatter)(?:-start)?\("
+)
+
+
+def _collectives(hlo_text):
+    """(kind, shape) of every collective in a compiled HLO module."""
+    return [
+        (kind, tuple(int(n) for n in re.match(r"\w+\[([\d,]*)\]", shape).group(1).split(",") if n))
+        for shape, kind in _COLLECTIVE.findall(hlo_text)
+    ]
+
+
+@pytest.mark.devices(4)
+def test_split_program_moves_no_whole_block_of_the_potential():
+    """
+    The compiled program of a finite-difference run with open boundaries and an external potential on a 2 x 2 split
+    holds no all-gather or all-to-all, and every collective is a slab at most ``num_ghost_cells`` thick along one
+    spatial axis (halos, edge cells of the open fill, the one pad of the potential). Before the masked open fills
+    the pad of the split potential all-gathered it along the split axes.
+    """
+    config, params, registered_variables, state = _gravity_problem("fd", fixed_timestep=True, num_timesteps=2)
+    sharding = _sharding()
+    params = _place_params_on_mesh(params, sharding, config)
+    helper_data = get_helper_data(config, sharding, padded=True, requirements=_helper_data_requirements(config))
+    integration = jax.jit(
+        time_integration_module._time_integration,
+        static_argnames=["config", "registered_variables", "snapshot_callable"],
+    )
+    with sharding.mesh, pallas_mesh_context(sharding.mesh, sharding.spec, config.backend_config.halo_exchange):
+        hlo_text = integration.lower(
+            jax.device_put(state, sharding), config, params, registered_variables, helper_data, None
+        ).compile().as_text()
+
+    collectives = _collectives(hlo_text)
+    assert collectives, "the split axes need the halos of the neighbours"
+    assert [c for c in collectives if c[0] in ("all-gather", "all-to-all")] == []
+    # spatial extents: drop the variable axis of state-shaped (4-D) arrays
+    thick = [(kind, shape) for kind, shape in collectives
+             if min(shape[1:] if len(shape) == 4 else shape) > config.num_ghost_cells]
+    assert thick == []
+
+
+# -------------------------------------------------------------
+# =========== the multi-axis roll with the Pallas backend ========
+# -------------------------------------------------------------
+
+
+@pytest.mark.devices(4)
+@pytest.mark.parametrize("backend", [PALLAS, NATIVE_JAX], ids=["pallas-interpret", "native"])
+def test_multi_axis_roll_with_the_pallas_backend(monkeypatch, backend):
+    """``time_integration`` switches the multi-axis sharded roll on for the Pallas backend only (the flag of the
+    context, read at trace time from a per-step update, and the rolls that take the plane exchange); the split
+    Pallas-interpret run with an external potential equals the one-device run to rounding."""
+    flags = []
+
+    def probe(primitive_state, dt, current_time, config, params, helper_data, registered_variables):
+        flags.append(_pallas_helpers._pallas_multi_axis_roll_ctx.get())
+        return primitive_state
+
+    multi_axis_rolls = []
+    roll_any_axis = _pallas_helpers._sharded_roll_any_axis
+
+    def counting_roll(*args, **kwargs):
+        rolled = roll_any_axis(*args, **kwargs)
+        multi_axis_rolls.append(rolled is not None)
+        return rolled
+
+    monkeypatch.setattr(_pallas_helpers, "_sharded_roll_any_axis", counting_roll)
+    config, params, registered_variables, state = _gravity_problem(
+        "fd",
+        backend_config=BackendConfig(backend=backend, pallas_interpret=backend == PALLAS),
+        fixed_timestep=True,
+        num_timesteps=2,
+        per_step_update=probe,
+    )
+    params = params._replace(t_end=0.004)
+    one_device = np.asarray(time_integration(state, config, params, registered_variables))
+    flags.clear()
+    sharding = _sharding()
+    four_devices = np.asarray(
+        time_integration(jax.device_put(state, sharding), config, params, registered_variables, sharding=sharding)
+    )
+
+    pallas = backend == PALLAS
+    assert flags and all(flag is pallas for flag in flags)
+    assert (sum(multi_axis_rolls) > 0) is pallas
+    assert np.any(one_device != np.asarray(state))
+    assert _largest_relative_difference(four_devices, one_device) <= FOUR_DEVICE_TOLERANCE
