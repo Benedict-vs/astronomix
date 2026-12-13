@@ -10,6 +10,7 @@ available options see the simulation configuration and the simulation parameters
 """
 
 # general
+import gc  # fork: released after each TO_DISK save (PORT_SPEC D8, F19)
 import warnings
 from contextlib import nullcontext
 from timeit import default_timer as timer
@@ -85,7 +86,10 @@ from astronomix._modules._source_time_step_limits import (
     has_source_time_step_limit,
     source_time_step_limit,
 )
-from astronomix.time_stepping._step_params import prepare_step_params
+from astronomix.time_stepping._step_params import (
+    _place_params_on_mesh,
+    prepare_step_params,
+)
 from astronomix._modules._turbulence_driving import (
     advance_turbulence_driving,
     init_turbulence_driving,
@@ -301,6 +305,9 @@ def time_integration(
             To avoid moving large amounts of data to the host, only pass
             the necessary data to the function in the jax.debug.callback call,
             e.g. only the slice or summary statistics you need.
+            fork: with ``snapshot_storage_mode == TO_DISK`` it is called at
+            ``t_start`` (not on a restart) and after each segment's checkpoint
+            (PORT_SPEC D8, F19).
         sharding: The sharding to use for the padded helper data. If None,
                   no sharding is applied.
         restart_state: An optional :class:`LoopState` providing the state of
@@ -360,17 +367,9 @@ def time_integration(
     # '_addressable_device_assignment'`` at dispatch time. Promote every
     # leaf of ``params`` onto a fully-replicated NamedSharding on the
     # supplied mesh so pjit always sees a concrete sharding.
-    if sharding is not None:
-        replicated = jax.NamedSharding(sharding.mesh, PartitionSpec())
-        # jnp.asarray first: a cross-host replicated device_put asserts that
-        # every process passed the same value, but it gathers each host's
-        # value at the canonical fp32 and compares it to the raw fp64 Python
-        # scalar (e.g. gamma = 5/3), failing on dtype alone.  Presenting an
-        # fp32 array from every host keeps the assertion honest.
-        params = jax.tree.map(
-            lambda leaf: jax.device_put(jnp.asarray(leaf), replicated),
-            params,
-        )
+    # fork: except a populated external potential, which is split like the
+    # state instead of replicated (PORT_SPEC D8, F7; see _place_params_on_mesh).
+    params = _place_params_on_mesh(params, sharding, config)
 
     # Disk-checkpointing mode is driven on the host: it runs JIT'd segments
     # between snapshot times and streams each segment's loop carry to disk via
@@ -1322,6 +1321,11 @@ def _time_integration_to_disk(
 
     Returns the final (unpadded) primitive state, like the no-snapshot path of
     :func:`_time_integration`; the per-snapshot data lives on disk.
+
+    fork (PORT_SPEC D8, F19): with ``config.donate_state`` each segment donates
+    its input state. With ``config.activate_snapshot_callback`` the user
+    callable gets the padded state at ``t_start`` (cold start only) and at every
+    segment end, after that segment's checkpoint is saved.
     """
     # local import keeps the (optional) orbax dependency out of the import path
     # for runs that never touch disk checkpointing.
@@ -1355,9 +1359,15 @@ def _time_integration_to_disk(
     n = config.num_snapshots
     times = [t0 + (t1 - t0) * k / n for k in range(n + 1)]
 
+    # fork: with donate_state the segment donates its input state, so no
+    # segment keeps its input carry alive next to the solver workspace (one
+    # state buffer per device at peak). The checkpoint is written from the
+    # segment's output, synchronously, before the next segment donates it
+    # (PORT_SPEC D8, F19).
     run_segment_jit = jax.jit(
         _run_segment,
         static_argnames=["config", "registered_variables"],
+        donate_argnames=["primitive_state"] if config.donate_state else [],
         compiler_options=_compiler_options(config, state, params),
     )
 
@@ -1375,6 +1385,48 @@ def _time_integration_to_disk(
     # (fresh directory -> starts at step 1).
     start_step = latest_step(config.snapshot_storage_path) or 0
 
+    # fork: the user snapshot callable at the segment ends (PORT_SPEC D8,
+    # F19). The segment ends lie on the snapshot grid, so between segments the
+    # carry is padded again (the ghost cells are a function of the interior,
+    # this is the padded state the next segment starts from) and handed to
+    # the callable, as the ON_DEVICE loop does at its snapshot times.
+    emit_frames = config.activate_snapshot_callback and snapshot_callable is not None
+
+    # Jitted, never eager: an eager jax.debug.callback inside the callable
+    # would device_put its operands to the host, which fails with several
+    # processes, where the state spans the devices of other processes and is
+    # not fully addressable. Under jit XLA moves the operands itself, as in
+    # the ON_DEVICE loop.
+    @jax.jit
+    def _frame_jit(time, frame_state, frame_params):
+        padded = _prepare_padded_state(
+            _seed_internal_energy(frame_state, frame_params, registered_variables),
+            config,
+            frame_params,
+            registered_variables,
+        )
+        snapshot_callable(time, padded, registered_variables)
+
+    def _emit_frame(time, frame_state, frame_params):
+        with mesh_ctx, pallas_mesh_context(
+            pallas_mesh,
+            pallas_spec,
+            config.backend_config.halo_exchange,
+        ):
+            _frame_jit(time, frame_state, frame_params)
+        # The host callbacks run asynchronously: wait for them before the
+        # next segment donates the state they read.
+        jax.effects_barrier()
+
+    # The frame at t_start on a cold start only: a resumed run's predecessor
+    # has emitted it.
+    if emit_frames and restart_state is None and start_step == 0:
+        _emit_frame(
+            jnp.asarray(times[0], jnp.result_type(primitive_state)),
+            primitive_state,
+            params,
+        )
+
     cumulative_iterations = 0
     with loop_checkpointer(config.snapshot_storage_path) as checkpointer:
         for i in range(n):
@@ -1388,16 +1440,12 @@ def _time_integration_to_disk(
                 primitive_state = jax.device_put(primitive_state, sharding)
 
             segment_params = params._replace(t_start=times[i], t_end=times[i + 1])
-            # Keep every params leaf on a concrete (replicated) sharding so pjit
-            # dispatch on a multi-device mesh sees a sharding for the freshly
-            # set t_start / t_end scalars too (see the note in time_integration).
-            if replicated is not None:
-                # jnp.asarray first, for the same cross-host fp32-vs-fp64
-                # comparison reason as in time_integration's params promotion.
-                segment_params = jax.tree.map(
-                    lambda leaf: jax.device_put(jnp.asarray(leaf), replicated),
-                    segment_params,
-                )
+            # Keep every params leaf on a concrete sharding so pjit dispatch on
+            # a multi-device mesh sees a sharding for the freshly set t_start /
+            # t_end scalars too (see the note in time_integration).
+            # fork: through the same helper as time_integration, so the
+            # external potential stays split like the state (PORT_SPEC D8, F7).
+            segment_params = _place_params_on_mesh(segment_params, sharding, config)
 
             with mesh_ctx, pallas_mesh_context(
                 pallas_mesh,
@@ -1420,21 +1468,33 @@ def _time_integration_to_disk(
             # abstract-mesh sharding, which trips Orbax's shard-transfer path;
             # device_put onto the explicit NamedSharding makes it concrete (and
             # is a no-op data-movement-wise when already so placed).
-            store_state = primitive_state
-            store_driving_state = driving_state
+            # fork: the carry itself is rebound (no second name for it), so the
+            # donation of the next segment's input leaves no reference to a
+            # donated buffer behind (PORT_SPEC D8, F19).
             if sharding is not None:
-                store_state = jax.device_put(primitive_state, sharding)
+                primitive_state = jax.device_put(primitive_state, sharding)
                 # The driving state (modes, not grid) stays replicated.
                 if driving_state is not None:
-                    store_driving_state = jax.device_put(driving_state, replicated)
+                    driving_state = jax.device_put(driving_state, replicated)
 
             save_loop_checkpoint(
                 checkpointer,
                 step=start_step + i + 1,
                 time=t_final,
-                primitive_state=store_state,
-                driving_state=store_driving_state,
+                primitive_state=primitive_state,
+                driving_state=driving_state,
                 num_iterations=cumulative_iterations,
             )
+
+            # fork: the frame of this segment end, after its checkpoint is
+            # saved (PORT_SPEC D8, F19).
+            if emit_frames:
+                _emit_frame(t_final, primitive_state, segment_params)
+
+            # fork: release Orbax's staging references to device buffers now;
+            # the synchronous save leaves them to Python's garbage collector,
+            # which otherwise frees them several segments late, a multiple of
+            # the state in peak device memory (PORT_SPEC D8, F19).
+            gc.collect()
 
     return primitive_state

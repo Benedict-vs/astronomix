@@ -15,6 +15,11 @@ time; the iteration count restarts at 0 per call); ``latest_step`` gives the sam
 state lands on the requested sharding with every device holding the slice of its index. Lines starting with INFO
 report without judging (restoring without a sharding, the files of a checkpoint).
 
+Options of the port (``port/PORT_SPEC.md``, D8 F19): ``--donate`` runs (a), (b), (c) with ``donate_state`` (the input
+states are consumed); ``--callback`` with a snapshot callable (a checksum of the padded state through
+``jax.debug.callback``): (a) gets 5 frames at the snapshot times, (b) and (c) one per segment, with the checksums of
+(a) at the same times.
+
 Single process (four CPU devices)::
 
     JAX_PLATFORMS=cpu python pytests/parallel/_orbax_round_trip.py --workdir /some/fresh/dir [--dp] [--open]
@@ -42,6 +47,8 @@ def parse_arguments(argv=None):
     parser.add_argument("--open", action="store_true", help="open boundaries (ghost cells; default periodic)")
     parser.add_argument("--cells", type=int, default=32, help="cells per side (default 32)")
     parser.add_argument("--t-end", type=float, default=0.125, help="end time; keep it dyadic (default 1/8)")
+    parser.add_argument("--donate", action="store_true", help="run with donate_state")
+    parser.add_argument("--callback", action="store_true", help="run with a snapshot callable")
     parser.add_argument("--try-unsharded-restore", action="store_true",
                         help="with several processes, also try load_loop_checkpoint(..., sharding=None) "
                              "(raises a ValueError on every process)")
@@ -165,10 +172,26 @@ def setup(checkpoint_directory, cells, open_boundaries, sharding):
     return config, registered_variables, initial_state
 
 
-def round_trip(workdir, cells=32, open_boundaries=False, t_end=0.125, sharding=None, try_unsharded_restore=False):
+def frame_recorder(frames):
+    """A snapshot callable that appends ``(time, checksum of the padded state)`` to ``frames`` on the host."""
+    import jax.numpy as jnp
+
+    def record(time, checksum):
+        frames.append((float(time), float(checksum)))
+
+    def snapshot_callable(time, state, registered_variables):
+        weights = 1.0 + jax.lax.broadcasted_iota(state.dtype, state.shape, 1) / state.shape[1]
+        jax.debug.callback(record, time, jnp.sum(weights * state**2))
+
+    return snapshot_callable
+
+
+def round_trip(workdir, cells=32, open_boundaries=False, t_end=0.125, sharding=None, try_unsharded_restore=False,
+               donate_state=False, callback=False):
     """
     Run (a), (b), (c) of the module docstring in ``workdir`` (fresh or empty) and return the checks as a list of
-    ``(name, passed, detail)``; ``passed`` is ``None`` for an INFO line. Call it on every process.
+    ``(name, passed, detail)``; ``passed`` is ``None`` for an INFO line. Call it on every process. ``donate_state``
+    and ``callback``: see the module docstring.
     """
     from astronomix import SimulationParams, restart_from_latest_checkpoint, time_integration
     from astronomix._snapshotting._orbax_storage import latest_step, load_loop_checkpoint
@@ -205,11 +228,17 @@ def round_trip(workdir, cells=32, open_boundaries=False, t_end=0.125, sharding=N
         check(name, a.dtype == b.dtype and a.shape == b.shape and np.array_equal(a, b), first_difference(a, b))
 
     config, registered_variables, initial_state = setup(directory_a, cells, open_boundaries, sharding)
+    config = config._replace(donate_state=donate_state, activate_snapshot_callback=callback)
     params = SimulationParams(t_end=t_end, C_cfl=0.8)
     dtype = initial_state.dtype
+    frames = {"a": [], "b": [], "c": []}
+    snapshot_times = [t_end * step / NUM_SEGMENTS for step in range(NUM_SEGMENTS + 1)]
 
     # (a) the uninterrupted run
-    final_a = time_integration(initial_state, config, params, registered_variables, sharding=sharding)
+    final_a = time_integration(initial_state, config, params, registered_variables, sharding=sharding,
+                               snapshot_callable=frame_recorder(frames["a"]))
+    if donate_state:
+        check("(a) input state consumed (donate_state)", initial_state.is_deleted())
     final_a_host = gather(final_a)
     check("(a) run finite", np.all(np.isfinite(final_a_host)), f"dtype {final_a_host.dtype}")
     check(
@@ -282,7 +311,9 @@ def round_trip(workdir, cells=32, open_boundaries=False, t_end=0.125, sharding=N
     check("restart time of B", float(params_b.t_start) == times[RESTART_STEP - 1], f"t_start {float(params_b.t_start)}")
     config_b = config._replace(snapshot_storage_path=str(directory_b), num_snapshots=NUM_SEGMENTS - RESTART_STEP)
     final_b = time_integration(state_b, config_b, params_b, registered_variables, sharding=sharding,
-                               restart_state=restart_b)
+                               restart_state=restart_b, snapshot_callable=frame_recorder(frames["b"]))
+    if donate_state:
+        check("(b) input state consumed (donate_state)", state_b.is_deleted())
     same("(b) final state == (a) final state", gather(final_b), final_a_host)
     check(
         "latest_step(B) == 4 after (b) on every process",
@@ -306,7 +337,9 @@ def round_trip(workdir, cells=32, open_boundaries=False, t_end=0.125, sharding=N
     )
     config_c = config._replace(num_snapshots=NUM_SEGMENTS - RESTART_STEP)
     final_c = time_integration(state_c, config_c, params_c, registered_variables, sharding=sharding,
-                               restart_state=restart_c)
+                               restart_state=restart_c, snapshot_callable=frame_recorder(frames["c"]))
+    if donate_state:
+        check("(c) input state consumed (donate_state)", state_c.is_deleted())
     same("(c) final state == (a) final state", gather(final_c), final_a_host)
     latest_a = gather_scalars(latest_step(directory_a))
     expected = NUM_SEGMENTS + NUM_SEGMENTS - RESTART_STEP
@@ -317,6 +350,19 @@ def round_trip(workdir, cells=32, open_boundaries=False, t_end=0.125, sharding=N
         same(f"A/{new_step} state == A/{old_step} state",
              gather(load_loop_checkpoint(directory_a, new_step, sharding=sharding).primitive_state),
              gather(saved[old_step].primitive_state))
+
+    if callback:
+        # the frames of this process; the processes that get callbacks get every frame
+        counts = gather_scalars(len(frames["a"]))
+        info("frames of (a) per process", f"{counts}")
+        if frames["a"] or jax.process_index() == 0:
+            check("(a) frames at t_start and after each segment",
+                  [time for time, _ in frames["a"]] == snapshot_times, f"{frames['a']}")
+            for run in ("b", "c"):
+                check(f"({run}) frames after each remaining segment",
+                      [time for time, _ in frames[run]] == snapshot_times[RESTART_STEP + 1:], f"{frames[run]}")
+                same(f"({run}) frame checksums == (a) frame checksums", [c for _, c in frames[run]],
+                     [c for _, c in frames["a"][RESTART_STEP + 1:]])
     barrier("round_trip_done")
     return checks
 
@@ -350,9 +396,11 @@ def main(arguments):
         f"{jax.process_count()} process(es), {jax.device_count()} devices; "
         f"{'float64' if arguments.dp else 'float32'}, {'open' if arguments.open else 'periodic'}, "
         f"{arguments.cells}^3, t_end {arguments.t_end}"
+        f"{', donate_state' if arguments.donate else ''}{', snapshot callable' if arguments.callback else ''}"
     )
     checks = round_trip(arguments.workdir, arguments.cells, arguments.open, arguments.t_end,
-                        try_unsharded_restore=arguments.try_unsharded_restore)
+                        try_unsharded_restore=arguments.try_unsharded_restore, donate_state=arguments.donate,
+                        callback=arguments.callback)
     passed = report(checks, header)
     if arguments.coordinator:
         jax.distributed.shutdown()

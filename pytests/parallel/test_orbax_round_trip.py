@@ -6,7 +6,8 @@ of the directory and into the directory itself, ends bit for bit where the unint
 checkpoints equal the saved ones and keep their per-device shards (see ``_orbax_round_trip.py``). Here on the four
 CPU devices of one process (float32, periodic, 16^3 in the default suite; float64, open, 32^3 marked ``slow``); the
 second test, also ``slow``, runs the same checks on two processes with one CPU device each
-(``run_orbax_round_trip_2proc.sh``, gloo collectives).
+(``run_orbax_round_trip_2proc.sh``, gloo collectives). Both also run with ``donate_state`` and a snapshot callable
+(port, ``port/PORT_SPEC.md`` D8 F19; the float32 single-process variant in the default suite).
 """
 
 # general
@@ -31,27 +32,35 @@ def failed_checks(checks):
 
 @pytest.mark.devices(4)
 @pytest.mark.parametrize(
-    "double_precision, open_boundaries, cells",
+    "double_precision, open_boundaries, cells, port_options",
     [
-        (False, False, 16),
-        pytest.param(True, True, 32, marks=pytest.mark.slow),
+        (False, False, 16, False),
+        # the frames' float64 checksums would reach the host rounded to float32 in some XLA worker threads under
+        # the jax.enable_x64 context (see pytests/port/test_step_hooks.py), so the callable runs in float32 here
+        (False, True, 16, True),
+        pytest.param(True, True, 32, False, marks=pytest.mark.slow),
     ],
-    ids=["float32-periodic-16", "float64-open-32"],
+    ids=["float32-periodic-16", "float32-open-16-donate-callback", "float64-open-32"],
 )
-def test_restart_from_the_middle_checkpoint_is_bit_identical(tmp_path, double_precision, open_boundaries, cells):
+def test_restart_from_the_middle_checkpoint_is_bit_identical(
+    tmp_path, double_precision, open_boundaries, cells, port_options
+):
     with jax.enable_x64(double_precision):
         checks = _orbax_round_trip.round_trip(
             tmp_path / "round_trip",
             cells=cells,
             open_boundaries=open_boundaries,
             sharding=_orbax_round_trip.state_sharding(jax.devices()[:4]),
+            donate_state=port_options,
+            callback=port_options,
         )
     assert len(checks) > 20
     assert not failed_checks(checks)
 
 
 @pytest.mark.slow
-def test_two_processes(tmp_path):
+@pytest.mark.parametrize("port_options", [[], ["--donate", "--callback"]], ids=["plain", "donate-callback"])
+def test_two_processes(tmp_path, port_options):
     environment = dict(os.environ)
     # the processes import the astronomix of this checkout, like this process
     environment["PYTHONPATH"] = os.pathsep.join(
@@ -60,7 +69,8 @@ def test_two_processes(tmp_path):
     environment["PYTHON"] = sys.executable
     environment.setdefault("TIMEOUT", "300")
     result = subprocess.run(
-        ["bash", str(HERE / "run_orbax_round_trip_2proc.sh"), str(tmp_path / "round_trip"), "--dp", "--open"],
+        ["bash", str(HERE / "run_orbax_round_trip_2proc.sh"), str(tmp_path / "round_trip"), "--dp", "--open"]
+        + port_options,
         env=environment,
         capture_output=True,
         text=True,
