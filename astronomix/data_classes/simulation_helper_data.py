@@ -554,6 +554,9 @@ def _build_sharded_helper_data(
     each process) computes only its own shard and no field ever exists whole
     on one device. The axes and the centres then equal the eager ones
     exactly; ``r`` may differ in the last bits (XLA fuses its arithmetic).
+    Under an outer ``jax.jit`` the "eager" axes are traced as well and the
+    whole build becomes part of the enclosing program (as upstream's build
+    does), so there it rounds like any jitted code.
 
     Otherwise every field is 1D or small: it is built eagerly and placed
     replicated on the mesh.
@@ -561,6 +564,10 @@ def _build_sharded_helper_data(
     replicated = NamedSharding(sharding.mesh, PartitionSpec())
 
     def _replicate(array):
+        # Under an outer jit the eagerly built fields are tracers: they have no
+        # host value, and the enclosing program places them.
+        if isinstance(array, jax.core.Tracer):
+            return array
         # Through the host: a replicated placement from host data works on a
         # multi-process mesh, where every process builds the same values.
         return jax.device_put(np.asarray(array), replicated)

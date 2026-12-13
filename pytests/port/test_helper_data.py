@@ -11,8 +11,13 @@ The helper data on the port (``port/PORT_SPEC.md`` D8, items F8 and F9; task C4c
   carries the sharding of the state's spatial axes (3D fields) or is replicated (1D axes).
 * With only ``r`` requested, the build forms no ``(X, Y, Z, 3)`` coordinate array: the lowered program has no such
   tensor and the compiled program needs no temporary buffer of a field's size.
+* ``r`` built alone equals ``r`` built from the meshgrid bit for bit and the analytic distance to the box centre on
+  the padded grid.
+* Inside an outer ``jax.jit`` (the helper data built while tracing) the sharded build works, keeps its shardings and
+  gives the eager values to rounding; so does ``time_integration`` with a sharding.
 * Upstream's stellar wind (the module that reads ``r`` and ``geometric_centers``) gives the final states stored by
-  ``make_golden_helper_data.py`` from the code before this task: bit for bit on one device, to rounding on the mesh.
+  ``make_golden_helper_data.py`` from the code before this task, plain and inside an outer ``jax.jit``: to rounding
+  everywhere, bit for bit for the cases that do not depend on the CPU thread count.
 
 The two-process build is tested in ``pytests/parallel/test_helper_data_two_processes.py``.
 
@@ -313,6 +318,106 @@ def test_sharded_build_of_small_fields_is_replicated_and_exact(config):
 
 
 @pytest.mark.devices(4)
+@pytest.mark.parametrize("double_precision", [False, True], ids=["float32", "float64"])
+@pytest.mark.parametrize("layout_name", ["1x4x1x1", "1x2x2x1"])
+@pytest.mark.parametrize("requirements_name", list(REQUIREMENT_SETS))
+def test_sharded_build_inside_an_outer_jit(requirements_name, layout_name, double_precision):
+    """``get_helper_data`` with a sharding, called while an outer ``jax.jit`` traces (as ``time_integration`` is
+    when a user jits it): the eagerly built 1D axes are tracers there and stay inside the program. The 3D fields keep
+    the state's spatial sharding. Traced, ``jnp.linspace`` and the arithmetic round differently from the eager calls
+    (upstream's build under a jit does the same; measured up to 4 ulp on the axes, 15 ulp on ``r`` near the box
+    centre), so the values are compared with the eager build to an absolute tolerance of 4 ulp of the largest
+    coordinate."""
+    requirements = REQUIREMENT_SETS[requirements_name]
+    layout, spec = LAYOUTS[layout_name]
+    sharding = _state_sharding(layout, spec)
+    with jax.enable_x64(double_precision):
+        eager = get_helper_data(GRID_CONFIG, padded=True, requirements=requirements)
+        traced = jax.jit(lambda: get_helper_data(GRID_CONFIG, sharding, padded=True, requirements=requirements))()
+    epsilon = np.finfo(np.float64 if double_precision else np.float32).eps
+    tolerance = 4 * epsilon * (2.0 + 2 * GRID_CONFIG.num_ghost_cells / 16)
+    spatial = _spatial_spec(spec)
+    for name, reference in eager._asdict().items():
+        built = getattr(traced, name)
+        if reference is None:
+            assert built is None, name
+            continue
+        assert built.shape == reference.shape, name
+        assert built.dtype == reference.dtype, name
+        np.testing.assert_allclose(np.asarray(built), np.asarray(reference), rtol=0.0, atol=tolerance, err_msg=name)
+        if name == "r":
+            expected = NamedSharding(sharding.mesh, PartitionSpec(*spatial))
+            assert built.sharding.is_equivalent_to(expected, built.ndim), built.sharding
+        elif name in ("geometric_centers", "volumetric_centers"):
+            expected = NamedSharding(sharding.mesh, PartitionSpec(*spatial, None))
+            assert built.sharding.is_equivalent_to(expected, built.ndim), (name, built.sharding)
+
+
+@pytest.mark.devices(4)
+def test_time_integration_with_a_sharding_inside_an_outer_jit():
+    """A default 3D run with a sharding, ``time_integration`` wrapped in ``jax.jit`` (upstream runs this): it works
+    and equals the plain call to rounding."""
+    from astronomix import (
+        NATIVE_JAX,
+        BackendConfig,
+        SimulationParams,
+        finalize_config,
+        get_registered_variables,
+        time_integration,
+    )
+
+    sharding = _state_sharding((1, 4, 1, 1), PartitionSpec(*AXES))
+    config = SimulationConfig(
+        dimensionality=3, num_cells=16, backend_config=BackendConfig(backend=NATIVE_JAX), progress_bar=False
+    )
+    registered_variables = get_registered_variables(config)
+    state = np.zeros((registered_variables.num_vars, 16, 16, 16), np.float32)
+    state[registered_variables.density_index] = 1.0 + 0.1 * np.sin(2 * np.pi * (np.arange(16) + 0.5) / 16)[:, None, None]
+    state[registered_variables.pressure_index] = 1.0
+    state = jax.device_put(state, sharding)
+    config = finalize_config(config, state.shape)
+    params = SimulationParams(t_end=0.01)
+
+    def integrate(state):
+        return time_integration(state, config, params, registered_variables, sharding=sharding)
+
+    plain = np.asarray(integrate(state))
+    traced = np.asarray(jax.jit(integrate)(state))
+    assert np.all(np.isfinite(traced))
+    np.testing.assert_allclose(traced, plain, rtol=1e-5, atol=1e-6)
+
+
+@pytest.mark.parametrize("double_precision", [False, True], ids=["float32", "float64"])
+@pytest.mark.parametrize("padded", [False, True], ids=["unpadded", "padded"])
+def test_r_alone_equals_meshgrid_r_and_the_distance_to_the_box_centre(padded, double_precision):
+    """``r`` built alone (from the 1D axes) equals ``r`` built with the centres (from the meshgrid) bit for bit, and
+    the analytic distance of the cell centres (ghost cells included) to the box centre to rounding."""
+    with jax.enable_x64(double_precision):
+        alone = np.asarray(get_helper_data(GRID_CONFIG, padded=padded, requirements=HelperDataRequirements(needs_r=True)).r)
+        with_centres = np.asarray(get_helper_data(GRID_CONFIG, padded=padded).r)
+    np.testing.assert_array_equal(alone, with_centres)
+
+    ngc = GRID_CONFIG.num_ghost_cells if padded else 0
+    spacing = 1.0 / 16
+    offsets = [
+        (np.arange(-ngc, cells + ngc) + 0.5) * spacing - length / 2
+        for cells, length in zip((16, 16, 32), (1.0, 1.0, 2.0))
+    ]
+    analytic = np.sqrt(
+        offsets[0][:, None, None] ** 2 + offsets[1][None, :, None] ** 2 + offsets[2][None, None, :] ** 2
+    )
+    assert alone.shape == analytic.shape == tuple(n + 2 * ngc for n in (16, 16, 32))
+    # The cell centres come from upstream's jnp.linspace, whose values are off by a few ulp of the largest
+    # coordinate (e.g. 0.96875006 for 0.96875 in float32, padded); near the box centre that is a relative error of
+    # ~1e-6 in r. So the tolerance is absolute, in units of the largest coordinate.
+    epsilon = np.finfo(np.float64 if double_precision else np.float32).eps
+    tolerance = 4 * epsilon * (2.0 + 2 * ngc * spacing)
+    # the smallest distance is half a cell diagonal of the eight central cells
+    np.testing.assert_allclose(alone.min(), np.sqrt(3) * spacing / 2, rtol=0.0, atol=tolerance)
+    np.testing.assert_allclose(alone, analytic, rtol=0.0, atol=tolerance)
+
+
+@pytest.mark.devices(4)
 @pytest.mark.parametrize("requirements_name", ["r only", "r and centres"])
 def test_r_alone_forms_no_coordinate_field(monkeypatch, requirements_name):
     """With only ``r`` requested, the jitted build has no ``(X, Y, Z, 3)`` tensor and no temporary buffer of a
@@ -357,16 +462,35 @@ def test_r_alone_forms_no_coordinate_field(monkeypatch, requirements_name):
 # ---------------------------------------------------------------------------------------------------------------
 
 
+#: The cases whose final state does not depend on the number of CPU threads XLA uses (checked under ``taskset -c``
+#: with 8, 16 and 32 cores): only these are compared bit for bit. ``open_one_device`` differs in 2 of 20480 values
+#: by 3.5e-18 between thread counts (the code before this task does the same).
+THREAD_COUNT_INDEPENDENT = {
+    "periodic_one_device",
+    "periodic_mesh_1x4x1x1",
+    "open_mesh_1x4x1x1",
+    "open_mesh_1x2x2x1",
+}
+
+WIND_RUNS = [(name, False) for name in WIND_CASES] + [
+    (name, True) for name, (_, layout) in WIND_CASES.items() if layout is not None
+]
+
+
 @pytest.mark.devices(4)
-@pytest.mark.parametrize("name", list(WIND_CASES))
-def test_stellar_wind_run_unchanged(name):
-    """The final state equals the one stored from the code before this task: bit for bit on one device (CPU), to
-    rounding (rtol 1e-12) on the mesh."""
+@pytest.mark.parametrize(
+    "name, outer_jit", WIND_RUNS, ids=[name + ("-outer_jit" if outer else "") for name, outer in WIND_RUNS]
+)
+def test_stellar_wind_run_unchanged(name, outer_jit):
+    """The final state equals the one stored from the code before this task (also with ``time_integration`` inside
+    an outer ``jax.jit``, where the helper data is built while tracing): to rounding (rtol 1e-12) everywhere, bit for
+    bit on the CPU for the cases that do not depend on the thread count."""
+    key = f"{name}/outer_jit" if outer_jit else name
     with np.load(GOLDEN_PATH) as golden:
-        reference = golden[name]
+        reference = golden[key]
     with jax.enable_x64(True):
-        final = run_case(name)
+        final = run_case(name, outer_jit=outer_jit)
     assert final.shape == reference.shape
     np.testing.assert_allclose(final, reference, rtol=1e-12, atol=1e-14)
-    if WIND_CASES[name][1] is None and jax.default_backend() == "cpu":
+    if name in THREAD_COUNT_INDEPENDENT and jax.default_backend() == "cpu":
         np.testing.assert_array_equal(final, reference)

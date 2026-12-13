@@ -58,8 +58,9 @@ def state_sharding(layout):
     return NamedSharding(mesh, PartitionSpec(*AXES))
 
 
-def run_case(name) -> np.ndarray:
-    """The final state of one case (64-bit floats expected from the caller)."""
+def run_case(name, outer_jit=False) -> np.ndarray:
+    """The final state of one case (64-bit floats expected from the caller); with ``outer_jit`` the call of
+    ``time_integration`` is wrapped in a ``jax.jit``, so the helper data is built while tracing."""
     open_boundaries, layout = CASES[name]
     kind = OPEN_BOUNDARY if open_boundaries else PERIODIC_BOUNDARY
     side = BoundarySettings1D(kind, kind)
@@ -87,5 +88,9 @@ def run_case(name) -> np.ndarray:
     if layout is not None:
         sharding = state_sharding(layout)
         state = jax.device_put(state, sharding)
-    final = time_integration(state, config, params, registered_variables, sharding=sharding)
-    return np.asarray(final)
+    def integrate(state):
+        return time_integration(state, config, params, registered_variables, sharding=sharding)
+
+    if outer_jit:
+        integrate = jax.jit(integrate)
+    return np.asarray(integrate(state))

@@ -1,13 +1,16 @@
 """
 The sharded helper-data build (``get_helper_data`` with a sharding, port task C4c) on several processes.
 
-Builds the padded helper data of a small 3D grid (all fields, and ``r`` alone) on a mesh of two devices, split along
-x and along z, in float32. Checks (one PASS/FAIL line each, process 0 prints): every process holds only the shards of
-its own devices; the fields gathered from all processes equal
+Builds the padded helper data of a small 3D grid (all fields; ``r``; the 1D axes; ``r`` and the axes) on a mesh of
+two devices, split along x and along z, in float32. Checks (one PASS/FAIL line each, process 0 prints): every process
+holds only the shards of its own devices; the fields gathered from all processes equal
 
 * the reference built in one process on the same mesh layout (``--reference``, written by
   ``test_helper_data_two_processes.py``), bit for bit;
-* the eager build (no sharding) of this process: bit for bit for the 1D axes and the centres, to 8 ulp for ``r``.
+* the eager build (no sharding) of this process: bit for bit for the 1D axes and the centres, to 8 ulp for ``r``;
+
+that every field lives on the whole mesh (not fully addressable on one process) with the expected sharding, and that
+one multi-process jit reads the helper data together with a sharded state and gives the eager result.
 
 One of N processes (one CPU device each, gloo collectives); see ``run_helper_data_2proc.sh``::
 
@@ -73,7 +76,49 @@ def grid_config():
 def requirement_sets():
     from astronomix.data_classes.simulation_helper_data import _ALL_FIELDS_REQUIRED, HelperDataRequirements
 
-    return {"all fields": _ALL_FIELDS_REQUIRED, "r only": HelperDataRequirements(needs_r=True)}
+    axes = dict(needs_cell_centers_x=True, needs_cell_centers_y=True, needs_cell_centers_z=True)
+    return {
+        "all fields": _ALL_FIELDS_REQUIRED,
+        "r only": HelperDataRequirements(needs_r=True),
+        "axes only": HelperDataRequirements(**axes),
+        "r + axes": HelperDataRequirements(needs_r=True, **axes),
+    }
+
+
+#: The fields split like the state (the others are replicated).
+SPATIAL_FIELDS = ("r", "geometric_centers", "volumetric_centers")
+
+
+def expected_sharding(name, ndim, sharding):
+    """The sharding a field must carry: the state's spatial entries for the 3D fields, replicated otherwise."""
+    spatial = tuple(sharding.spec[1:4])
+    if name not in SPATIAL_FIELDS:
+        return NamedSharding(sharding.mesh, PartitionSpec())
+    return NamedSharding(sharding.mesh, PartitionSpec(*spatial, *([None] * (ndim - 3))))
+
+
+#: The number of variables of the test state consumed together with the helper data.
+NUM_STATE_VARIABLES = 2
+
+
+def consume(state, helper_data):
+    """A program that reads every built field together with the state (shape (vars, X, Y, Z))."""
+    import jax.numpy as jnp
+
+    out = state
+    if helper_data.r is not None:
+        out = out * helper_data.r
+    if helper_data.cell_centers_x is not None:
+        out = (
+            out
+            + helper_data.cell_centers_x[None, :, None, None]
+            + helper_data.cell_centers_y[None, None, :, None]
+            + helper_data.cell_centers_z[None, None, None, :]
+        )
+    for centres in (helper_data.geometric_centers, helper_data.volumetric_centers):
+        if centres is not None:
+            out = out + jnp.sum(centres, axis=-1)
+    return out
 
 
 def state_sharding(layout, devices):
@@ -121,12 +166,29 @@ def checks_against(reference_path):
     for layout_name, layout in LAYOUTS.items():
         for requirements_name, requirements in requirement_sets().items():
             case = f"{layout_name}/{requirements_name}"
+            sharding = state_sharding(layout, devices)
             sharded = build(layout, requirements, devices)
             eager = get_helper_data(grid_config(), padded=True, requirements=requirements)
             for name, value in sharded._asdict().items():
                 if value is None:
                     check(f"{case}/{name} not built", getattr(eager, name) is None)
                     continue
+                # a field committed to one local device (or one process) could not be consumed by a
+                # multi-process jit; every field must live on the whole mesh
+                check(
+                    f"{case}/{name}: placed on the global mesh (not fully addressable)",
+                    jax.process_count() == 1 or not value.is_fully_addressable,
+                )
+                check(
+                    f"{case}/{name}: sharding",
+                    value.sharding.is_equivalent_to(expected_sharding(name, value.ndim, sharding), value.ndim),
+                    str(value.sharding),
+                )
+                if name in SPATIAL_FIELDS:
+                    check(
+                        f"{case}/{name}: each shard smaller than the field",
+                        all(shard.data.size < value.size for shard in value.addressable_shards),
+                    )
                 own_devices = {shard.device for shard in value.addressable_shards}
                 check(
                     f"{case}/{name}: shards only on this process's devices",
@@ -153,6 +215,27 @@ def checks_against(reference_path):
                     check(f"{key}: gathered vs eager", ulp <= MAX_ULP_R, f"{ulp} ulp")
                 else:
                     check(f"{key}: gathered equals eager", np.array_equal(gathered, expected))
+
+            # one multi-process jit that reads the helper data together with a sharded state
+            import jax.numpy as jnp
+
+            shape = (NUM_STATE_VARIABLES,) + sharded.r.shape if sharded.r is not None else None
+            if shape is None:
+                shape = (NUM_STATE_VARIABLES,) + tuple(
+                    axis.shape[0] for axis in (sharded.cell_centers_x, sharded.cell_centers_y, sharded.cell_centers_z)
+                )
+            state = jax.jit(lambda: jnp.ones(shape, jnp.float32), out_shardings=sharding)()
+            try:
+                result = jax.jit(consume, out_shardings=sharding)(state, sharded)
+                gathered = gather(result)
+                expected = np.asarray(consume(np.ones(shape, np.float32), eager))
+                check(
+                    f"{case}: consumed with a sharded state in one jit",
+                    np.allclose(gathered, expected, rtol=1e-6, atol=1e-6),
+                    f"max abs {float(np.max(np.abs(gathered - expected)))}",
+                )
+            except Exception as error:  # reported as a failed check
+                check(f"{case}: consumed with a sharded state in one jit", False, f"{type(error).__name__}: {error}")
     return checks
 
 
