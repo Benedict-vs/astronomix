@@ -31,8 +31,9 @@ Lead: session "upstream-port". Written 2026-12-13; v3 the same day after Benedic
 library. `cgols.py` sets it explicitly (the default is SSPRK54, one more register, out of memory at 512x512x1024).
 
 ### D2. Simulation time for in-stage sources
-New runtime field `SimulationParams.step_start_time` (default 0.0). `advance()` in `time_integration.py` passes
-`params._replace(step_start_time=time)` to the per-step updates and the evolve. Sources that need the time (CGOLS
+New runtime field `SimulationParams.step_start_time` (default 0.0). `_step` in `time_integration.py` sets it once at
+its top (`params = prepared_params._replace(step_start_time=time)`), so the estimators, the source time-step limit,
+the per-step updates, the evolve, the post-step updates and the end-of-step floor all see it. Sources that need the time (CGOLS
 wind schedule, FUV heating in in-stage cooling, `_density_added_by_sources`) read it from `params`. No time
 argument is threaded through the evolve functions or the 14 `explicit_sources` call sites. Every stage sees the
 start-of-step time, as in ours. A step retry keeps the same start time.
