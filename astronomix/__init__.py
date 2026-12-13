@@ -24,6 +24,7 @@ from astronomix.option_classes.simulation_config import (
     HLL,
     HLLC,
     HLLC_LM,
+    HLLC_EINFELDT,
     HLLD,
     OPEN_BOUNDARY,
     OPEN_BOUNDARY_DIODE,

@@ -143,6 +143,16 @@ AM_HLLC = 5
 #: LAX_FRIEDRICHS onto AthenaPK's HLLE, HLLC and LLF solvers); ``finalize_config``
 #: rejects it for the other finite-volume time integrators.
 HLLD = 6
+#: The HLLC solver of the VL2 scheme with the outer wave speeds of Einfeldt
+#: (1988) from the Roe average, ``S_L = min(v_L - c_L, v_roe - c_roe)`` and
+#: ``S_R = max(v_R + c_R, v_roe + c_roe)`` (Batten et al. 1997; the choice of
+#: Athena 4.2), in place of AthenaPK's pressure-based estimate (``HLLC``).
+#: The latter takes the middle pressure of the primitive-variable solver from
+#: the arithmetic means of the two densities and sound speeds; across a
+#: contact between hot tenuous and cold dense gas (radiative cooling) that
+#: pressure, and with it a wave speed and the contact pressure, can be wrong
+#: by orders of magnitude. Hydrodynamics with ``time_integrator=VL2`` only.
+HLLC_EINFELDT = 7
 
 # time integrators
 # currently only for finite volume
@@ -668,6 +678,21 @@ class SimulationConfig(NamedTuple):
     #: Lax-Friedrichs fluxes (repeated up to four times, exactly as
     #: AthenaPK's ``first_order_flux_correct``).
     first_order_flux_correction: bool = False
+
+    #: VL2 scheme with ``first_order_flux_correction`` only: correct the
+    #: corrector stage with the first-order fluxes of the step's initial state
+    #: ``W^n`` and the configured Riemann solver (the first-order flux
+    #: correction of Lemaster & Stone 2009 and Athena 4.2), so that a corrected
+    #: cell is advanced by a forward-Euler donor-cell step from ``U^n``, which
+    #: keeps density and pressure positive under the CFL condition. AthenaPK
+    #: (the default, ``False``) takes local Lax-Friedrichs fluxes of the
+    #: stage's own state ``W^{n+1/2}``, which applied to ``U^n`` do not: where
+    #: the half-step state of a cell differs strongly from its initial state
+    #: (a tenuous cell next to cold dense gas) the corrected update can still
+    #: leave a negative density. The predictor stage, whose fluxes are already
+    #: those first-order fluxes, is then not corrected. Native stages only
+    #: (the fused Pallas stage kernel does not implement it).
+    flux_correction_from_step_start: bool = False
 
     #: State floors, estimate clamps and the cold-crush flux blend (see
     #: PositivityConfig). Positivity of the finite-difference scheme itself
@@ -1543,7 +1568,12 @@ def finalize_config(config: SimulationConfig, state_shape) -> SimulationConfig:
         if config.mhd and config.riemann_solver not in (HLLD, HLL, LAX_FRIEDRICHS):
             print("Setting the HLLD Riemann solver for VL2 MHD.")
             config = config._replace(riemann_solver=HLLD)
-        if not config.mhd and config.riemann_solver not in (HLLC, HLL, LAX_FRIEDRICHS):
+        if not config.mhd and config.riemann_solver not in (
+            HLLC,
+            HLLC_EINFELDT,
+            HLL,
+            LAX_FRIEDRICHS,
+        ):
             print("Setting the HLLC Riemann solver for VL2 hydrodynamics.")
             config = config._replace(riemann_solver=HLLC)
         if config.riemann_solver == LAX_FRIEDRICHS and not config.first_order_fallback:
@@ -1596,6 +1626,11 @@ def finalize_config(config: SimulationConfig, state_shape) -> SimulationConfig:
         raise ValueError(
             "The HLLD Riemann solver is only available with the VL2 time "
             "integrator (time_integrator=VL2)."
+        )
+    elif config.solver_mode == FINITE_VOLUME and config.riemann_solver == HLLC_EINFELDT:
+        raise ValueError(
+            "The HLLC_EINFELDT Riemann solver is only available with the VL2 "
+            "time integrator (time_integrator=VL2)."
         )
 
     # Likewise PPM, which the classic finite-volume limiter dispatch does not
@@ -1774,6 +1809,8 @@ def riemann_solver_to_string(riemann_solver: int) -> str:
         return "AM HLLC"
     elif riemann_solver == HLLD:
         return "HLLD"
+    elif riemann_solver == HLLC_EINFELDT:
+        return "HLLC (Einfeldt wave speeds)"
 
 
 def limiter_to_string(limiter: int) -> str:

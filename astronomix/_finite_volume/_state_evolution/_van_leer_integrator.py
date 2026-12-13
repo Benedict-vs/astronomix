@@ -64,6 +64,7 @@ from astronomix.option_classes.simulation_config import (
     GHOST_CELLS,
     HLL,
     HLLC,
+    HLLC_EINFELDT,
     HLLD,
     LAX_FRIEDRICHS,
     POSITIVITY_HARD_FLOOR,
@@ -702,6 +703,8 @@ def _interface_flux_from_states(
     right = HydroFaceState(*right_values)
     if riemann_solver == HLLC:
         return hllc_hydro_flux(left, right, gamma)
+    if riemann_solver == HLLC_EINFELDT:
+        return hllc_hydro_flux(left, right, gamma, einfeldt_speeds=True)
     if riemann_solver == HLL:
         return hlle_hydro_flux(left, right, gamma)
     if riemann_solver == LAX_FRIEDRICHS:
@@ -900,16 +903,19 @@ def _first_order_fluxes(
     cleaning_speed,
     config: SimulationConfig,
     registered_variables: RegisteredVariables,
+    riemann_solver: int = LAX_FRIEDRICHS,
 ):
     """
-    The donor-cell local Lax-Friedrichs fluxes of every axis.
+    The donor-cell fluxes of every axis, by default the local Lax-Friedrichs
+    ones.
 
     Args:
-        stage_primitive_state: The primitive state the stage started from.
+        stage_primitive_state: The primitive state the fluxes are computed from.
         gamma: The adiabatic index.
         cleaning_speed: The GLM cleaning speed (MHD only).
         config: The simulation configuration.
         registered_variables: The registered variables.
+        riemann_solver: The Riemann solver of the fluxes.
 
     Returns:
         The interface fluxes per axis.
@@ -919,7 +925,7 @@ def _first_order_fluxes(
             stage_primitive_state,
             axis,
             reconstruction=DONOR_CELL,
-            riemann_solver=LAX_FRIEDRICHS,
+            riemann_solver=riemann_solver,
             gamma=gamma,
             cleaning_speed=cleaning_speed,
             config=config,
@@ -938,6 +944,7 @@ def _first_order_flux_correction(
     cleaning_speed,
     config: SimulationConfig,
     registered_variables: RegisteredVariables,
+    step_start_primitive_state=None,
 ):
     """
     The first-order flux correction (AthenaPK: ``first_order_flux_correct``):
@@ -947,6 +954,13 @@ def _first_order_flux_correction(
     neighbour's update, so the check is repeated (with the corrected fluxes)
     ``NUM_FLUX_CORRECTION_ATTEMPTS`` times; in the last attempt only density
     failures are corrected, pure pressure failures are left to the floors.
+
+    With ``step_start_primitive_state`` (``W^n``, see
+    ``config.flux_correction_from_step_start``) the replacement fluxes are the
+    donor-cell fluxes of that state with the configured Riemann solver, as in
+    Lemaster & Stone (2009): a corrected cell then takes the forward-Euler
+    first-order step from ``U^n``, which is positive under the CFL condition.
+    The LLF fluxes of the half-step state are not when applied to ``U^n``.
 
     Args:
         fluxes_per_axis: The stage's interface fluxes per axis.
@@ -958,17 +972,29 @@ def _first_order_flux_correction(
         cleaning_speed: The GLM cleaning speed (MHD only).
         config: The simulation configuration.
         registered_variables: The registered variables.
+        step_start_primitive_state: ``None`` (AthenaPK's correction), or the
+            step's initial primitive state ``W^n``.
 
     Returns:
         The corrected interface fluxes per axis.
     """
-    first_order_fluxes = _first_order_fluxes(
-        stage_primitive_state,
-        gamma,
-        cleaning_speed,
-        config,
-        registered_variables,
-    )
+    if step_start_primitive_state is None:
+        first_order_fluxes = _first_order_fluxes(
+            stage_primitive_state,
+            gamma,
+            cleaning_speed,
+            config,
+            registered_variables,
+        )
+    else:
+        first_order_fluxes = _first_order_fluxes(
+            step_start_primitive_state,
+            gamma,
+            cleaning_speed,
+            config,
+            registered_variables,
+            riemann_solver=config.riemann_solver,
+        )
     interior = _interior_mask(stage_primitive_state, config)
 
     correction_mask = jnp.zeros_like(interior)
@@ -1011,6 +1037,16 @@ def _uses_cell_centred_gravity(config: SimulationConfig) -> bool:
         config.gravity_config.gravity
         and config.gravity_config.self_gravity_version == SIMPLE_SOURCE
     )
+
+
+def _uses_step_start_flux_correction(config: SimulationConfig) -> bool:
+    """
+    Whether the first-order flux correction takes the fluxes of the step's
+    initial state (``config.flux_correction_from_step_start``). The fused
+    Pallas stage kernel only knows AthenaPK's correction, so the stages then
+    run natively.
+    """
+    return config.first_order_flux_correction and config.flux_correction_from_step_start
 
 
 def _uses_stage_sources(config: SimulationConfig) -> bool:
@@ -1189,6 +1225,8 @@ def _vl2_stage(
     registered_variables: RegisteredVariables,
     stage_potential=None,
     initial_potential=None,
+    flux_correction: bool = True,
+    step_start_primitive_state=None,
 ):
     """
     One VL2 stage (native JAX): ``U = U_base - beta dt L(W_stage)``, the
@@ -1211,6 +1249,11 @@ def _vl2_stage(
             only).
         initial_potential: The potential at the start of the step, ``t^n``
             (gravity with the time-centred energy source only).
+        flux_correction: Whether the stage applies the configured first-order
+            flux correction.
+        step_start_primitive_state: ``None``, or the step's initial state
+            ``W^n`` for the flux correction (see
+            ``_first_order_flux_correction``).
 
     Returns:
         The primitive state after the stage, and the potential of the stage's
@@ -1231,7 +1274,14 @@ def _vl2_stage(
         for axis in range(1, config.dimensionality + 1)
     ]
 
-    if config.first_order_flux_correction:
+    if config.first_order_flux_correction and flux_correction:
+        # The keyword only where it is used, so that AthenaPK's correction is
+        # called exactly as before (scripts wrap it, e.g. the FOFC census).
+        step_start_arguments = (
+            {}
+            if step_start_primitive_state is None
+            else {"step_start_primitive_state": step_start_primitive_state}
+        )
         fluxes_per_axis = _first_order_flux_correction(
             fluxes_per_axis,
             stage_primitive_state,
@@ -1241,6 +1291,7 @@ def _vl2_stage(
             cleaning_speed,
             config,
             registered_variables,
+            **step_start_arguments,
         )
 
     conserved_state = base_conserved_state - stage_time_step * _flux_divergence(
@@ -1556,8 +1607,14 @@ def _evolve_state_vl2(
 
     # Athena++'s gravity source needs every face's mass flux, which the fused
     # Pallas stage kernels never write out (they form the flux divergence in
-    # registers), so with that coupling the stages run natively.
-    if not _uses_athena_gravity(config) and _vl2_pallas_supported(primitive_state, config):
+    # registers), so with that coupling the stages run natively. So do they
+    # with the flux correction from the step's initial state, which the
+    # kernel does not implement.
+    if (
+        not _uses_athena_gravity(config)
+        and not _uses_step_start_flux_correction(config)
+        and _vl2_pallas_supported(primitive_state, config)
+    ):
 
         # --------------- ↓ Pallas stages ↓ ----------------
 
@@ -1642,6 +1699,9 @@ def _evolve_state_vl2(
         registered_variables=registered_variables,
         stage_potential=initial_potential,
         initial_potential=initial_potential,
+        # The predictor's fluxes are the first-order fluxes of W^n already:
+        # the correction from the step's initial state has nothing to replace.
+        flux_correction=not _uses_step_start_flux_correction(config),
     )
     half_step_primitive_state = add_stage_sources(
         half_step_primitive_state,
@@ -1680,6 +1740,9 @@ def _evolve_state_vl2(
         registered_variables=registered_variables,
         stage_potential=half_step_potential,
         initial_potential=initial_potential,
+        step_start_primitive_state=(
+            primitive_state if _uses_step_start_flux_correction(config) else None
+        ),
     )
     new_primitive_state = add_stage_sources(
         new_primitive_state,

@@ -334,6 +334,7 @@ from astronomix.option_classes.simulation_config import (
     FINITE_VOLUME,
     HLL,
     HLLC,
+    HLLC_EINFELDT,
     OPEN_BOUNDARY_DIODE,
     PALLAS,
     POSITIVITY_HARD_FLOOR,
@@ -1435,9 +1436,22 @@ CFL = float(os.environ.get("CGOLS_CFL", "0.9" if SOLVER == "fd" else "0.4"))
 # CGOLS_RIEMANN (fv only): hllc (default, AthenaPK's, keeps the contact sharp)
 # or hlle (VL2's HLL: diffuses contacts like the fd Lax-Friedrichs splitting).
 # The VL2 scheme accepts no other solver for hydro (LLF needs donor cell).
+# hllce is HLLC with Einfeldt's Roe-averaged wave speeds (HLLC_EINFELDT, the
+# choice of Athena 4.2) instead of AthenaPK's pressure-based estimate, which
+# fails at the contact between the hot wind and the radiatively cooled disk
+# (density contrast >= 1e4): use it for the radiative model B.
 RIEMANN = os.environ.get("CGOLS_RIEMANN", "hllc")
-if RIEMANN not in ("hllc", "hlle"):
-    raise ValueError(f"CGOLS_RIEMANN must be 'hllc' or 'hlle', got {RIEMANN!r}")
+if RIEMANN not in ("hllc", "hllce", "hlle"):
+    raise ValueError(f"CGOLS_RIEMANN must be 'hllc', 'hllce' or 'hlle', got {RIEMANN!r}")
+# CGOLS_FV_FOFC (fv only): the first-order flux correction. athenapk (default):
+# LLF fluxes of the stage's own state. stepstart: the first-order fluxes of
+# the step's initial state with the run's Riemann solver (Lemaster & Stone
+# 2009; SimulationConfig.flux_correction_from_step_start), which keeps a
+# corrected cell positive; needed for the radiative model B. Native VL2
+# stages (the Pallas stage kernel does not implement it yet).
+FV_FOFC = os.environ.get("CGOLS_FV_FOFC", "athenapk")
+if FV_FOFC not in ("athenapk", "stepstart"):
+    raise ValueError(f"CGOLS_FV_FOFC must be 'athenapk' or 'stepstart', got {FV_FOFC!r}")
 # CGOLS_IC_SEED (seed-scatter runs): multiply the t = 0 density and pressure by
 # the same factor 1 + CGOLS_IC_NOISE * N(0, 1) per cell (temperature unchanged),
 # seeded, so repeated runs differ only in a tiny perturbation and their spread
@@ -2442,13 +2456,16 @@ def _solver_config_kwargs():
     fv_kwargs = dict(
         solver_mode=FINITE_VOLUME,
         time_integrator=VL2,
-        riemann_solver=HLLC if RIEMANN == "hllc" else HLL,
+        riemann_solver={"hllc": HLLC, "hllce": HLLC_EINFELDT, "hlle": HLL}[RIEMANN],
         first_order_flux_correction=True,
         positivity_config=PositivityConfig(
             per_step_mode=POSITIVITY_HARD_FLOOR,
             step_retry=STEP_RETRY and not BENCH_STEPS,
         ),
     )
+    # Only set when selected, so that the default config stays byte-identical.
+    if FV_FOFC == "stepstart":
+        fv_kwargs["flux_correction_from_step_start"] = True
     # Only set for ppm, so that the plm config stays byte-identical.
     if FV_RECON == "ppm":
         fv_kwargs["limiter"] = PPM

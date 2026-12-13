@@ -1169,15 +1169,88 @@ def _hydro_flux_minus_speed_times_state(
     )
 
 
-def hllc_hydro_flux(left: HydroFaceState, right: HydroFaceState, gamma) -> HydroFlux:
+def _roe_velocity_and_sound_speed(left: HydroFaceState, right: HydroFaceState, gamma):
     """
-    The HLLC flux for adiabatic hydrodynamics with PVRS wave-speed estimates
-    (Toro 10.5.2), as AthenaPK's ``hydro_hllc.hpp``.
+    The Roe-averaged normal velocity and sound speed of two hydrodynamic
+    states (the averages of ``hlle_hydro_flux``).
 
     Args:
         left: The primitive state left of the interface.
         right: The primitive state right of the interface.
         gamma: The adiabatic index.
+
+    Returns:
+        The Roe-averaged normal velocity and the Roe-averaged sound speed.
+    """
+    gamma_minus_one = gamma - 1.0
+    inverse_gamma_minus_one = 1.0 / gamma_minus_one
+
+    sqrt_density_left = jnp.sqrt(left.density)
+    sqrt_density_right = jnp.sqrt(right.density)
+    inverse_sum_sqrt_density = 1.0 / (sqrt_density_left + sqrt_density_right)
+
+    roe_velocity_normal = (
+        sqrt_density_left * left.velocity_normal + sqrt_density_right * right.velocity_normal
+    ) * inverse_sum_sqrt_density
+    roe_velocity_transverse_1 = (
+        sqrt_density_left * left.velocity_transverse_1
+        + sqrt_density_right * right.velocity_transverse_1
+    ) * inverse_sum_sqrt_density
+    roe_velocity_transverse_2 = (
+        sqrt_density_left * left.velocity_transverse_2
+        + sqrt_density_right * right.velocity_transverse_2
+    ) * inverse_sum_sqrt_density
+
+    # Roe (1981): average the enthalpy H = (E + p) / rho rather than E or p.
+    energy_left = _hydro_energy(left, inverse_gamma_minus_one)
+    energy_right = _hydro_energy(right, inverse_gamma_minus_one)
+    roe_enthalpy = (
+        (energy_left + left.pressure) / sqrt_density_left
+        + (energy_right + right.pressure) / sqrt_density_right
+    ) * inverse_sum_sqrt_density
+
+    enthalpy_term = roe_enthalpy - 0.5 * (
+        _square(roe_velocity_normal)
+        + _square(roe_velocity_transverse_1)
+        + _square(roe_velocity_transverse_2)
+    )
+    # The double where keeps the square root and its derivatives finite where
+    # the enthalpy term is negative (see ``hlle_hydro_flux``).
+    roe_sound_speed = jnp.where(
+        enthalpy_term < 0.0,
+        0.0,
+        jnp.sqrt(gamma_minus_one * jnp.where(enthalpy_term < 0.0, 0.0, enthalpy_term)),
+    )
+    return roe_velocity_normal, roe_sound_speed
+
+
+def hllc_hydro_flux(
+    left: HydroFaceState,
+    right: HydroFaceState,
+    gamma,
+    einfeldt_speeds: bool = False,
+) -> HydroFlux:
+    """
+    The HLLC flux for adiabatic hydrodynamics with PVRS wave-speed estimates
+    (Toro 10.5.2), as AthenaPK's ``hydro_hllc.hpp``, or with the Roe-averaged
+    wave speeds of Einfeldt (1988) (``einfeldt_speeds``, the ``HLLC_EINFELDT``
+    solver).
+
+    The PVRS estimate takes the middle pressure from the arithmetic means of
+    the two densities and of the two sound speeds. Between a hot tenuous and
+    a cold dense state (density contrast of 1e4 or more, as radiative cooling
+    produces) their product is neither side's acoustic impedance, and for a
+    converging flow the middle pressure, the wave speed into the tenuous side
+    and the contact pressure come out orders of magnitude too large. The
+    Einfeldt speeds are bounded by the signal speeds of the two states and
+    of their Roe average.
+
+    Args:
+        left: The primitive state left of the interface.
+        right: The primitive state right of the interface.
+        gamma: The adiabatic index.
+        einfeldt_speeds: Take the outer wave speeds from the Roe average
+            instead of the PVRS estimate.
 
     Returns:
         The hydrodynamic interface flux.
@@ -1228,6 +1301,17 @@ def hllc_hydro_flux(left: HydroFaceState, right: HydroFaceState, gamma) -> Hydro
 
     speed_left = left.velocity_normal - sound_speed_left * shock_factor_left
     speed_right = right.velocity_normal + sound_speed_right * shock_factor_right
+
+    if einfeldt_speeds:
+        roe_velocity_normal, roe_sound_speed = _roe_velocity_and_sound_speed(left, right, gamma)
+        speed_left = jnp.minimum(
+            roe_velocity_normal - roe_sound_speed,
+            left.velocity_normal - sound_speed_left,
+        )
+        speed_right = jnp.maximum(
+            roe_velocity_normal + roe_sound_speed,
+            right.velocity_normal + sound_speed_right,
+        )
 
     speed_plus = jnp.where(speed_right > 0.0, speed_right, _TINY_NUMBER)
     speed_minus = jnp.where(speed_left < 0.0, speed_left, -_TINY_NUMBER)
