@@ -111,10 +111,10 @@ if [ ! -e "cgols_snapshots${CGOLS_RUN_TAG}" ]; then
 fi
 
 echo "Running on node: $SLURM_JOB_NODELIST ($SLURM_JOB_PARTITION)"
-nvidia-smi --query-gpu=timestamp,index,memory.used,utilization.gpu --format=csv -l 10 > "gpu_${SLURM_JOB_ID}.csv" &
+nvidia-smi --query-gpu=timestamp,index,memory.used,utilization.gpu --format=csv -l 10 > "gpu_${SLURM_JOB_ID}${CGOLS_RUN_TAG}.csv" &
 SAMPLER=$!
 python cgols.py
 rc=$?
 kill "$SAMPLER" 2>/dev/null
-echo "exit $rc; peak GPU memory [MiB]: $(awk -F', ' 'NR > 1 {v = $3; sub(/ MiB/, "", v); v += 0; if (v > m) m = v} END {print m}' "gpu_${SLURM_JOB_ID}.csv")"
+echo "exit $rc; peak GPU memory [MiB]: $(awk -F', ' 'NR > 1 {v = $3; sub(/ MiB/, "", v); v += 0; if (v > m) m = v} END {print m}' "gpu_${SLURM_JOB_ID}${CGOLS_RUN_TAG}.csv")"
 exit $rc
