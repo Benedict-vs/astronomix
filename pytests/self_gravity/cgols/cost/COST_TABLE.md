@@ -1,6 +1,6 @@
 # CGOLS run cost table (H200)
 
-Generated from `cgols_cost_table.json` (updated 2026-12-13) by `python cgols_cost_calc.py build`; do not edit by hand.
+Generated from `cgols_cost_table.json` (updated 2026-12-14) by `python cgols_cost_calc.py build`; do not edit by hand.
 
 One run, box N²×2N, to 75 Myr. M = measured full run, B = benchmarked, E = extrapolated (flag of steps / of s/step). Wall and GPU-h include compile and I/O.
 
@@ -33,7 +33,8 @@ One run, box N²×2N, to 75 Myr. M = measured full run, B = benchmarked, E = ext
 | FD | C | 1024 | B200 | 4 | 51,737 | 1.3967 | 20.1 h | 80.29 | 1.07 | 90.1 | 7.93 | 46 | M/B |  | _nbench_n1000a horeka_b200 jobs [154662] (90c26e6), 164.3 s / 100 steps; record incoming/ingested/2026-12-11_nbench_n1000a_job154662.json |
 | FD | C | 1024 | H200 | 4 | 51,737 | 2.48 | 35.6 h | 142.56 | 1.9 | 75.5 | 7.93 | 46 | M/B |  | HoreKa pre-test 133267 (77,307 MiB) x measured steps |
 | FD | C | 1024 | H200 | 8 | 51,737 | 1.339 | 19.2 h | 153.95 | 2.05 | ~69 | 7.93 | 46 | M/M |  | _C1024 HoreKa job 112298 (8 GPUs, 1 node): 19.24 h, 153.9 GPU-h; N=1000 local-kernel variant 1.338 s/step |
-| FD | C | 2048 | H200 | 32 | 115,859 | 3.03461 | 4.1 d | 3,125.22 | 41.7 | ~105 | 31.7 | 365 | M/M |  | _C2048 horeka jobs [134238, 134239, 154424] (90c26e6), 351,586 s / 115,859 steps (344,400 s of it ESTIMATED: legs 1-2 ended at the 48 h limit and print no wall time; estimated as 2 x (48 h - 10 min start-up)). The time of the steps redone after the two restarts (~1.25 Myr each) is included, the steps are not, so s/step is ~2-3 % high; record incoming/ingested/2026-12-12_C2048_job134238.json |
+| FD | C | 2048 | B200 | 32 | 115,859 | 1.86314 | 2.5 d | 1,918.77 | 25.6 | ~105 | 31.7 | 365.7 | M/M |  | _C2048n1000 horeka_b200 jobs [148225, 148226, 157404] (90c26e6), 214,316.5 s / 115,030 steps (171,600 s of it ESTIMATED: legs that ended at the job time limit print no wall time); record incoming/ingested/2026-12-14_C2048n1000_job148225.json |
+| FD | C | 2048 | H200 | 32 | 115,859 | 3.03461 | 4.1 d | 3,125.22 | 41.7 | ~105 | 31.7 | 365.7 | M/M |  | _C2048 horeka jobs [134238, 134239, 154424] (90c26e6), 351,586 s / 115,859 steps (344,400 s of it ESTIMATED: legs 1-2 ended at the 48 h limit and print no wall time; estimated as 2 x (48 h - 10 min start-up)). The time of the steps redone after the two restarts (~1.25 Myr each) is included, the steps are not, so s/step is ~2-3 % high; record incoming/ingested/2026-12-12_C2048_job134238.json |
 | FV | B | 128 | H200 | 1 | 6,899 | 0.0109 | 1 min | 0.02 | 0.000279 | 0.62 | 0.03 | 0.08 | E/M | fails | _B128fvcost compgpu12 2026-12-05 (Pallas cooling): 47.4 s / 4,351 steps to 47 Myr; cgols_logs/run_B128fvcost_console.log |
 | FV | B | 256 | H200 | 1 | 25,996 | 0.0325 | 14 min | 0.23 | 0.00313 | 4.91 | 0.25 | 0.6 | E/M | fails | _B256fvcost compgpu12 2026-12-05 (Pallas cooling): 507.3 s / 15,632 steps to 45 Myr; cgols_logs/run_B256fvcost_console.log |
 | FV | B | 512 | H200 | 1 | 15,670 | 0.33 | 1.4 h | 1.44 | 0.0192 | ~40 | 1.98 | 4.8 | E/E | fails | placeholder (FV-A x FD B/A ratios); FV-B never ran this far - it crashed at 128/256 |
@@ -54,4 +55,5 @@ One run, box N²×2N, to 75 Myr. M = measured full run, B = benchmarked, E = ext
 | FD | Ccool | 1024 | B200 | 4 | 50,932 | 1.3859 | 19.6 h | 78.43 | 1.05 | ~90.1 | 7.93 | 46 | E/E |  | model C at 1024^3 (benchmarked, 4 x B200, 1.3967 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992) |
 | FD | Ccool | 1024 | H200 | 4 | 50,932 | 2.4609 | 34.8 h | 139.27 | 1.86 | ~75.5 | 7.93 | 46 | E/E |  | model C at 1024^3 (benchmarked, 4 x H200, 2.48 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992) |
 | FD | Ccool | 1024 | H200 | 8 | 50,932 | 1.3287 | 18.8 h | 150.39 | 2.01 | ~69 | 7.93 | 46 | E/E |  | model C at 1024^3 (measured, 8 x H200, 1.339 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992) |
+| FD | Ccool | 2048 | B200 | 32 | 114,057 | 1.8488 | 2.4 d | 1,874.39 | 25 | ~105 | 31.7 | 365 | E/E |  | model C at 2048^3 (measured, 32 x B200, 1.86314 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992) |
 | FD | Ccool | 2048 | H200 | 32 | 114,057 | 3.0112 | 4.0 d | 3,052.88 | 40.7 | ~105 | 31.7 | 365 | E/E |  | model C at 2048^3 (measured, 32 x H200, 3.03461 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992) |

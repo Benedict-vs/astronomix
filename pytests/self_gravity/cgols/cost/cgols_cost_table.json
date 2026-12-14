@@ -1,7 +1,7 @@
 {
  "meta": {
   "title": "CGOLS run cost table (H200)",
-  "updated": "2026-12-13",
+  "updated": "2026-12-14",
   "description": "Time and cost of one CGOLS run (box N^2 x 2N, to 75 Myr) per scheme, model and resolution on NVIDIA H200 (HoreKa gpu-h200 and compgpu12). Single source of truth for cgols_cost_calc.py (CLI + markdown table) and cgols_cost_calculator.html (embedded copy, rebuilt by `python cgols_cost_calc.py build`).",
   "provenance_flags": {
    "MEASURED": "full run to 75 Myr; s/step = time_integration wall (incl. JIT compile + frame/checkpoint I/O) / number of steps",
@@ -570,7 +570,7 @@
    "steps": 115859,
    "steps_prov": "MEASURED",
    "frames_gb": 31.7,
-   "ckpt_gb": 365,
+   "ckpt_gb": 365.7,
    "note": "measured 3-leg run (16 clusters, full kernel), wall time mostly estimated from the job limits; memory ~105 GiB/GPU from the compiler report",
    "layouts": [
     {
@@ -581,6 +581,15 @@
      "mem_approx": true,
      "prov": "MEASURED",
      "source": "_C2048 horeka jobs [134238, 134239, 154424] (90c26e6), 351,586 s / 115,859 steps (344,400 s of it ESTIMATED: legs 1-2 ended at the 48 h limit and print no wall time; estimated as 2 x (48 h - 10 min start-up)). The time of the steps redone after the two restarts (~1.25 Myr each) is included, the steps are not, so s/step is ~2-3 % high; record incoming/ingested/2026-12-12_C2048_job134238.json"
+    },
+    {
+     "gpus": 32,
+     "gpu_type": "B200",
+     "s_per_step": 1.86314,
+     "mem_gib": 105,
+     "mem_approx": true,
+     "prov": "MEASURED",
+     "source": "_C2048n1000 horeka_b200 jobs [148225, 148226, 157404] (90c26e6), 214,316.5 s / 115,030 steps (171,600 s of it ESTIMATED: legs that ended at the job time limit print no wall time); record incoming/ingested/2026-12-14_C2048n1000_job148225.json"
     }
    ]
   },
@@ -921,6 +930,15 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "model C at 2048^3 (measured, 32 x H200, 3.03461 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992)"
+    },
+    {
+     "gpus": 32,
+     "gpu_type": "B200",
+     "s_per_step": 1.8488,
+     "mem_gib": 105,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "source": "model C at 2048^3 (measured, 32 x B200, 1.86314 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992)"
     }
    ],
    "note": "no C + cooling run at 2048^3: model C at this resolution x the ratios measured at 512^3 (steps 0.984, per step 0.992; Pallas cooling costs ~nothing)"
