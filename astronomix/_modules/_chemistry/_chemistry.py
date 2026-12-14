@@ -382,11 +382,17 @@ def _emulator_activation(name):
 
 
 def _dense_stack(features, weights, biases, activation):
-    """``act(W h + b)`` through all but the last layer, which is linear."""
+    """``act(W h + b)`` through all but the last layer, which is linear.
+
+    Every layer runs in the precision of its own weights (the activations are
+    cast to it; a no-op when the precisions agree), so a stack may keep its first
+    and last layer in double precision and its hidden layers in single precision
+    (``attach_emulator(network_dtype="mixed")``).
+    """
     hidden = features
     for weight, bias in zip(weights[:-1], biases[:-1]):
-        hidden = activation(weight @ hidden + bias)
-    return weights[-1] @ hidden + biases[-1]
+        hidden = activation(weight @ jnp.asarray(hidden, dtype=weight.dtype) + bias)
+    return weights[-1] @ jnp.asarray(hidden, dtype=weights[-1].dtype) + biases[-1]
 
 
 def _emulator_network(state, tau, parameter, chemistry_config, chemistry_params):
@@ -395,11 +401,14 @@ def _emulator_network(state, tau, parameter, chemistry_config, chemistry_params)
     Args:
         state: Standardised ``[log10 x_i, log10 T]`` (``n_quantities``).
         tau: Index fraction of the elapsed time on the model's time grid (scalar).
-        parameter: Standardised ``log10 n_H`` (scalar).
+        parameter: Standardised ``log10 n_H`` (scalar), or the standardised
+            parameters of a model with more than one (``log10 n_H`` and
+            ``log10 J / J_0``, shape ``(2,)``).
 
     Returns:
-        The network output in standardised units (``n_quantities``), before the
-        residual skip.
+        The network output in standardised units, before the residual skip:
+        ``n_quantities`` numbers, or twice as many for the relax form (the
+        values, then the logits of the fractions).
 
     ``fcnn``: one dense stack on ``concat(state, tau, parameter)`` (the CODES
     ``FullyConnected`` input layout).
@@ -409,14 +418,27 @@ def _emulator_network(state, tau, parameter, chemistry_config, chemistry_params)
     into ``n_quantities`` contiguous chunks (any remainder goes one-per-chunk to the
     first chunks, as CODES does) and dotted chunk by chunk. The fixed parameter is
     fed to the branch net (CODES ``params_branch=True``, the only layout exported).
+
+    The network is evaluated in the precision of its stored weights
+    (``attach_emulator(network_dtype=...)``): the inputs are cast to it here and
+    the output back to the precision of ``state``, so the skip and everything
+    around the network stay in the precision of the state. With float64 weights
+    (the default) both casts are no-ops. On Ampere and later GPUs JAX runs
+    single-precision products on the TF32 tensor cores (about 11 significant
+    bits per product); exact single precision is obtained by tracing under
+    ``jax.default_matmul_precision("highest")``.
     """
     p = chemistry_params
     activation = _emulator_activation(chemistry_config.emulator_activation)
-    tau = jnp.reshape(tau, (1,))
-    parameter = jnp.reshape(parameter, (1,))
+    state_dtype = state.dtype
+    network_dtype = p.emulator_weights[0].dtype
+    state = jnp.asarray(state, dtype=network_dtype)
+    tau = jnp.reshape(jnp.asarray(tau, dtype=network_dtype), (1,))
+    parameter = jnp.reshape(jnp.asarray(parameter, dtype=network_dtype), (-1,))
     if chemistry_config.emulator_architecture == "fcnn":
         features = jnp.concatenate([state, tau, parameter])
-        return _dense_stack(features, p.emulator_weights, p.emulator_biases, activation)
+        output = _dense_stack(features, p.emulator_weights, p.emulator_biases, activation)
+        return jnp.asarray(output, dtype=state_dtype)
     if chemistry_config.emulator_architecture == "multionet":
         branch = _dense_stack(
             jnp.concatenate([state, parameter]), p.emulator_weights, p.emulator_biases, activation
@@ -429,10 +451,53 @@ def _emulator_network(state, tau, parameter, chemistry_config, chemistry_params)
         bounds = [0]
         for size in sizes:
             bounds.append(bounds[-1] + size)
-        return jnp.stack(
+        output = jnp.stack(
             [jnp.dot(branch[lo:hi], trunk[lo:hi]) for lo, hi in zip(bounds[:-1], bounds[1:])]
         )
+        return jnp.asarray(output, dtype=state_dtype)
     raise ValueError(f"unknown emulator architecture {chemistry_config.emulator_architecture!r}")
+
+
+def _inside_emulator_domain(log_hydrogen_nuclei, log_temperature, radiation_scale, chemistry_config, chemistry_params):
+    """Whether a cell lies in the range of states the emulator was trained on.
+
+    The range is that of log10 n_H and log10 T of the training set
+    (``emulator_domain_log_nh``, ``emulator_domain_log_t``), widened by
+    ``chemistry_config.emulator_domain_margin_dex``; for a model that takes the
+    radiation field of the cell also that of log10 J / J_0
+    (``emulator_domain_log_field``). Without a stored range, or with a negative
+    margin, every cell is inside.
+
+    Args:
+        log_hydrogen_nuclei: log10 of the hydrogen nuclei [cm^-3] of the cell.
+        log_temperature: log10 of its temperature [K].
+        radiation_scale: Its radiation field J / J_0, or ``None``.
+        chemistry_config: The static configuration (the margin).
+        chemistry_params: The emulator leaves (the ranges).
+
+    Returns:
+        A boolean of the shape of the inputs.
+    """
+    p = chemistry_params
+    margin = chemistry_config.emulator_domain_margin_dex
+    inside = jnp.ones(jnp.shape(log_hydrogen_nuclei), dtype=bool)
+    if margin < 0:
+        return inside
+    if p.emulator_domain_log_nh.shape[0] == 2 and p.emulator_domain_log_t.shape[0] == 2:
+        inside = (
+            (log_hydrogen_nuclei >= p.emulator_domain_log_nh[0] - margin)
+            & (log_hydrogen_nuclei <= p.emulator_domain_log_nh[1] + margin)
+            & (log_temperature >= p.emulator_domain_log_t[0] - margin)
+            & (log_temperature <= p.emulator_domain_log_t[1] + margin)
+        )
+    if radiation_scale is not None and p.emulator_domain_log_field.shape[0] == 2:
+        log_field = jnp.log10(jnp.maximum(radiation_scale, 1e-30))
+        inside = (
+            inside
+            & (log_field >= p.emulator_domain_log_field[0] - margin)
+            & (log_field <= p.emulator_domain_log_field[1] + margin)
+        )
+    return inside
 
 
 def _emulate_single_cell_with(
@@ -441,6 +506,7 @@ def _emulate_single_cell_with(
     time_step_seconds,
     chemistry_config,
     chemistry_params,
+    radiation_scale=None,
 ):
     """Advance one cell with the neural emulator instead of the stiff solve.
 
@@ -452,6 +518,16 @@ def _emulate_single_cell_with(
     standardised ``[log10 x_i(t), log10 T(t)]`` (added to the input for the
     residual variants). See ``_emulator_network`` for the two architectures.
 
+    A model trained for a run with a radiation field per cell
+    (``chemistry_config.emulator_field_parameter``) takes the standardised
+    ``log10 J / J_0`` of the cell as a second parameter. With the relax form
+    (``chemistry_config.emulator_relax``) the network returns a value and the
+    logit of a fraction per quantity, and the standardised quantity moves by
+    that fraction of the way from its input to the value. With an abundance
+    floor (``chemistry_config.emulator_abundance_floor``) the abundances per
+    hydrogen nucleus are raised to it on the way in and on the way out, as in
+    the training of such a model.
+
     Afterwards, optionally, the H-bearing species are rescaled to the cell's
     hydrogen-nuclei budget (which the hydro conserves and the emulator does not
     know about) and the electrons are reset to charge neutrality.
@@ -462,6 +538,8 @@ def _emulate_single_cell_with(
         time_step_seconds: Elapsed time [s] (the hydro step).
         chemistry_config: Static configuration (activation, residual flag, roles).
         chemistry_params: The emulator leaves (weights, standardisation, grid).
+        radiation_scale: The radiation field J / J_0 of the cell, for a model
+            that takes it; ``None`` otherwise.
 
     Returns:
         ``concat(abundances [cm^-3], T [K])`` as ``_advance_single_cell`` with
@@ -470,8 +548,11 @@ def _emulate_single_cell_with(
     p = chemistry_params
     hydrogen_atoms = p.emulator_hydrogen_atoms
     hydrogen_nuclei = jnp.maximum(jnp.dot(hydrogen_atoms, cell_abundances), 1e-30)
+    abundance_floor = chemistry_config.emulator_abundance_floor
 
-    log_fractions = jnp.log10(jnp.clip(cell_abundances / hydrogen_nuclei, 1e-30, None))
+    log_fractions = jnp.log10(
+        jnp.clip(cell_abundances / hydrogen_nuclei, abundance_floor if abundance_floor > 0 else 1e-30, None)
+    )
     log_temperature = jnp.log10(jnp.clip(cell_temperature_kelvin, 1.0, 1e9))
     state = jnp.concatenate([log_fractions, jnp.reshape(log_temperature, (1,))])
     standardised = (state - p.emulator_input_mean) / p.emulator_input_std
@@ -481,16 +562,44 @@ def _emulate_single_cell_with(
     network_input = jnp.clip(standardised, -clip, clip) if clip > 0 else standardised
 
     grid = p.emulator_time_grid
-    tau = jnp.interp(
-        jnp.clip(time_step_seconds, grid[0], grid[-1]),
-        grid,
-        jnp.linspace(0.0, 1.0, grid.shape[0]),
-    )
-    parameter = (jnp.log10(hydrogen_nuclei) - p.emulator_param_mean) / p.emulator_param_std
+    short_call_factor = None
+    if chemistry_config.emulator_fit_calls_to_time_grid:
+        # A call shorter than the first time of the grid is the call of that
+        # first time, its change scaled below by the ratio of the two lengths.
+        # (A call longer than the grid reaches this function already split into
+        # passes that fit it, see ``update_chemistry``.)
+        short_call_factor = jnp.minimum(time_step_seconds / grid[1], 1.0)
+        tau = jnp.interp(
+            jnp.clip(time_step_seconds, grid[1], grid[-1]),
+            grid,
+            jnp.linspace(0.0, 1.0, grid.shape[0]),
+        )
+    else:
+        tau = jnp.interp(
+            jnp.clip(time_step_seconds, grid[0], grid[-1]),
+            grid,
+            jnp.linspace(0.0, 1.0, grid.shape[0]),
+        )
+    if chemistry_config.emulator_field_parameter:
+        if radiation_scale is None:
+            raise ValueError(
+                "this emulator takes the radiation field of the cell as a parameter: "
+                "the run needs ChemistryConfig.radiation_field_per_cell"
+            )
+        parameter = jnp.stack([jnp.log10(hydrogen_nuclei), jnp.log10(jnp.maximum(radiation_scale, 1e-30))])
+    else:
+        parameter = jnp.log10(hydrogen_nuclei)
+    parameter = (parameter - p.emulator_param_mean) / p.emulator_param_std
     parameter = jnp.clip(parameter, -clip, clip) if clip > 0 else parameter
 
     output = _emulator_network(network_input, tau, parameter, chemistry_config, p)
-    if chemistry_config.emulator_residual:
+    if chemistry_config.emulator_relax:
+        # a value and the logit of a fraction per quantity: the quantity moves
+        # by that fraction of the way from its TRUE (unclipped) input to the value
+        number_of_quantities = standardised.shape[0]
+        value, fraction_logit = output[:number_of_quantities], output[number_of_quantities:]
+        output = standardised + (value - standardised) * jax.nn.sigmoid(fraction_logit)
+    elif chemistry_config.emulator_residual:
         output = output + standardised
 
     new_state = output * p.emulator_input_std + p.emulator_input_mean
@@ -498,6 +607,8 @@ def _emulate_single_cell_with(
     # than ~0.2 dex or T by more than ~0.5 dex in one hydro step on this network,
     # so anything beyond is extrapolation error, not chemistry.
     change = new_state - state
+    if short_call_factor is not None:
+        change = change * short_call_factor
     cap_x = chemistry_config.emulator_max_log_change
     cap_t = chemistry_config.emulator_max_log_temperature_change
     if cap_x > 0:
@@ -529,20 +640,25 @@ def _emulate_single_cell_with(
             electrons = jnp.maximum(jnp.dot(charges, new_abundances), 1e-30)
             new_abundances = new_abundances.at[electron].set(electrons)
 
+    if abundance_floor > 0:
+        # what the network does not follow any further is carried at the floor
+        new_abundances = jnp.maximum(new_abundances, abundance_floor * hydrogen_nuclei)
+
     # Training-domain guard: outside the (n_H, T) range the emulator was trained on
     # (plus a margin) the network extrapolates, and an extrapolating emulator has
     # been seen to heat density-floor void cells to >1e5 K within one segment and
     # take the whole grid down through the gravity solve. Such cells keep their
     # pre-reaction state; they are voids of negligible mass whose chemistry is
-    # frozen anyway on the hydro time scale.
+    # frozen anyway on the hydro time scale. (In the hybrid with
+    # ``stiff_outside_domain`` the solver takes them instead.)
     margin = chemistry_config.emulator_domain_margin_dex
     if margin >= 0 and p.emulator_domain_log_nh.shape[0] == 2 and p.emulator_domain_log_t.shape[0] == 2:
-        log_nh = jnp.log10(hydrogen_nuclei)
-        inside = (
-            (log_nh >= p.emulator_domain_log_nh[0] - margin)
-            & (log_nh <= p.emulator_domain_log_nh[1] + margin)
-            & (log_temperature >= p.emulator_domain_log_t[0] - margin)
-            & (log_temperature <= p.emulator_domain_log_t[1] + margin)
+        inside = _inside_emulator_domain(
+            jnp.log10(hydrogen_nuclei),
+            log_temperature,
+            radiation_scale if chemistry_config.emulator_field_parameter else None,
+            chemistry_config,
+            p,
         )
         new_abundances = jnp.where(inside, new_abundances, cell_abundances)
         new_temperature = jnp.where(inside, new_temperature, cell_temperature_kelvin)
@@ -558,6 +674,7 @@ def _emulate_single_cell(
     time_step_seconds,
     chemistry_config,
     chemistry_params,
+    radiation_scale=None,
 ):
     """Advance one cell with the emulator, choosing the net by the cell's density.
 
@@ -568,9 +685,16 @@ def _emulate_single_cell(
     result of the net matching the cell's hydrogen-nuclei density is kept. Both
     nets run for every cell (a per-cell ``where``, which vmaps and shards like
     everything else in the reaction step); the emulator is cheap next to the hydro.
+    ``radiation_scale`` is the radiation field J / J_0 of the cell for models
+    that take it (``chemistry_config.emulator_field_parameter``).
     """
     diffuse = _emulate_single_cell_with(
-        cell_abundances, cell_temperature_kelvin, time_step_seconds, chemistry_config, chemistry_params
+        cell_abundances,
+        cell_temperature_kelvin,
+        time_step_seconds,
+        chemistry_config,
+        chemistry_params,
+        radiation_scale=radiation_scale,
     )
     threshold = chemistry_config.emulator_dense_threshold_cgs
     if threshold <= 0:
@@ -595,7 +719,12 @@ def _emulate_single_cell(
         emulator_residual=chemistry_config.emulator_dense_residual,
     )
     dense = _emulate_single_cell_with(
-        cell_abundances, cell_temperature_kelvin, time_step_seconds, dense_config, dense_params
+        cell_abundances,
+        cell_temperature_kelvin,
+        time_step_seconds,
+        dense_config,
+        dense_params,
+        radiation_scale=radiation_scale,
     )
     hydrogen_nuclei = jnp.dot(p.emulator_hydrogen_atoms, cell_abundances)
     return jnp.where(hydrogen_nuclei >= threshold, dense, diffuse)
@@ -640,6 +769,89 @@ def _kernel_cost_key(species_per_cell, temperature_per_cell, step_per_cell):
         jnp.log10(jnp.maximum(temperature_per_cell, 1.0)) / 10.0, 0.0, 0.999
     )
     return jnp.where(step_per_cell > 0.0, density_bin + temperature_fraction, jnp.inf)
+
+
+def _solve_gated_cells(
+    reacted_per_cell,
+    species_per_cell,
+    temperature_per_cell,
+    radiation_per_cell,
+    time_step_seconds,
+    chemistry_config,
+    chemistry_params,
+):
+    """
+    The solver part of the hybrid of emulator and solver: the per-cell kernel in the gated cells.
+
+    The gated cells are those with at least
+    ``chemistry_config.chemistry_subcycle_density_threshold_cgs`` hydrogen
+    nuclei per cm^3 in their species (the gas the emulator follows least well,
+    and a small share of the cells of a galaxy run) and, with
+    ``chemistry_config.stiff_outside_domain``, those outside the range of states
+    the emulator was trained on. They are gathered into a buffer of
+    ``chemistry_config.stiff_core_capacity`` rows, integrated by the kernel from
+    their state BEFORE the emulator, each with its own radiation field if the run
+    has one per cell, and written over the emulator's result. The fixed size of
+    the buffer keeps the gather traceable: ``nonzero(size=K)`` fills the unused
+    rows with an index past the last cell, whose gather clips to the last cell
+    and whose scatter is dropped; those rows are given a zero interval, which
+    the kernel returns at once. Gated cells beyond the capacity keep the
+    emulator's result, as does a cell whose kernel result is not finite.
+
+    Args:
+        reacted_per_cell: The result of the emulator, ``[cells, species + 1]``
+            (species [cm^-3], then the temperature [K]).
+        species_per_cell: The species before the reaction, ``[cells, species]``.
+        temperature_per_cell: The temperature before the reaction, ``[cells]``.
+        radiation_per_cell: The radiation field J / J_0 of every cell, or ``None``.
+        time_step_seconds: The length of the reaction step [s].
+        chemistry_config: The static configuration (gate, capacity, kernel).
+        chemistry_params: The chemistry parameters (the emulator leaves).
+
+    Returns:
+        The states with the gated cells replaced, and per cell whether it
+        counts as unfinished: a gated cell whose kernel did not reach the end
+        of the step or returned a non-finite state, or one that did not fit
+        the capacity.
+    """
+    p = chemistry_params
+    number_of_cells = species_per_cell.shape[0]
+    capacity = int(chemistry_config.stiff_core_capacity)
+    hydrogen_nuclei = jnp.maximum(jnp.dot(species_per_cell, p.emulator_hydrogen_atoms), 1e-30)
+
+    gate_density = chemistry_config.chemistry_subcycle_density_threshold_cgs
+    to_solver = hydrogen_nuclei >= gate_density if gate_density > 0 else jnp.zeros((number_of_cells,), dtype=bool)
+    if chemistry_config.stiff_outside_domain:
+        # cells the domain guard of the emulator would leave unchanged
+        to_solver = to_solver | ~_inside_emulator_domain(
+            jnp.log10(hydrogen_nuclei),
+            jnp.log10(jnp.maximum(temperature_per_cell, 1e-30)),
+            radiation_per_cell if chemistry_config.emulator_field_parameter else None,
+            chemistry_config,
+            p,
+        )
+
+    gathered = jnp.nonzero(to_solver, size=capacity, fill_value=number_of_cells)[0]
+    filled = gathered < number_of_cells
+    state = jnp.concatenate([species_per_cell[gathered], temperature_per_cell[gathered][:, None]], axis=1)
+    step = jnp.where(filled, time_step_seconds, 0.0).astype(state.dtype)
+    kernel_arguments = () if radiation_per_cell is None else (radiation_per_cell[gathered],)
+    if chemistry_config.order_cells_for_kernel:
+        # as for the kernel in every cell: neighbours in the launch should need about the same number of steps
+        order = jnp.argsort(_kernel_cost_key(state[:, :-1], state[:, -1], step))
+        gathered, filled, state, step = gathered[order], filled[order], state[order], step[order]
+        kernel_arguments = tuple(argument[order] for argument in kernel_arguments)
+
+    solved, trial_steps = chemistry_config.stiff_core_fn.with_steps(state, step, *kernel_arguments)
+    finite = jnp.all(jnp.isfinite(solved), axis=1)
+    solved = jnp.where(finite[:, None], solved, reacted_per_cell[gathered])
+    reacted_per_cell = reacted_per_cell.at[gathered].set(solved.astype(reacted_per_cell.dtype), mode="drop")
+
+    in_buffer = jnp.zeros((number_of_cells,), dtype=bool).at[gathered].set(True, mode="drop")
+    failed = jnp.zeros((number_of_cells,), dtype=bool).at[gathered].set(
+        filled & ((jnp.asarray(trial_steps) < 0) | ~finite), mode="drop"
+    )
+    return reacted_per_cell, failed | (to_solver & ~in_buffer)
 
 
 def chemistry_code_temperature(
@@ -734,19 +946,30 @@ def update_chemistry(
 
     chemistry_params = simulation_params.chemistry_params
     count_unfinished = bool(chemistry_config.count_unfinished_cells)
-    if count_unfinished and chemistry_config.solver == EMULATOR:
+    emulated = chemistry_config.solver == EMULATOR
+    if count_unfinished and emulated and accumulated_time_step is not None:
         raise NotImplementedError(
-            "count_unfinished_cells is implemented for the stiff solvers in every cell (per-cell kernel or Kvaerno5), "
-            "not for the emulator"
+            "count_unfinished_cells is implemented for the stiff solvers in every cell (per-cell kernel or Kvaerno5) "
+            "and for the emulator without the density gate, not for the emulator on the sub-cycling clock"
         )
     if radiation_scale is not None and (
-        chemistry_config.solver == EMULATOR
-        or accumulated_time_step is not None
-        or not chemistry_config.thermochemistry
+        accumulated_time_step is not None or not chemistry_config.thermochemistry
     ):
         raise NotImplementedError(
-            "a radiation field per cell is implemented for the stiff solvers in every cell "
-            "(per-cell kernel or Kvaerno5) with thermochemistry, not for the emulator or the density gate"
+            "a radiation field per cell is implemented with thermochemistry and without the density gate "
+            "(per-cell kernel, Kvaerno5, the emulator, or the hybrid of emulator and kernel)"
+        )
+    if emulated and chemistry_config.emulator_field_parameter != (radiation_scale is not None):
+        raise ValueError(
+            "the emulator and the run do not agree about the radiation field: a model that takes the field of the "
+            "cell needs ChemistryConfig.radiation_field_per_cell, and a model that does not would ignore that field"
+        )
+    # the hybrid of emulator and solver without the clock: the solver in the cells at or above the gate density
+    hybrid = emulated and accumulated_time_step is None and chemistry_config.stiff_core_capacity > 0
+    if hybrid and (chemistry_config.stiff_core_fn is None or not chemistry_config.thermochemistry):
+        raise ValueError(
+            "the hybrid of emulator and solver without the sub-cycling clock uses the per-cell kernel for its "
+            "gated cells: attach it (attach_per_cell_kernel) before the emulator, with thermochemistry"
         )
 
     # -------------------------------------------------------------
@@ -865,6 +1088,20 @@ def update_chemistry(
     # With the density gate the step varies per cell and is vmapped over as a
     # third array; otherwise it is bound once (the original, bit-identical path).
     bound_step = {} if gated else {"time_step_seconds": time_step_seconds}
+    emulator_passes = None
+    if emulated and chemistry_config.emulator_fit_calls_to_time_grid:
+        if gated:
+            raise NotImplementedError(
+                "emulator_fit_calls_to_time_grid is not implemented on the sub-cycling clock "
+                "(use chemistry_call_splits there)"
+            )
+        # A step longer than the time grid of the emulator is taken in the fewest
+        # equal passes that fit the grid (one pass for every step of a run the
+        # emulator was trained for; the further passes follow the first below).
+        emulator_passes = jnp.maximum(
+            jnp.ceil(time_step_seconds / chemistry_params.emulator_time_grid[-1]), 1.0
+        )
+        bound_step = {"time_step_seconds": time_step_seconds / emulator_passes}
     stiff_kwargs = None
     if chemistry_config.solver == EMULATOR:
         react_one_cell = partial(
@@ -1055,7 +1292,7 @@ def update_chemistry(
                 )
             reacted_per_cell = reacted_per_cell.at[core_index].set(core_reacted, mode="drop")
     elif radiation_per_cell is not None:
-        # Kvaerno5 in every cell, each with its own radiation
+        # Kvaerno5 or the emulator in every cell, each with its own radiation
         with_radiation = lambda species, temperature, radiation: react_one_cell(  # noqa: E731
             species, temperature, radiation_scale=radiation
         )
@@ -1078,6 +1315,40 @@ def update_chemistry(
             species_per_cell,
             temperature_per_cell,
         )
+    if emulator_passes is not None:
+
+        def further_pass(_, states):
+            """One more pass of the emulator over every cell, from the result of the pass before."""
+            species_rows = states[:, :number_of_species]
+            temperature_rows = states[:, number_of_species]
+            if radiation_per_cell is None:
+                rows = (species_rows, temperature_rows)
+                react_row = lambda row: react_one_cell(row[0], row[1])  # noqa: E731
+            else:
+                rows = (species_rows, temperature_rows, radiation_per_cell)
+                react_row = lambda row: react_one_cell(row[0], row[1], radiation_scale=row[2])  # noqa: E731
+            if 0 < chunk_size < number_of_cells:
+                return jax.lax.map(react_row, rows, batch_size=chunk_size)
+            return jax.vmap(lambda *row: react_row(row))(*rows)
+
+        reacted_per_cell = jax.lax.fori_loop(
+            1, emulator_passes.astype(jnp.int32), further_pass, reacted_per_cell
+        )
+    if emulated and count_unfinished and unfinished_per_cell is None:
+        # an emulated cell always reaches the end of its step
+        unfinished_per_cell = jnp.zeros((number_of_cells,), dtype=bool)
+    if hybrid:
+        reacted_per_cell, unfinished_in_solver = _solve_gated_cells(
+            reacted_per_cell,
+            species_per_cell,
+            temperature_per_cell,
+            radiation_per_cell,
+            time_step_seconds,
+            chemistry_config,
+            chemistry_params,
+        )
+        if count_unfinished:
+            unfinished_per_cell = unfinished_in_solver
     if count_unfinished and unfinished_per_cell is None:
         # the Kvaerno5 paths without the gate returned (states, finished)
         reacted_per_cell, finished = reacted_per_cell

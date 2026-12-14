@@ -1164,8 +1164,24 @@ if KI02 and "CGOLS_IC_TAG" not in os.environ:
 #                          settles at ~4000 K at 1 cm^-3, without it at ~400 K)
 #   CGOLS_CHEM_KROME_DATA  the data folder of a KROME installation
 # neither of which is part of the repository (KROME is GPL).
-#   CGOLS_CHEM_SOLVER      kernel (default; the per-cell gradsolve kernel) or
-#                          kvaerno5 (the vmapped diffrax solver, ~10x slower)
+#   CGOLS_CHEM_SOLVER      kernel (default; the per-cell gradsolve kernel),
+#                          kvaerno5 (the vmapped diffrax solver, ~10x slower),
+#                          emulator (a neural emulator of the reaction in every
+#                          cell) or hybrid (the emulator, and the kernel in the
+#                          dense cells and in those the emulator was not
+#                          trained for)
+#   CGOLS_CHEM_EMULATOR    the exported emulator (.npz) of emulator and hybrid
+#   CGOLS_CHEM_EMULATOR_PRECISION  float32 (default), float64 or mixed (first
+#                          and last layer in double precision): the precision
+#                          of the network; the state stays double precision
+#   CGOLS_CHEM_HYBRID_DENSITY  gate of the hybrid: cells with at least this
+#                          many hydrogen nuclei per cm^3 go to the kernel (1:
+#                          half a percent of the cells of the 256 run, and
+#                          nine tenths of its mass)
+#   CGOLS_CHEM_HYBRID_CAPACITY  the most cells per device and reaction that
+#                          the kernel takes in the hybrid (default: a 64th of
+#                          the grid); gated cells beyond it keep the emulator's
+#                          result and are reported (CGOLS_CHEM_COUNT_UNFINISHED)
 #   CGOLS_CHEM_RTOL/_ATOL  solver tolerances (1e-4, KROME's default; 1e-12 in
 #                          cm^-3 and K)
 #   CGOLS_CHEM_STEP_MYR    react once the hydro time since the last reaction
@@ -1209,6 +1225,10 @@ CHEMISTRY = os.environ.get("CGOLS_CHEMISTRY", "0") == "1"
 CHEM_NETWORK = os.environ.get("CGOLS_CHEM_NETWORK", "")
 CHEM_KROME_DATA = os.environ.get("CGOLS_CHEM_KROME_DATA", "")
 CHEM_SOLVER = os.environ.get("CGOLS_CHEM_SOLVER", "kernel")
+CHEM_EMULATOR = os.environ.get("CGOLS_CHEM_EMULATOR", "")
+CHEM_EMULATOR_PRECISION = os.environ.get("CGOLS_CHEM_EMULATOR_PRECISION", "float32")
+CHEM_HYBRID_DENSITY = float(os.environ.get("CGOLS_CHEM_HYBRID_DENSITY", "1"))
+CHEM_HYBRID_CAPACITY = int(os.environ.get("CGOLS_CHEM_HYBRID_CAPACITY", "0"))
 CHEM_RTOL = float(os.environ.get("CGOLS_CHEM_RTOL", "1e-4"))
 CHEM_ATOL = float(os.environ.get("CGOLS_CHEM_ATOL", "1e-12"))
 CHEM_STEP_MYR = float(os.environ.get("CGOLS_CHEM_STEP_MYR", "0"))
@@ -1238,8 +1258,12 @@ if CHEMISTRY:
             "CGOLS_CHEMISTRY=1 with CGOLS_COOLING=1 would cool the gas twice: the network "
             "supplies the heating and cooling"
         )
-    if CHEM_SOLVER not in ("kernel", "kvaerno5"):
-        raise SystemExit(f"CGOLS_CHEM_SOLVER must be 'kernel' or 'kvaerno5', got {CHEM_SOLVER!r}")
+    if CHEM_SOLVER not in ("kernel", "kvaerno5", "emulator", "hybrid"):
+        raise SystemExit(
+            f"CGOLS_CHEM_SOLVER must be 'kernel', 'kvaerno5', 'emulator' or 'hybrid', got {CHEM_SOLVER!r}"
+        )
+    if CHEM_SOLVER in ("emulator", "hybrid") and not CHEM_EMULATOR:
+        raise SystemExit(f"CGOLS_CHEM_SOLVER={CHEM_SOLVER} needs CGOLS_CHEM_EMULATOR, the exported emulator")
     if jax.process_count() > 1:
         raise SystemExit("CGOLS_CHEMISTRY=1 is not wired for multi-process runs yet")
     if "CGOLS_IC_TAG" not in os.environ:
@@ -1643,6 +1667,11 @@ def chemistry_setup():
             elements=CHEM_ELEMENTS,
             count_unfinished_cells=CHEM_COUNT_UNFINISHED,
             dust_heating_neutral_only=CHEM_DUST_HEATING_NEUTRAL,
+            emulator_path=CHEM_EMULATOR,
+            emulator_precision=CHEM_EMULATOR_PRECISION,
+            hybrid_gate_density=CHEM_HYBRID_DENSITY,
+            # a 64th of the grid: three times the cells at or above 1 cm^-3 in the 256 run
+            hybrid_capacity=CHEM_HYBRID_CAPACITY or (2 * RESOLUTION**3) // 64,
         )
         if CHEM_FUV:
             # The sources of model B's FUV field, with the dust opacity per
@@ -2500,6 +2529,17 @@ def build_config():
         rprint(
             f"Chemistry ON: {os.path.basename(CHEM_NETWORK)} ({len(_setup.species)} species: "
             f"{' '.join(_setup.species)}), solver {CHEM_SOLVER} (rtol {CHEM_RTOL:g}, atol {CHEM_ATOL:g}), "
+            + (
+                f"emulator {os.path.basename(CHEM_EMULATOR)} with the network in {CHEM_EMULATOR_PRECISION}"
+                + (
+                    f" and the kernel in the cells at n_H >= {CHEM_HYBRID_DENSITY:g} cm^-3 and outside the range "
+                    f"of its training (at most {_setup.config.stiff_core_capacity} cells per device and reaction), "
+                    if CHEM_SOLVER == "hybrid"
+                    else " in every cell, "
+                )
+                if CHEM_SOLVER in ("emulator", "hybrid")
+                else ""
+            )
             + (f"reacting every {CHEM_STEP_MYR:g} Myr" if CHEM_STEP_MYR > 0 else "reacting every hydro step")
             + (
                 f", radiation of every cell: Draine field x {CHEM_DRAINE:g} x J/J_0 of the FUV model "

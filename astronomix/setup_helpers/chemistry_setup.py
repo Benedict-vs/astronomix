@@ -551,6 +551,11 @@ def attach_emulator(
     project_conservation: bool = True,
     dense_emulator_npz_path: str = None,
     dense_threshold_cgs: float = 0.0,
+    network_dtype: str = "float64",
+    solver_density_threshold_cgs: float = 0.0,
+    solver_capacity: int = 0,
+    solver_outside_domain: bool = False,
+    fit_calls_to_time_grid: bool = False,
 ) -> Tuple[ChemistryConfig, ChemistryParams]:
     """Replace the stiff solve by a neural emulator exported to npz.
 
@@ -571,6 +576,19 @@ def attach_emulator(
     registered network's, and thermochemistry must be on (the emulator returns the
     temperature).
 
+    A model of a run with a radiation field per cell carries more: two entries in
+    ``param_mean`` / ``param_std`` (log10 nH and log10 J / J_0, the second
+    parameter of the network, with the optional range ``domain_log_field``),
+    ``form == "relax"`` (twice as many outputs: a value and the logit of a fraction
+    per quantity, see ``ChemistryConfig.emulator_relax``) and ``abundance_floor``
+    (``ChemistryConfig.emulator_abundance_floor``). All three are read from the file.
+
+    The hybrid of emulator and solver (``solver_capacity`` > 0) keeps the per-cell
+    kernel for the gas the emulator follows least well: attach the kernel first
+    (``attach_per_cell_kernel``), then the emulator with a gate density. Every cell
+    is emulated, and the cells at or above the gate are then integrated by the
+    kernel from their state before the emulator (``_chemistry._solve_gated_cells``).
+
     Args:
         chemistry_config: Configuration built by ``build_chemistry_from_network_file``.
         chemistry_params: Its parameters.
@@ -583,12 +601,51 @@ def attach_emulator(
             and domain). See ``ChemistryConfig.emulator_dense_threshold_cgs``.
         dense_threshold_cgs: The density split [cm^-3]; required (> 0) with a dense
             model.
+        network_dtype: Precision in which the network(s) are stored and evaluated:
+            ``"float64"`` (default), ``"float32"``, or ``"mixed"`` (hidden layers in
+            float32, the first and the last layer of every stack in float64). Only
+            the dense layers run in it: the standardisation, the skip, the
+            conservation projection and the guards stay in double precision (see
+            ``_emulator_network``).
+        solver_density_threshold_cgs: Gate of the hybrid: cells with at least this
+            many hydrogen nuclei per cm^3 are integrated by the per-cell kernel
+            (``ChemistryConfig.chemistry_subcycle_density_threshold_cgs``). 0: no
+            cell is gated by its density.
+        solver_capacity: The most cells per device and call that the kernel takes
+            in the hybrid (``ChemistryConfig.stiff_core_capacity``); 0: no hybrid,
+            the emulator in every cell.
+        solver_outside_domain: In the hybrid, also give the kernel the cells
+            outside the range of states the emulator was trained on, which the
+            emulator would leave unchanged (``ChemistryConfig.stiff_outside_domain``).
+        fit_calls_to_time_grid: Take a step longer than the time grid of the model
+            in passes that fit it and scale the change of a step shorter than its
+            first time (``ChemistryConfig.emulator_fit_calls_to_time_grid``);
+            ``False``: the earlier behaviour, which cuts a long step short.
 
     Returns:
         The updated (config, params) with ``solver == EMULATOR``.
     """
     if not chemistry_config.thermochemistry:
         raise ValueError("the emulator predicts the temperature: enable thermochemistry")
+    if network_dtype not in ("float64", "float32", "mixed"):
+        raise ValueError(f"network_dtype must be 'float64', 'float32' or 'mixed', not {network_dtype!r}")
+    if solver_capacity > 0 and chemistry_config.stiff_core_fn is None:
+        raise ValueError(
+            "the hybrid of emulator and solver needs the per-cell kernel: call attach_per_cell_kernel before "
+            "attach_emulator(solver_capacity=...)"
+        )
+    if solver_capacity <= 0 and (solver_density_threshold_cgs > 0 or solver_outside_domain):
+        raise ValueError("a gate of the hybrid without solver_capacity: no cell would reach the solver")
+
+    def layer_dtype(index, count):
+        """Precision of layer ``index`` of a stack of ``count`` layers."""
+        if network_dtype == "mixed":
+            return jnp.float64 if index in (0, count - 1) else jnp.float32
+        return jnp.dtype(network_dtype)
+
+    def relax_form(data):
+        """Whether the exported model returns a value and a fraction per quantity."""
+        return "form" in data and str(data["form"]) == "relax"
 
     def parse(path):
         """Load one exported model; returns (data, architecture, weights, biases, trunk_w, trunk_b)."""
@@ -602,17 +659,30 @@ def attach_emulator(
 
         def layers(prefix, count_key):
             count = int(data[count_key])
-            weights = tuple(jnp.asarray(data[f"{prefix}W{i}"], dtype=jnp.float64) for i in range(count))
-            biases = tuple(jnp.asarray(data[f"{prefix}b{i}"], dtype=jnp.float64) for i in range(count))
+            weights = tuple(
+                jnp.asarray(data[f"{prefix}W{i}"], dtype=layer_dtype(i, count)) for i in range(count)
+            )
+            biases = tuple(
+                jnp.asarray(data[f"{prefix}b{i}"], dtype=layer_dtype(i, count)) for i in range(count)
+            )
             return weights, biases
 
         n_quantities = len(names) + 1
+        n_parameters = int(np.size(data["param_mean"]))
+        n_outputs = n_quantities * (2 if relax_form(data) else 1)
+        if n_parameters not in (1, 2):
+            raise ValueError(f"{path}: {n_parameters} parameters; the emulator takes log10 nH, or log10 nH and log10 J / J_0")
         if architecture == "fcnn":
             weights, biases = layers("", "n_layers")
             trunk_weights, trunk_biases = (), ()
-            if weights[0].shape[1] != n_quantities + 2 or weights[-1].shape[0] != n_quantities:
-                raise ValueError(f"fcnn layer shapes {[w.shape for w in weights]} do not fit {n_quantities} quantities")
+            if weights[0].shape[1] != n_quantities + 1 + n_parameters or weights[-1].shape[0] != n_outputs:
+                raise ValueError(
+                    f"fcnn layer shapes {[w.shape for w in weights]} do not fit {n_quantities} quantities, "
+                    f"{n_parameters} parameter(s) and {n_outputs} outputs"
+                )
         elif architecture == "multionet":
+            if n_parameters != 1 or relax_form(data):
+                raise ValueError(f"{path}: the multionet takes one parameter and has no relax form")
             weights, biases = layers("branch_", "n_branch_layers")
             trunk_weights, trunk_biases = layers("trunk_", "n_trunk_layers")
             if weights[0].shape[1] != n_quantities + 1 or trunk_weights[0].shape[1] != 1:
@@ -626,7 +696,25 @@ def attach_emulator(
     def domain(data, key):
         return jnp.asarray(data[key], dtype=jnp.float64) if key in data else jnp.array([])
 
+    def standardisation(data, key):
+        """A number for a model with one parameter (as before), an array for one with two."""
+        values = np.asarray(data[key], dtype=np.float64)
+        return float(values) if values.size == 1 else jnp.asarray(values)
+
     data, architecture, weights, biases, trunk_weights, trunk_biases = parse(emulator_npz_path)
+    field_parameter = int(np.size(data["param_mean"])) == 2
+    if field_parameter and not chemistry_config.radiation_field_per_cell:
+        raise ValueError(
+            f"{emulator_npz_path} takes the radiation field of the cell as a parameter: "
+            "the run needs ChemistryConfig.radiation_field_per_cell"
+        )
+    if chemistry_config.radiation_field_per_cell and not field_parameter:
+        raise ValueError(
+            f"{emulator_npz_path} does not take the radiation field of the cell, which this run has "
+            "(ChemistryConfig.radiation_field_per_cell): it would ignore it"
+        )
+    if field_parameter and dense_emulator_npz_path is not None:
+        raise ValueError("a second emulator for the dense gas is not implemented with the radiation field per cell")
     names = tuple(str(name) for name in data["quantity_names"][:-1])
     hydrogen, charge = zip(*(_species_hydrogen_and_charge(name) for name in names))
     parsed = [_species_elements_and_charge(name)[0] for name in names]
@@ -640,8 +728,18 @@ def attach_emulator(
         emulator_architecture=architecture,
         emulator_activation=str(data["activation"]).lower(),
         emulator_residual=bool(data["residual"]),
+        emulator_relax=relax_form(data),
+        emulator_abundance_floor=float(data["abundance_floor"]) if "abundance_floor" in data else 0.0,
+        emulator_field_parameter=field_parameter,
+        emulator_fit_calls_to_time_grid=bool(fit_calls_to_time_grid),
         emulator_project_conservation=project_conservation,
     )
+    if solver_capacity > 0:
+        config = config._replace(
+            chemistry_subcycle_density_threshold_cgs=float(solver_density_threshold_cgs),
+            stiff_core_capacity=int(solver_capacity),
+            stiff_outside_domain=bool(solver_outside_domain),
+        )
     params = chemistry_params._replace(
         emulator_weights=weights,
         emulator_biases=biases,
@@ -649,14 +747,15 @@ def attach_emulator(
         emulator_trunk_biases=trunk_biases,
         emulator_input_mean=jnp.asarray(data["input_mean"], dtype=jnp.float64),
         emulator_input_std=jnp.asarray(data["input_std"], dtype=jnp.float64),
-        emulator_param_mean=float(data["param_mean"]),
-        emulator_param_std=float(data["param_std"]),
+        emulator_param_mean=standardisation(data, "param_mean"),
+        emulator_param_std=standardisation(data, "param_std"),
         emulator_time_grid=jnp.asarray(data["time_grid_seconds"], dtype=jnp.float64),
         emulator_hydrogen_atoms=jnp.asarray(hydrogen, dtype=jnp.float64),
         emulator_charges=jnp.asarray(charge, dtype=jnp.float64),
         emulator_element_matrix=jnp.asarray(element_matrix),
         emulator_domain_log_nh=domain(data, "domain_log_nh"),
         emulator_domain_log_t=domain(data, "domain_log_t"),
+        emulator_domain_log_field=domain(data, "domain_log_field"),
     )
     if dense_emulator_npz_path is None:
         return config, params

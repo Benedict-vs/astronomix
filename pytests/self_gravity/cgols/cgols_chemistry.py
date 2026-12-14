@@ -38,6 +38,7 @@ from astronomix._modules._chemistry._krome_photo import draine_intensity, photo_
 from astronomix._modules._chemistry._species_transport import restore_conserved_totals
 from astronomix._modules._chemistry.chemistry_options import KVAERNO5, SOURCE_COMPOSITION_FIXED
 from astronomix.setup_helpers import (
+    attach_emulator,
     attach_per_cell_kernel,
     build_chemistry_from_network_file,
     equilibrium_abundances,
@@ -132,6 +133,10 @@ def build_chemistry(
     elements="uniform",
     count_unfinished_cells=False,
     dust_heating_neutral_only=False,
+    emulator_path="",
+    emulator_precision="float32",
+    hybrid_gate_density=1.0,
+    hybrid_capacity=0,
 ):
     """The chemistry of a CGOLS run in the code units of ``cgols.py``.
 
@@ -145,8 +150,12 @@ def build_chemistry(
         temperature_unit_kelvin: Kelvin per unit of ``P / n`` in code units.
         time_unit_seconds: Seconds per code time unit.
         adiabatic_index: The adiabatic index of the gas.
-        solver: ``"kernel"`` (the per-cell gradsolve kernel) or ``"kvaerno5"``
-            (the vmapped diffrax solver; many times slower on a grid).
+        solver: ``"kernel"`` (the per-cell gradsolve kernel), ``"kvaerno5"``
+            (the vmapped diffrax solver; many times slower on a grid),
+            ``"emulator"`` (the neural emulator of ``emulator_path`` in every
+            cell) or ``"hybrid"`` (the emulator, and the kernel in the cells at
+            or above ``hybrid_gate_density`` and in those outside the range of
+            states the emulator was trained on).
         relative_tolerance, absolute_tolerance: The tolerances of the solver
             (the absolute one in cm^-3 and K).
         max_steps: The most solver steps a cell may take in one reaction.
@@ -212,7 +221,14 @@ def build_chemistry(
     Returns:
         A :class:`ChemistrySetup`.
     """
-    if solver not in ("kernel", "kvaerno5"):
+    if solver in ("emulator", "hybrid") and not os.path.isfile(emulator_path):
+        raise ValueError(
+            f"chemistry: the solver {solver!r} needs the exported emulator (CGOLS_CHEM_EMULATOR); "
+            f"{emulator_path!r} is not a file"
+        )
+    if solver == "hybrid" and not hybrid_capacity > 0:
+        raise ValueError("chemistry: the hybrid needs a capacity for its kernel cells (CGOLS_CHEM_HYBRID_CAPACITY)")
+    if solver not in ("kernel", "kvaerno5", "emulator", "hybrid"):
         raise ValueError(f"solver must be 'kernel' or 'kvaerno5', got {solver!r}")
     for path, what in ((network_path, "network file"), (krome_data_folder, "KROME data folder")):
         if not path or not os.path.exists(path):
@@ -351,13 +367,29 @@ def build_chemistry(
         ).encode()
     ).hexdigest()  # fmt: skip
 
-    if solver == "kernel":
+    if solver in ("kernel", "hybrid"):
         chemistry_config = attach_per_cell_kernel(
             chemistry_config,
             chemistry_params,
             adiabatic_index,
             cache_key=("cgols", key),
             first_step_fraction=first_step_fraction,
+        )
+    if solver in ("emulator", "hybrid"):
+        # The emulator replaces the reaction in every cell; in the hybrid the kernel attached above then
+        # integrates the dense cells, where most of the mass of a disk sits and the emulator is least accurate,
+        # and the cells the emulator was not trained for.
+        hybrid = solver == "hybrid"
+        chemistry_config, chemistry_params = attach_emulator(
+            chemistry_config,
+            chemistry_params,
+            emulator_path,
+            network_dtype=emulator_precision,
+            solver_density_threshold_cgs=float(hybrid_gate_density) if hybrid else 0.0,
+            solver_capacity=int(hybrid_capacity) if hybrid else 0,
+            solver_outside_domain=hybrid,
+            # a coarse run steps past the end of the emulator's time grid, and the step onto an output time is short
+            fit_calls_to_time_grid=True,
         )
 
     return ChemistrySetup(

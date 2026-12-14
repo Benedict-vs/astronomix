@@ -140,6 +140,39 @@ class ChemistryConfig(NamedTuple):
     emulator_architecture: str = "fcnn"
     emulator_activation: str = "softplus"
     emulator_residual: bool = True
+    # Relax form of the output (``form == "relax"`` in the exported model, set by
+    # ``attach_emulator``): the network returns two numbers per quantity, a value v
+    # and the logit of a fraction g between 0 and 1, and the standardised quantity
+    # changes by g x (v - input). A quantity that does not move in a call (most of
+    # them, in most cells of a galaxy run) then needs g = 0 and not a value equal to
+    # its input to many digits, and one that the call resets (a species the
+    # transport left at zero) needs g = 1. Takes precedence over ``emulator_residual``.
+    emulator_relax: bool = False
+    # Floor of the abundances per hydrogen nucleus that the emulator was trained
+    # with (``abundance_floor`` in the exported model): its inputs are raised to it
+    # before the logarithm and its outputs are not allowed below it, so a species
+    # the network does not follow any further is carried at the floor. 0 = the
+    # earlier behaviour (inputs raised to 1e-30, outputs as the network gives them).
+    emulator_abundance_floor: float = 0.0
+    # The network takes the radiation field of the cell, log10 J / J_0, as a second
+    # parameter after log10 n_H (a model with two entries in ``param_mean``; set by
+    # ``attach_emulator``). Needs ``radiation_field_per_cell``.
+    emulator_field_parameter: bool = False
+    # What a call outside the time grid of the model does. The emulator is trained
+    # for calls between the first and the last time of its grid (after t = 0). With
+    # this switch a call longer than the last time is taken in the fewest equal
+    # passes that fit the grid, each starting from the result of the one before,
+    # and a call shorter than the first time is the call of that first time with
+    # its change (in log10) scaled by the ratio of the two lengths. Both happen in
+    # a run: a coarse grid, or a run before its wind has formed, steps past the end
+    # of the grid, and the step that lands on an output time can be as short as it
+    # likes. False = the earlier behaviour: a long call is evaluated at the last
+    # grid time (the chemistry of the rest of the step is lost, without a word) and
+    # a short one at a time input between "no time" and the first grid time, where
+    # the network was never trained (measured on a galaxy run: worse than leaving
+    # the cell unchanged). Not implemented on the sub-cycling clock, which has
+    # ``chemistry_call_splits``.
+    emulator_fit_calls_to_time_grid: bool = False
     # After the emulator step, rescale the H-bearing species to the cell's
     # hydrogen-nuclei budget and reset electrons to charge neutrality.
     emulator_project_conservation: bool = True
@@ -178,6 +211,17 @@ class ChemistryConfig(NamedTuple):
     # call (a fixed capacity keeps the gather/scatter jit-able; cells beyond it keep
     # the emulator result). The cores are ~0.5% of a 256^3 grid, so exact core
     # chemistry costs a small fraction of the full stiff run. 0 = off.
+    #
+    # Without the sub-cycling clock (``chemistry_step_target`` = 0: every cell
+    # reacts in every hydro step) the same two options make the hybrid of a run
+    # whose dense gas the emulator does not follow well enough: the emulator in
+    # every cell, and the per-cell kernel (``attach_per_cell_kernel``) in the cells
+    # at or above the gate density, here the hydrogen nuclei of the species
+    # [cm^-3], with their own radiation field if the run has one per cell. A slot
+    # of the capacity that no cell fills costs nothing (its interval is zero).
+    # With ``count_unfinished_cells`` the count includes the gated cells beyond the
+    # capacity, which keep the emulator's result: a line per call then says that
+    # the capacity is too small.
     stiff_core_capacity: int = 0
     # With the stiff-core hybrid: also re-solve the cells OUTSIDE the emulator's
     # training domain (which the domain guard would otherwise freeze) with the
@@ -202,6 +246,8 @@ class ChemistryConfig(NamedTuple):
     # did not return success or a non-finite result; such a cell keeps its pre-step state. Cells with a zero step
     # (density gate) are not counted. With it on, ``update_chemistry`` returns ``(state, unfinished)`` and a run prints
     # a line for every reaction call that left cells unfinished. The results are the same bit for bit either way.
+    # With the emulator the count is that of the kernel cells of the hybrid (``stiff_core_capacity``), plus the gated
+    # cells that did not fit its capacity; an emulated cell always reaches the end of its step.
     count_unfinished_cells: bool = False
     # --- composition of the species (``build_chemistry_from_network_file`` fills these from the species names) ---
     # The elements of the network, the atoms of every element in every species (one row per element, one column per
@@ -363,6 +409,8 @@ class ChemistryParams(NamedTuple):
     # Standardisation of the 17 quantities [log10 x_i (species), log10 T] and of log10 nH.
     emulator_input_mean: jnp.ndarray = jnp.array([])
     emulator_input_std: jnp.ndarray = jnp.array([])
+    # A number each for a model with the one parameter log10 nH; arrays of two for a
+    # model that also takes log10 J / J_0 (``ChemistryConfig.emulator_field_parameter``).
     emulator_param_mean: float = 0.0
     emulator_param_std: float = 1.0
     # The time grid [s] (t=0 + saved times) whose index fraction is the model's time input.
@@ -376,6 +424,8 @@ class ChemistryParams(NamedTuple):
     # [min, max] of log10 n_H and log10 T in the training set (empty = unknown, guard off).
     emulator_domain_log_nh: jnp.ndarray = jnp.array([])
     emulator_domain_log_t: jnp.ndarray = jnp.array([])
+    # The same for log10 J / J_0 of a model that takes the radiation field (empty = not checked).
+    emulator_domain_log_field: jnp.ndarray = jnp.array([])
     # Leaves of the optional dense-gas emulator (ChemistryConfig.emulator_dense_threshold_cgs
     # > 0); same layout as the main leaves above. Activation and residual flag are shared.
     emulator_dense_weights: Tuple[jnp.ndarray, ...] = ()
