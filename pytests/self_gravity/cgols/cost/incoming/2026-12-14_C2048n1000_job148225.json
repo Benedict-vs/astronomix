@@ -1,0 +1,58 @@
+{
+ "tag": "_C2048n1000",
+ "scheme": "FD",
+ "model": "C",
+ "res": 2048,
+ "status": "complete",
+ "gpu_type": "B200",
+ "platform": "horeka_b200",
+ "partition": "gpu-b200",
+ "job_ids": [
+  148225,
+  148226,
+  157404
+ ],
+ "code_commit": "90c26e6",
+ "gpus": 32,
+ "nodes": 8,
+ "split": "(1, 8, 4, 1)",
+ "env": {
+  "CGOLS_SOLVER": "fd",
+  "CGOLS_COOLING": "0",
+  "CGOLS_FEEDBACK": "clusters",
+  "CGOLS_NUM_CLUSTERS": "1000",
+  "CGOLS_CLUSTER_KERNEL": "local",
+  "CGOLS_X64": "0",
+  "CGOLS_CHECKPOINT_KEEP": "4",
+  "CGOLS_CHECKPOINT_ARCHIVE_EVERY": "2"
+ },
+ "config": {
+  "precision": "fp32",
+  "cooling_pallas": null,
+  "feedback": "clusters",
+  "riemann": null,
+  "fv_fofc": null,
+  "chemistry": null
+ },
+ "t_end_myr": 75.0,
+ "steps": 115030,
+ "time_integration_s": 214316.5,
+ "time_integration_s_estimated_part": 171600.0,
+ "s_per_step": 1.86314,
+ "bench_elapsed_s": null,
+ "s_per_step_includes_compile": true,
+ "mem_compiled_mib_per_gpu": null,
+ "mem_nvidia_smi_gib_peak": null,
+ "ckpt_gb_each": 365.7,
+ "frames_gb_total": 31.7,
+ "sources": {
+  "logs": [
+   "/tmp/claude-2736/-export-home-bschuber-astronomix/7a853e17-9720-4584-a044-ed937088ecf1/scratchpad/c2048n1000/logs/cgols_148225.out",
+   "/tmp/claude-2736/-export-home-bschuber-astronomix/7a853e17-9720-4584-a044-ed937088ecf1/scratchpad/c2048n1000/logs/cgols_148226.out",
+   "/tmp/claude-2736/-export-home-bschuber-astronomix/7a853e17-9720-4584-a044-ed937088ecf1/scratchpad/c2048n1000/logs/cgols_157404.out"
+  ],
+  "diag_log": "/tmp/claude-2736/-export-home-bschuber-astronomix/7a853e17-9720-4584-a044-ed937088ecf1/scratchpad/c2048n1000/logs/cgols_diag_C2048n1000.log"
+ },
+ "recorded": "2026-12-14T23:06:42",
+ "notes": "1000 clusters (R = 30 pc), local-box kernel; 8 nodes x 4 B200 (Jade), split (1,8,4,1). Legs 1 (148225, --exclusive) and 2 (148226, --exclusive) ran 24 h each and ended at TIMEOUT: no wall-time line, so their time_integration is ESTIMATED as 2 x (86,400 s - ~600 s start-up) = 171,600 s; leg 3 (157404, no --exclusive, 4x8 cores, --mem=0) measured 42,716.5 s. Restarts recompute from the last checkpoint, so the step count includes ~1.25 Myr redone per restart. XLA autotune level 0. Code copy ~/astronomix-c2048n1000-b200 (90c26e6 + b200 _site_env)."
+}
