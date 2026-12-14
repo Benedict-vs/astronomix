@@ -14,7 +14,7 @@
 # feedback, default preset, local kernel) WITH model B's ki02gf12 cooling and model B's central FUV field
 # (CGOLS_FUV_CLUSTERS=central, the opt-in in cgols.py; the 11-12 Dec runs used the code copy ~/astronomix-ccool-ki02 =
 # a4ec3e8 + that opt-in, byte-identical to cgols.py here),
-# 0 -> 75 Myr, 60 frames, every checkpoint kept. Cooling settings = model-B production, as the 12-06 local
+# 0 -> 75 Myr, 60 frames, checkpoints every second frame. Cooling settings = model-B production, as the 12-06 local
 # runs _C512n128cool / _C512n128cool_CIE (compgpu12).
 #
 #   sbatch -p <partition> -t <time> --export=ALL,CGOLS_RUN_TAG=_C256cool,CGOLS_DIM=256,CGOLS_NUM_CLUSTERS=16,\
@@ -57,7 +57,8 @@ export CGOLS_SOLVER=fd CGOLS_IC_MODE=insitu CGOLS_SHARD_SPLIT="(1, 1, 1, 1)"
 export CGOLS_FEEDBACK=clusters CGOLS_CLUSTER_KERNEL=local CGOLS_CLUSTER_OVERLAP=sum
 export CGOLS_COOLING=1 CGOLS_FUV_CLUSTERS=central CGOLS_COOLING_DT_LIMIT=0 CGOLS_COOLING_SUBCYCLES=32 CGOLS_COOLING_PALLAS=1
 export CGOLS_FUV_KS_A="${CGOLS_FUV_KS_A:-2.5e-4}"
-export CGOLS_NUM_SNAPSHOTS=60 CGOLS_CHECKPOINT_KEEP=0
+export CGOLS_NUM_SNAPSHOTS=60
+# Checkpoints: cgols.py default (since 2026-12-14) = every second frame + the newest one.
 N=${EXP_CL%x*}; R=${EXP_CL#*x}
 WANT_CL=": $N x R = $R pc"; WANT_CUBE="($EXP_CUBE^3-cell cubes)"
 WANT_KS="disk SF Kennicutt-Schmidt $(awk -v a="$CGOLS_FUV_KS_A" 'BEGIN { printf "%g", a }') Sigma^1.4"

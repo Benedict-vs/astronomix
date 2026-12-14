@@ -1376,14 +1376,19 @@ FIG_RUN_DIR = RUN_TAG.lstrip("_") or "untagged"
 # into the same tag continues the checkpoint numbering; a resumed run is
 # bit-identical to one left uninterrupted.
 CHECKPOINT_EVERY = int(os.environ.get("CGOLS_CHECKPOINT_EVERY", "3"))
-CHECKPOINT_KEEP = int(os.environ.get("CGOLS_CHECKPOINT_KEEP", "4"))
+CHECKPOINT_KEEP = int(os.environ.get("CGOLS_CHECKPOINT_KEEP", "1"))
 # Permanent full-state archive on top of the rolling window: checkpoint step k
 # (= frame k, at t = k * t_end / CGOLS_NUM_SNAPSHOTS) is never pruned when
 # k % CGOLS_CHECKPOINT_ARCHIVE_EVERY == 0. 1 keeps every frame's full state,
-# 0 (default) keeps only the newest CHECKPOINT_KEEP. Step numbers are global
+# 0 keeps only the newest CHECKPOINT_KEEP. Default since 2026-12-14 (user):
+# ARCHIVE_EVERY = 2 with KEEP = 1, i.e. every second frame (2.5 Myr at 60
+# frames over 75 Myr) plus the newest one for a restart; pruning runs only after
+# the newest checkpoint is committed, so KEEP = 1 is crash-safe. Before: KEEP = 4,
+# ARCHIVE_EVERY = 0 (production runners overrode it, mostly with KEEP = 0 = all).
+# Step numbers are global
 # frame indices only when every leg resumes into the SAME run tag
 # (CGOLS_RESTART_FROM=latest), which continues the numbering.
-CHECKPOINT_ARCHIVE_EVERY = int(os.environ.get("CGOLS_CHECKPOINT_ARCHIVE_EVERY", "0"))
+CHECKPOINT_ARCHIVE_EVERY = int(os.environ.get("CGOLS_CHECKPOINT_ARCHIVE_EVERY", "2"))
 
 # Frame callbacks per device instead of once on device 0. Multi-process only
 # (one device per process, so every rank fires exactly once on its replicated

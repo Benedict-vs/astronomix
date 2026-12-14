@@ -18,7 +18,7 @@
 # feedback, default preset, local kernel) WITH model B's ki02gf12 cooling and model B's central FUV field
 # (CGOLS_FUV_CLUSTERS=central, the opt-in in cgols.py; the 11-12 Dec runs used the code copy ~/astronomix-ccool-ki02 =
 # a4ec3e8 + that opt-in, byte-identical to cgols.py here),
-# every checkpoint kept. Cooling settings = model-B production, as the 12-06 local runs _C512n128cool /
+# checkpoints every second frame. Cooling settings = model-B production, as the 12-06 local runs _C512n128cool /
 # _C512n128cool_CIE (compgpu12) and the 12-11 HoreKa tests.
 #
 #   sbatch -p gpu-b200,gpu-h200 -t 19:00:00 --export=ALL,CGOLS_RUN_TAG=_C1024n1000cool,CGOLS_DIM=1024,\
@@ -61,7 +61,8 @@ export CGOLS_SOLVER=fd CGOLS_IC_MODE=insitu CGOLS_SHARD_SPLIT="${CGOLS_SHARD_SPL
 export CGOLS_FEEDBACK=clusters CGOLS_CLUSTER_KERNEL=local CGOLS_CLUSTER_OVERLAP=sum
 export CGOLS_COOLING=1 CGOLS_FUV_CLUSTERS=central CGOLS_COOLING_DT_LIMIT=0 CGOLS_COOLING_SUBCYCLES=32 CGOLS_COOLING_PALLAS=1
 export CGOLS_FUV_KS_A="${CGOLS_FUV_KS_A:-2.5e-4}"
-export CGOLS_END_FRACTION="${CGOLS_END_FRACTION:-0.5333333333333333}" CGOLS_NUM_SNAPSHOTS="${CGOLS_NUM_SNAPSHOTS:-32}" CGOLS_CHECKPOINT_KEEP=0
+export CGOLS_END_FRACTION="${CGOLS_END_FRACTION:-0.5333333333333333}" CGOLS_NUM_SNAPSHOTS="${CGOLS_NUM_SNAPSHOTS:-32}"
+# Checkpoints: cgols.py default (since 2026-12-14) = every second frame + the newest one.
 N=${EXP_CL%x*}; R=${EXP_CL#*x}
 WANT_CL=": $N x R = $R pc"; WANT_CUBE="($EXP_CUBE^3-cell cubes)"
 WANT_KS="disk SF Kennicutt-Schmidt $(awk -v a="$CGOLS_FUV_KS_A" 'BEGIN { printf "%g", a }') Sigma^1.4"
