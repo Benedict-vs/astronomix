@@ -5,6 +5,7 @@ One data file, cgols_cost_table.json, feeds everything:
     python cgols_cost_calc.py estimate --scheme fv --model b --res 512 --runs 100 --nodes 8
     python cgols_cost_calc.py estimate -s fd -m a -r 1024 -n 10 -g 16 --platform compgpu12 --end 40
     python cgols_cost_calc.py compare -s fd fv -m b -r 256 512 --platform horeka horeka_b200 -n 100 -N 8
+    python cgols_cost_calc.py estimate -s fd -m c --clusters 1000 -r 2048 --platform horeka_b200 -N 8
     python cgols_cost_calc.py table           # markdown table of all cells to stdout
     python cgols_cost_calc.py build           # write COST_TABLE.md + embed the JSON in the HTML
     python cgols_cost_calc.py record LOG... --tag _B2048 --model b --gpu-type H200 --env "CGOLS_..." --job 134333
@@ -40,9 +41,21 @@ def load():
     return json.loads(TABLE.read_text())
 
 
+def model_id(model, clusters=None):
+    """Model C cells are split by cluster count: C / Ccool = 16 clusters, other counts get the suffix n<count>
+    (Cn1000, Ccooln128)."""
+    return model if not clusters or int(clusters) == 16 else f"{model}n{int(clusters)}"
+
+
+def split_model(m):
+    """'Ccooln128' -> ('Ccool', 128); 'C' -> ('C', 16); 'Bchem' -> ('Bchem', None)."""
+    mm = re.fullmatch(r"(Ccool|C)(?:n(\d+))?", m)
+    return (mm.group(1), int(mm.group(2) or 16)) if mm else (m, None)
+
+
 def step_fraction(data, scheme, model, end_myr):
     prof = data["meta"]["steps_profile"]
-    key = f"{scheme}-{model}"
+    key = f"{scheme}-{split_model(model)[0]}"  # the cluster count does not change the step profile
     key = prof["fallback"].get(key, key)
     xs, fs = prof["myr"], prof[key]["frac"]
     end_myr = min(max(end_myr, 0.0), xs[-1])
@@ -57,7 +70,7 @@ def estimate(data, scheme, model, res, runs=1, gpus=4, platform="horeka", end_my
              gpus_per_run=None):
     """Return a dict with the answer, the provenance flags used, and warnings/errors."""
     scheme = scheme.upper()
-    model = model[0].upper() + model[1:].lower()  # b -> B, bchem -> Bchem
+    model = model[0].upper() + model[1:].lower()  # b -> B, bchem -> Bchem, ccooln128 -> Ccooln128
     meta = data["meta"]
     out = {"errors": [], "warnings": [], "prov": {}}
     cell = data["cells"].get(f"{scheme}|{model}|{res}")
@@ -189,8 +202,9 @@ def fmt_h(h):
 def print_estimate(r, a):
     nodes = f" = {a.nodes} node(s)" if a.nodes else ""
     gt = load()["meta"]["platforms"][a.platform]["gpu_type"]
+    base, ncl = split_model(a.model[0].upper() + a.model[1:].lower())
     mod = {"bchem": "B + chemistry (KROME network instead of the KI02 curve)",
-           "ccool": "C + KI02 cooling"}.get(a.model.lower(), a.model.upper())
+           "ccool": "C + KI02 cooling"}.get(base.lower(), base.upper()) + (f", {ncl} clusters" if ncl else "")
     head = f"{a.runs} x {a.scheme.upper()} model {mod} {a.res}^3 to {a.end:g} Myr on {a.gpus} {gt}{nodes} ({a.platform})"
     print(head)
     for e in r["errors"]:
@@ -224,11 +238,13 @@ def compare(data, a):
     """Every combination of the given schemes/models/resolutions/platforms, one row each."""
     import itertools
     rows = []
-    for s, m, r, pl in itertools.product(a.scheme, a.model, a.res, a.platform):
+    for s, m, r, pl in itertools.product(a.scheme, [model_id(m, a.clusters) if m.lower().startswith("c") else m
+                                                    for m in a.model], a.res, a.platform):
         P = data["meta"]["platforms"][pl]
         g = a.nodes * P["gpus_per_node"] if a.nodes else (a.gpus or P["gpus_per_node"])
         x = estimate(data, s, m, r, a.runs, g, pl, a.end)
-        mod = {"bchem": "B+chem", "ccool": "C+cool"}.get(m.lower(), m.upper())
+        base, ncl = split_model(m[0].upper() + m[1:].lower())
+        mod = {"bchem": "B+chem", "ccool": "C+cool"}.get(base.lower(), base.upper()) + (f" ({ncl} cl.)" if ncl else "")
         head = f"| {s.upper()} {mod} {r}³ | {g} {P['gpu_type']} ({pl}) |"
         if x["errors"] or "run_wall_h" not in x:
             rows.append((float("inf"), head + f" {'; '.join(x['errors'])} | | | | | |"))
@@ -252,8 +268,8 @@ def table_markdown(data):
              "`python cgols_cost_calc.py build`; do not edit by hand.", "",
              "One run, box N²×2N, to 75 Myr. M = measured full run, B = benchmarked, "
              "E = extrapolated (flag of steps / of s/step). Wall and GPU-h include compile and I/O.", "",
-             "| scheme | model | N | GPU | GPUs | steps | s/step | wall | GPU-h | GPU-h/Myr | GiB/GPU | frames GB | ckpt GB | flags | status / note | source |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+             "| scheme | model | clusters | N | GPU | GPUs | steps | s/step | wall | GPU-h | GPU-h/Myr | GiB/GPU | frames GB | ckpt GB | flags | status / note | source |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for key, c in data["cells"].items():
         s, m, n = key.split("|")
         for L in sorted(c["layouts"], key=lambda L: (L.get("gpu_type", "H200"), L["gpus"])):
@@ -262,7 +278,7 @@ def table_markdown(data):
             st = c.get("status", "")
             note = "; ".join(x for x in (st.replace("_", " "), c.get("pending") and f"pending: {c['pending']}") if x)
             mem = f"{'~' if L.get('mem_approx') else ''}{L['mem_gib']:g}"
-            lines.append(f"| {s} | {m} | {n} | {L.get('gpu_type', 'H200')} | {L['gpus']} | {c['steps']:,} | {L['s_per_step']:g} | {fmt_h(wall)} | "
+            lines.append(f"| {s} | {split_model(m)[0]} | {c.get('clusters', '')} | {n} | {L.get('gpu_type', 'H200')} | {L['gpus']} | {c['steps']:,} | {L['s_per_step']:g} | {fmt_h(wall)} | "
                          f"{wall * L['gpus']:,.2f} | {wall * L['gpus'] / 75:.3g} | {mem} | {c['frames_gb']:g} | "
                          f"{c['ckpt_gb']:g} | {flags} | {note} | {L['source']} |")
     return "\n".join(lines) + "\n"
@@ -306,7 +322,10 @@ def held_records(data):
             why = "differs from the table's value: " + text.split("layout (", 1)[-1].rstrip(")")
         else:
             why = "waiting for review"
-        out.append({"tag": rec["tag"], "scheme": rec["scheme"], "model": rec["model"] + ("chem" if rec["config"].get("chemistry") else ""),
+        env = rec.get("env", {})
+        ncl = int(env.get("CGOLS_NUM_CLUSTERS", "16")) if rec["model"] == "C" else None
+        model = rec["model"] + ("chem" if rec["config"].get("chemistry") else "cool" if ncl and env.get("CGOLS_COOLING") == "1" else "")
+        out.append({"tag": rec["tag"], "scheme": rec["scheme"], "model": model_id(model, ncl), "clusters": ncl,
                     "res": rec["res"], "gpu_type": rec["gpu_type"], "gpus": rec["gpus"], "status": rec["status"],
                     "s_per_step": rec["s_per_step"], "steps": rec["steps"], "t_end_myr": rec.get("t_end_myr"),
                     "jobs": rec.get("job_ids") or [], "why": why, "notes": (rec.get("notes") or "")[:300]})
@@ -314,32 +333,68 @@ def held_records(data):
 
 
 def derive_ccool(data):
-    """Recompute the EXTRAPOLATED C + cooling layouts from the CURRENT model C cells (C x the Ccool/C ratios measured
-    at 512^3 on H200), so they follow when a model C value becomes measured. Measured/benchmarked layouts stay."""
+    """Recompute the EXTRAPOLATED C + cooling layouts from the CURRENT model C cells of the same cluster count, so they
+    follow when a model C value becomes measured. C x the C+cooling / C ratios measured at 512^3:
+    - per step: a cooled and an uncooled 512^3 run on the same GPU type and count, both MEASURED (any cluster counts:
+      with the local kernel the count does not change the cost);
+    - steps: the pair with the same cluster count if both step counts are measured, else the 16-cluster pair.
+    Measured/benchmarked layouts stay; a missing C + cooling cell is created where the uncooled cell's steps are measured."""
     C = data["cells"]
-    cc, c5 = C.get("FD|Ccool|512"), C.get("FD|C|512")
-    if not cc or not c5:
+    gt = lambda L: L.get("gpu_type", "H200")
+
+    def at_res(base, res):  # {clusters: (key, cell)} of the FD cells of one base model at one resolution
+        out = {}
+        for k, c in C.items():
+            s, m, r = k.split("|")
+            b, n = split_model(m)
+            if s == "FD" and b == base and r == str(res):
+                out[n] = (k, c)
+        return out
+
+    cool5, hot5 = at_res("Ccool", 512), at_res("C", 512)
+    rp = None
+    for n_c, (_, cc) in sorted(cool5.items()):
+        for n_h, (_, hc) in sorted(hot5.items()):
+            for L in cc["layouts"]:
+                M = next((H for H in hc["layouts"] if L["prov"] == H["prov"] == "MEASURED"
+                          and gt(H) == gt(L) and H["gpus"] == L["gpus"]), None)
+                if M and rp is None:
+                    rp = (L["s_per_step"] / M["s_per_step"], f"{n_c} vs {n_h} clusters, {L['gpus']} x {gt(L)}")
+    if rp is None:
         return
-    h = [L for L in cc["layouts"] if L.get("gpu_type", "H200") == "H200" and L["prov"] == "MEASURED"]
-    c1 = [L for L in c5["layouts"] if L.get("gpu_type", "H200") == "H200" and L["gpus"] == h[0]["gpus"]] if h else []
-    if not h or not c1:
-        return
-    rs, rp = cc["steps"] / c5["steps"], h[0]["s_per_step"] / c1[0]["s_per_step"]
+    rp, rp_src = rp
+
+    def steps_ratio(n):
+        for nn in (n, 16):
+            if nn in cool5 and nn in hot5 and cool5[nn][1]["steps_prov"] == hot5[nn][1]["steps_prov"] == "MEASURED":
+                return cool5[nn][1]["steps"] / hot5[nn][1]["steps"], nn
+        return None, None
+
     for res in RESOLUTIONS:
-        k, src = f"FD|Ccool|{res}", C.get(f"FD|C|{res}")
-        if res == 512 or src is None or k not in C:
-            continue
-        cell = C[k]
-        keep = [L for L in cell["layouts"] if L["prov"] != "EXTRAPOLATED"]
-        have = {(L["gpus"], L.get("gpu_type", "H200")) for L in keep}
-        cell["layouts"] = keep + [
-            {"gpus": L["gpus"], "gpu_type": L.get("gpu_type", "H200"), "s_per_step": round(L["s_per_step"] * rp, 4),
-             "mem_gib": L["mem_gib"], "mem_approx": True, "prov": "EXTRAPOLATED",
-             "source": f"model C at {res}^3 ({L['prov'].lower()}, {L['gpus']} x {L.get('gpu_type', 'H200')}, "
-                       f"{L['s_per_step']} s/step) x the C+cooling / C per-step ratio measured at 512^3 ({rp:.3f})"}
-            for L in src["layouts"] if (L["gpus"], L.get("gpu_type", "H200")) not in have]
-        if cell["steps_prov"] != "MEASURED":
-            cell["steps"] = round(src["steps"] * rs)
+        for n, (_, hc) in sorted(at_res("C", res).items()):
+            k = f"FD|{model_id('Ccool', n)}|{res}"
+            cell = C.get(k)
+            if cell is None:
+                if hc["steps_prov"] != "MEASURED":
+                    continue
+                cell = C[k] = {"steps": hc["steps"], "steps_prov": "EXTRAPOLATED", "frames_gb": hc["frames_gb"],
+                               "ckpt_gb": hc["ckpt_gb"], "clusters": n, "cluster_kernel": hc.get("cluster_kernel"),
+                               "layouts": []}
+            keep = [L for L in cell["layouts"] if L["prov"] != "EXTRAPOLATED"]
+            have = {(L["gpus"], gt(L)) for L in keep}
+            cell["layouts"] = keep + [
+                {"gpus": L["gpus"], "gpu_type": gt(L), "s_per_step": round(L["s_per_step"] * rp, 4),
+                 "mem_gib": L["mem_gib"], "mem_approx": True, "prov": "EXTRAPOLATED",
+                 "source": f"model C ({n} clusters) at {res}^3 ({L['prov'].lower()}, {L['gpus']} x {gt(L)}, "
+                           f"{L['s_per_step']} s/step) x the C+cooling / C per-step ratio measured at 512^3 ({rp:.3f}; {rp_src})"}
+                for L in hc["layouts"] if (L["gpus"], gt(L)) not in have]
+            if cell["steps_prov"] != "MEASURED":
+                rs, nn = steps_ratio(n)
+                if rs:
+                    cell["steps"] = round(hc["steps"] * rs)
+                cell["note"] = (f"{n} clusters; no C + cooling run at {res}^3: model C with {n} clusters at this resolution x "
+                                f"the C+cooling / C ratios measured at 512^3 (steps {rs:.3f} from the {nn}-cluster runs, "
+                                f"per step {rp:.3f}: Pallas cooling costs ~nothing)")
 
 
 def build(data):
@@ -476,22 +531,28 @@ def _ingest_one(data, rec):
     # chemistry runs (KROME network, float64) are their own model: "<model>chem", e.g. Bchem = model B with the
     # KROME network in place of the KI02 cooling curve
     # model C with radiative cooling is its own model "Ccool" (KI02 + Pallas cooling, as model B)
+    # model C cells are split by cluster count (C = 16; Cn1000, Ccooln128, ...)
     env = rec.get("env", {})
     ccool = rec["model"] == "C" and env.get("CGOLS_COOLING") == "1"
-    key = f"{rec['scheme']}|{rec['model']}{'chem' if chem else 'cool' if ccool else ''}|{rec['res']}"
+    ncl = int(env.get("CGOLS_NUM_CLUSTERS", "16")) if rec["model"] == "C" else None
+    key = f"{rec['scheme']}|{model_id(rec['model'] + ('chem' if chem else 'cool' if ccool else ''), ncl)}|{rec['res']}"
     cell = data["cells"].get(key)
     tag = f"{rec['tag']} ({rec['status']}, {rec['gpus']} x {rec['gpu_type']}, jobs {rec['job_ids'] or '-'})"
+    if rec["model"] == "C" and env.get("CGOLS_CLUSTER_PRESET", "default") not in ("default", "physical"):
+        return f"SKIP {tag}: cluster preset {env['CGOLS_CLUSTER_PRESET']} (the table holds the physical model C)", None
     if ccool and (env.get("CGOLS_COOLING_CURVE", "ki02gf12") != "ki02gf12" or env.get("CGOLS_COOLING_PALLAS") != "1"):
         return (f"SKIP {tag}: model C with cooling but not KI02 + Pallas cooling (the table's convention, "
                 "as for model B)"), None
     new_cell = None
-    if cell is None and ccool and rec["status"] == "complete":
+    if cell is None and rec["model"] == "C" and rec["status"] == "complete":  # a new cluster count or C + cooling
+        kern = env.get("CGOLS_CLUSTER_KERNEL", "full")
         new_cell = cell = {
             "steps": rec["steps"], "steps_prov": "MEASURED",
             "frames_gb": rec.get("frames_gb_total") or 0.0, "ckpt_gb": rec.get("ckpt_gb_each") or 0.0,
-            "note": (f"model C with KI02 cooling + FUV heating (Pallas cooling; {env.get('CGOLS_NUM_CLUSTERS', '16')} "
-                     f"clusters, {env.get('CGOLS_CLUSTER_KERNEL', 'full')} kernel, FUV source "
-                     f"{env.get('CGOLS_FUV_CLUSTERS', 'default')}); only this resolution measured"),
+            "clusters": ncl, "cluster_kernel": kern,
+            "note": f"{ncl} clusters, {kern} kernel" + (
+                f", KI02 cooling + FUV heating (Pallas cooling, FUV source {env.get('CGOLS_FUV_CLUSTERS', 'default')})"
+                if ccool else ""),
             "layouts": []}
     if cell is None and chem and rec["status"] == "complete":
         new_cell = cell = {
@@ -705,6 +766,7 @@ def main():
     e.add_argument("-m", "--model", required=True, choices=list("abcABC") + ["bchem", "Bchem", "ccool", "Ccool"],
                    help="A, B, C, Bchem (model B with the KROME network instead of the KI02 curve, fp64) or Ccool (model C + KI02 cooling)")
     e.add_argument("-r", "--res", type=int, required=True, choices=RESOLUTIONS)
+    e.add_argument("--clusters", type=int, default=16, help="model C / Ccool: number of cluster complexes (16, 128, 1000, 8000 where measured)")
     e.add_argument("-n", "--runs", type=int, default=1)
     e.add_argument("-g", "--gpus", type=int, default=None, help="H200s available in total")
     e.add_argument("-N", "--nodes", type=int, default=None,
@@ -719,6 +781,7 @@ def main():
     c.add_argument("-s", "--scheme", nargs="+", default=["fd"], choices=["fd", "fv", "FD", "FV"])
     c.add_argument("-m", "--model", nargs="+", default=["a"], choices=list("abcABC") + ["bchem", "Bchem", "ccool", "Ccool"])
     c.add_argument("-r", "--res", type=int, nargs="+", default=[512], choices=RESOLUTIONS)
+    c.add_argument("--clusters", type=int, default=16, help="model C / Ccool: number of cluster complexes")
     c.add_argument("--platform", nargs="+", default=["horeka"], choices=["horeka", "horeka_b200", "horeka_h100", "compgpu12"])
     c.add_argument("-n", "--runs", type=int, default=1)
     c.add_argument("-g", "--gpus", type=int, default=None)
@@ -776,6 +839,8 @@ def main():
     else:
         gpn = data["meta"]["platforms"][a.platform]["gpus_per_node"]
         a.gpus = a.nodes * gpn if a.nodes else (a.gpus or gpn)
+        if a.model.lower().startswith("c"):
+            a.model = model_id(a.model, a.clusters)
         r = estimate(data, a.scheme, a.model, a.res, a.runs, a.gpus, a.platform, a.end, a.gpus_per_run)
         if a.json:
             r.pop("cell", None)

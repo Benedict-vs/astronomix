@@ -33,7 +33,7 @@ Collect:
   step (the console prints only every 1 %). It is found automatically when it sits next to the
   first log; otherwise pass `--diag`. Steps repeated after a restart are dropped.
 - **The CGOLS_* settings** of the run as one string (`--env`), from the sbatch/queue line:
-  at least `CGOLS_SOLVER`, `CGOLS_COOLING`, `CGOLS_COOLING_PALLAS`, `CGOLS_FEEDBACK`,
+  at least `CGOLS_SOLVER`, `CGOLS_COOLING`, `CGOLS_NUM_CLUSTERS` + `CGOLS_CLUSTER_KERNEL` (model C), `CGOLS_COOLING_PALLAS`, `CGOLS_FEEDBACK`,
   `CGOLS_X64`, `CGOLS_RIEMANN`/`CGOLS_FV_FOFC` if set, and `CGOLS_BENCH_STEPS` for a
   benchmark (the step count then comes from it; no diag log is needed).
 - **Model** (`-m a|b|c`): not printed in the logs. Model C = cluster feedback. The parser
@@ -121,6 +121,10 @@ What the rules do (show the dry run to the user before `--apply`; `--auto` uses 
 - Model C with radiative cooling (`CGOLS_FEEDBACK=clusters` + `CGOLS_COOLING=1`; record it with `-m c --force`)
   is its own model `Ccool` ("C + KI02 cooling"); a complete KI02 + Pallas-cooling run creates its cell. Other
   curves (e.g. CIE) or non-Pallas cooling are skipped, as for model B.
+- Model C cells are split by **cluster count** (`CGOLS_NUM_CLUSTERS`, default 16; always pass it in `--env`):
+  `C` / `Ccool` = 16 clusters, other counts get the suffix `n<count>` (`FD|Cn1000|2048`, `FD|Ccooln128|512`).
+  A complete run with a new count creates its cell; the page has a Clusters selector and column.
+  `estimate`/`compare` take `--clusters N`.
 - SKIPPED automatically: other fp64 runs, model B without Pallas cooling, cells not in the table.
 - `crashed`/`partial`: REPORT ONLY; stays in `incoming/`. Changing a cell's status (e.g.
   `fails`) or note is a decision for the user.
