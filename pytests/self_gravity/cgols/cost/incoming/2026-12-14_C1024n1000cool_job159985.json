@@ -1,0 +1,63 @@
+{
+ "tag": "_C1024n1000cool",
+ "scheme": "FD",
+ "model": "C",
+ "res": 1024,
+ "status": "partial",
+ "gpu_type": "H200",
+ "platform": "horeka",
+ "partition": "gpu-h200",
+ "job_ids": [
+  159985
+ ],
+ "code_commit": "a4ec3e8+fuv_clusters_central.diff (= e876fe23 cgols.py)",
+ "gpus": 4,
+ "nodes": 1,
+ "split": "(1, 2, 2, 1)",
+ "env": {
+  "CGOLS_SOLVER": "fd",
+  "CGOLS_DIM": "1024",
+  "CGOLS_FEEDBACK": "clusters",
+  "CGOLS_NUM_CLUSTERS": "1000",
+  "CGOLS_CLUSTER_KERNEL": "local",
+  "CGOLS_CLUSTER_OVERLAP": "sum",
+  "CGOLS_COOLING": "1",
+  "CGOLS_FUV_CLUSTERS": "central",
+  "CGOLS_COOLING_DT_LIMIT": "0",
+  "CGOLS_COOLING_SUBCYCLES": "32",
+  "CGOLS_COOLING_PALLAS": "1",
+  "CGOLS_FUV_KS_A": "2.5e-4",
+  "CGOLS_IC_MODE": "insitu",
+  "CGOLS_END_FRACTION": "0.5333333333333333",
+  "CGOLS_NUM_SNAPSHOTS": "32",
+  "CGOLS_CHECKPOINT_KEEP": "0",
+  "CGOLS_SHARD_SPLIT": "(1,2,2,1)"
+ },
+ "config": {
+  "precision": "fp32",
+  "cooling_pallas": null,
+  "feedback": "clusters",
+  "riemann": null,
+  "fv_fofc": null,
+  "chemistry": null
+ },
+ "t_end_myr": 40.0,
+ "steps": 21310,
+ "time_integration_s": 53368.1,
+ "time_integration_s_estimated_part": null,
+ "s_per_step": 2.50437,
+ "bench_elapsed_s": null,
+ "s_per_step_includes_compile": true,
+ "mem_compiled_mib_per_gpu": null,
+ "mem_nvidia_smi_gib_peak": null,
+ "ckpt_gb_each": 45.96,
+ "frames_gb_total": 4.292,
+ "sources": {
+  "logs": [
+   "/export/scratch/bschuber/studies/m82_verna/data/horeka_logs/run_C1024n1000cool_console.log"
+  ],
+  "diag_log": "/export/scratch/bschuber/studies/m82_verna/data/horeka_logs/cgols_diag_C1024n1000cool.log"
+ },
+ "recorded": "2026-12-14T13:50:07",
+ "notes": "PLANNED STOP AT 40 Myr (END_FRACTION 32/60, 32 frames every 1.25 Myr; continuation to 75 Myr possible with RESTART_FROM=latest): not a crash/timeout. Model C WITH cooling (--force): KI02 + central FUV (opt-in CGOLS_FUV_CLUSTERS=central; HoreKa code copy ~/astronomix-ccool-ki02 = a4ec3e8 + diff, byte-identical to main e876fe23 cgols.py; _site_env.sh of the b200 copy: XLA autotune level 0), Pallas cooling, 32 sub-cycles; 1000 clusters R = 30 pc (3.07 cells), local kernel; 1 node x 4 H200 (hkn1955), single process, split (1,2,2,1), 32 CPUs, not exclusive, --mem=0 (seff 193 GB host); 2026-12-12 16:03 - 12-13 06:53 (Slurm 14:50:40); 32 checkpoints ~46 GB each on HoreKa $W"
+}
