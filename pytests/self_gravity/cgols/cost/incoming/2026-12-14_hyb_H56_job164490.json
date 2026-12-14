@@ -1,0 +1,53 @@
+{
+ "tag": "_hyb_H56",
+ "scheme": "FD",
+ "model": "B",
+ "res": 256,
+ "status": "partial",
+ "gpu_type": "B200",
+ "platform": "horeka_b200",
+ "partition": "dev-gpu-b200",
+ "job_ids": [
+  164490
+ ],
+ "code_commit": "d63cd87a",
+ "gpus": 1,
+ "nodes": 1,
+ "split": "(1, 1, 1, 1)",
+ "env": {
+  "CGOLS_SOLVER": "fd",
+  "CGOLS_X64": "1",
+  "CGOLS_CHEMISTRY": "1",
+  "CGOLS_CHEM_SOLVER": "hybrid"
+ },
+ "config": {
+  "precision": "fp64",
+  "cooling_pallas": false,
+  "feedback": "central",
+  "riemann": null,
+  "fv_fofc": null,
+  "chemistry": {
+   "network": "?",
+   "field_per_cell": true
+  }
+ },
+ "t_end_myr": 72.5,
+ "steps": 296,
+ "time_integration_s": 648.9,
+ "time_integration_s_estimated_part": null,
+ "s_per_step": 2.19223,
+ "bench_elapsed_s": null,
+ "s_per_step_includes_compile": true,
+ "mem_compiled_mib_per_gpu": null,
+ "mem_nvidia_smi_gib_peak": null,
+ "ckpt_gb_each": null,
+ "frames_gb_total": null,
+ "sources": {
+  "logs": [
+   "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/horeka/hybrid164490/legs/_hyb_H56.log"
+  ],
+  "diag_log": "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/horeka/hybrid164490/cgols_logs/cgols_diag_hyb_H56.log"
+ },
+ "recorded": "2026-12-14T19:49:53",
+ "notes": "TEST LEG, not a run: 70->72.5 Myr (296 steps) from ckpt 56 of _chem256fuv_v3; reaction solver hybrid (Lorenzo's emulator v2, branch chem-hybrid-emulator); 3 legs in parallel on 3 B200 of one node; wall time includes compile"
+}
