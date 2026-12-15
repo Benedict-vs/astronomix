@@ -40,6 +40,9 @@ Usage (from this directory, any python env with astronomix + tensorstore):
     python cgols_emission.py --tag _A2048 --source frames
     python cgols_emission.py --tag _A512new --figures-only
     python cgols_emission.py --tag _B1024 --temperature-model ki02gf12 --checkpoint-dir <ckpts>
+    python cgols_emission.py --tag _B1024 --temperature-model ki02gf12 --checkpoint-dir <ckpts> \\
+        --save-maps <dir> --cache <new cache>        # keep every checkpoint's KI02 maps
+    python cgols_emission.py --tag _B1024 --temperature-model ki02gf12 --source frames --frames-dir <dir>
 The cache is resumable: snapshots already in it are skipped.
 """
 
@@ -110,6 +113,15 @@ _parser.add_argument(
     default="cgols",
     help="cgols: fully ionised, mu = 0.6 (models A and C, legacy CIE B); "
     "ki02gf12: model B's KI02 + GF12 temperature and ionisation (checkpoints only)",
+)
+_parser.add_argument(
+    "--save-maps",
+    default=None,
+    metavar="DIR",
+    help="also write each checkpoint's raw edge-on maps (both planes, all components, no disk mask) "
+    "to DIR/frame_<step>.npz in the in-situ frame format (emission_* + time_myr, float32), tagged "
+    "with the temperature model; read back with --source frames --frames-dir DIR. A snapshot "
+    "already in the cache is redone when its map file is missing. Checkpoints, default band only",
 )
 _parser.add_argument("--threads", type=int, default=16, help="CPU threads (XLA + tensorstore)")
 _parser.add_argument("--figures-only", action="store_true", help="re-render the figures from the cache")
@@ -399,6 +411,36 @@ def frame_files(frames_directory):
             if "emission_xray_cgols_xz" in frame.files:
                 with_maps.append((float(frame["time_myr"]), path))
     return [path for _, path in sorted(with_maps)]
+
+
+def saved_maps_model(frames_directory):
+    """The temperature model of a --save-maps directory (``map_temperature_model``), else None.
+
+    In-situ frames (cgols.py) carry no such key: their maps use the mu = 0.6 gas.
+    """
+    files = sorted(glob.glob(os.path.join(frames_directory, "frame_*.npz")))
+    if not files:
+        return None
+    with np.load(files[0]) as frame:
+        return str(frame["map_temperature_model"]) if "map_temperature_model" in frame.files else None
+
+
+def save_snapshot_maps(directory, snapshot, temperature_model):
+    """Write a checkpoint's raw maps as ``directory/frame_<step>.npz`` (atomically)."""
+    os.makedirs(directory, exist_ok=True)
+    path = os.path.join(directory, f"frame_{snapshot.index:04d}.npz")
+    arrays = {f"emission_{name}": np.asarray(value, dtype=np.float32) for name, value in snapshot.maps.items()}
+    arrays.update(
+        time_myr=np.float64(snapshot.time_myr),
+        map_temperature_model=np.str_(temperature_model),
+        map_solar_abundances=np.str_(ARGS.solar_abundances),
+        map_cell_size_kpc=np.float64(snapshot.cell_size_kpc),
+        map_checkpoint_step=np.int32(snapshot.index),
+    )
+    temporary = path + ".tmp.npz"
+    np.savez_compressed(temporary, **arrays)
+    os.replace(temporary, path)
+    return path
 
 
 def frame_snapshot(path, index):
@@ -793,8 +835,12 @@ def main():
             located = {step: os.path.join(checkpoint_directory, str(step)) for step in steps}
         else:
             files = frame_files(frames_directory)
-            available = list(range(len(files)))
-            located = dict(enumerate(files))
+            if saved_maps_model(frames_directory) is not None:
+                # --save-maps files are numbered by checkpoint step (thinned: 2, 4, ...)
+                located = {int(os.path.basename(path)[len("frame_"):-len(".npz")]): path for path in files}
+            else:
+                located = dict(enumerate(files))
+            available = sorted(located)
         selected = parse_steps(ARGS.steps, available)
         if not selected:
             raise SystemExit(f"no {source} found for --steps {ARGS.steps} ({checkpoint_directory} / {frames_directory})")
@@ -806,11 +852,17 @@ def main():
                 f"{SOLAR_ABUNDANCE_SET} solar; --solar-abundances {ARGS.solar_abundances} "
                 "needs the checkpoints"
             )
-        if source != "checkpoints" and ARGS.temperature_model != "cgols":
+        frames_model = saved_maps_model(frames_directory) if source == "frames" else None
+        if source == "frames" and (frames_model or "cgols") != ARGS.temperature_model:
             raise SystemExit(
-                "--temperature-model ki02gf12 needs the checkpoints: the in-situ frame maps "
-                "use the mu = 0.6 temperature"
+                f"--temperature-model {ARGS.temperature_model}: the maps in {frames_directory} were made "
+                f"with {frames_model or 'cgols (mu = 0.6, in-situ frames)'}; use the checkpoints or "
+                "maps saved with --save-maps under that model"
             )
+        if ARGS.save_maps and (
+            source != "checkpoints" or ARGS.xray_band != "0.3-2" or ARGS.xray_photons_nh is not None
+        ):
+            raise SystemExit("--save-maps needs --source checkpoints and the default 0.3-2 keV energy band")
         if chemistry and ARGS.temperature_model != "cgols":
             raise SystemExit("--temperature-model: a chemistry run carries its own temperature and ionisation")
         # the model the maps were made with: a chemistry run's own gas, or the option
@@ -842,14 +894,20 @@ def main():
             halpha_disk_mask_kpc=np.nan if ARGS.halpha_disk_mask_kpc is None else ARGS.halpha_disk_mask_kpc,
             temperature_model=temperature_model,
         )
+        save_maps_directory = _resolve(ARGS.save_maps) if ARGS.save_maps else None
         for index in selected:
-            if index in records:
+            maps_missing = save_maps_directory is not None and not os.path.exists(
+                os.path.join(save_maps_directory, f"frame_{index:04d}.npz")
+            )
+            if index in records and not maps_missing:
                 continue
             start = time.perf_counter()
             if source == "checkpoints":
                 snapshot = checkpoint_snapshot(located[index], index, table, settings, ARGS.threads, ionisation)
             else:
                 snapshot = frame_snapshot(located[index], index)
+            if save_maps_directory is not None:
+                save_snapshot_maps(save_maps_directory, snapshot, temperature_model)
             summary, products = summarise(snapshot, ARGS.metallicity, ARGS.halpha_disk_mask_kpc)
             summary["time_myr"] = snapshot.time_myr
             records[index] = summary
