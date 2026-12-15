@@ -385,8 +385,8 @@ const FACTORS = [
   { name: "Chemistry off → kernel", what: "model B → KROME network, per-cell kernel", x: "FD|B|", y: "FD|Bchem|", bridge: "FD|B|" },
   { name: "Chemistry off → hybrid", what: "emulator in thin gas, kernel at n_H ≥ 1", x: "FD|B|", y: "FD|Bchem_hybrid|", bridge: "FD|B|" },
   { name: "Chemistry off → emulator", what: "emulator everywhere", x: "FD|B|", y: "FD|Bchem_emulator|", bridge: "FD|B|" },
-  { name: "Chemistry kernel → hybrid", what: "reaction solver", x: "FD|Bchem|", y: "FD|Bchem_hybrid|", bridge: "FD|B|" },
-  { name: "Chemistry kernel → emulator", what: "reaction solver", x: "FD|Bchem|", y: "FD|Bchem_emulator|", bridge: "FD|B|" },
+  { name: "Chemistry hybrid → kernel", what: "reaction solver", x: "FD|Bchem_hybrid|", y: "FD|Bchem|", bridge: "FD|B|" },
+  { name: "Chemistry emulator → kernel", what: "reaction solver", x: "FD|Bchem_emulator|", y: "FD|Bchem|", bridge: "FD|B|" },
   { name: "FD → FV", what: "model A", x: "FD|A|", y: "FV|A|" },
 ];
 function bestLayout(cell, type) {  // best data first, then fewest GPUs
@@ -435,7 +435,8 @@ function renderFactors() {
     `In short: B costs about the same as A (fewer steps at low resolution); C costs 1.1–1.3× A where both are measured with the same output (512³, 1024³); ` +
     `chemistry is the expensive switch: at 256³ ≈ 48× model B with the kernel solver, ≈ 28× with the hybrid, ≈ 21× with the emulator (no complete emulator run yet). ` +
     `The 512³ chemistry run (kernel, B200) has no model-B B200 run to compare with. ` +
-    `On one GPU from the same state (B200 test legs, 70–72.5 Myr) hybrid and emulator take 0.52× and 0.39× the kernel's time per step; with the hybrid's 5 % more steps that is ≈ 0.54× and 0.40× the GPU-h, close to the † values. ` +
+    `On one GPU from the same state (B200 test legs, 70–72.5 Myr) the kernel takes 1.92× the hybrid's and 2.58× the emulator's time per step. ` +
+    `The † conversion uses model B's GPU ratio (B200 1.53× faster than H200 at 256³), but the chemistry kernel gains only ≈ 1.2× from a B200, so the † kernel factors are on the low side. ` +
     `FV costs about a sixth of FD. ` +
     `The measured runs did not all write the same number of checkpoints, which moves single entries by up to ~20 % (e.g. C at 256³).`;
 }
