@@ -3,7 +3,7 @@
  "scheme": "FD",
  "model": "B",
  "res": 256,
- "status": "partial",
+ "status": "complete",
  "gpu_type": "B200",
  "platform": "horeka_b200",
  "partition": "gpu-b200",
@@ -28,7 +28,8 @@
   "fv_fofc": null,
   "chemistry": {
    "network": "?",
-   "field_per_cell": true
+   "field_per_cell": true,
+   "solver": "hybrid"
   }
  },
  "t_end_myr": 75.0,
@@ -49,5 +50,5 @@
   "diag_log": "/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_logs/horeka/hybrid164491/cgols_logs/cgols_diag_chem256hyb.log"
  },
  "recorded": "2026-12-15T01:00:33",
- "notes": "HYBRID reaction solver (Lorenzo's emulator v2 in thin gas + kernel at n_H>=1, branch chem-hybrid-emulator), complete 0-75 Myr run; recorded as partial ON PURPOSE so it is held: the cost table cannot yet tell the hybrid from the kernel Bchem cell"
+ "notes": "HYBRID reaction solver (Lorenzo's emulator v2 in thin gas + kernel at n_H>=1, branch chem-hybrid-emulator), complete 0-75 Myr run; first recorded as partial on purpose (held until the table split chemistry by reaction solver); status set to complete 2026-12-15 when the split was made"
 }

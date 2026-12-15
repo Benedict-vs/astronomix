@@ -1,7 +1,7 @@
 {
  "meta": {
   "title": "CGOLS run cost table (H200)",
-  "updated": "2026-12-14",
+  "updated": "2026-12-15",
   "description": "Time and cost of one CGOLS run (box N^2 x 2N, to 75 Myr) per scheme, model and resolution on NVIDIA H200 (HoreKa gpu-h200 and compgpu12). Single source of truth for cgols_cost_calc.py (CLI + markdown table) and cgols_cost_calculator.html (embedded copy, rebuilt by `python cgols_cost_calc.py build`).",
   "provenance_flags": {
    "MEASURED": "full run to 75 Myr; s/step = time_integration wall (incl. JIT compile + frame/checkpoint I/O) / number of steps",
@@ -782,7 +782,7 @@
    "steps_prov": "MEASURED",
    "frames_gb": 1.28,
    "ckpt_gb": 5.41,
-   "note": "model B with the KROME network in place of the KI02 curve (react_galaxy_ism_plus_cr_fuv_savin, radiation field per cell), fp64; only this resolution measured | model renamed Achem -> Bchem (2026-12-10)",
+   "note": "model B with the KROME network in place of the KI02 curve (react_galaxy_ism_plus_cr_fuv_savin, radiation field per cell), kernel reaction solver (per-cell KROME kernel, the default), fp64 | model renamed Achem -> Bchem (2026-12-10)",
    "layouts": [
     {
      "gpus": 1,
@@ -793,14 +793,15 @@
      "prov": "MEASURED",
      "source": "_chem256fuv_v3 compgpu12 jobs - (6bbf78f), 46,934.7 s / 8,156 steps; record incoming/ingested/2026-12-05_chem256fuv_v3.json; memory = 48,300 MiB compiled (5-step bench of the same code, per the record's note) + ~10 GiB Warp buffers outside XLA; GPU sharing after the start not checked"
     }
-   ]
+   ],
+   "chem_solver": "kernel"
   },
   "FD|Bchem|512": {
    "steps": 20234,
    "steps_prov": "MEASURED",
    "frames_gb": 5.2,
    "ckpt_gb": 40.8,
-   "note": "model B with the KROME network in place of the KI02 curve (react_galaxy_ism_plus_cr_fuv_savin, radiation field per cell), fp64; only this resolution measured",
+   "note": "model B with the KROME network in place of the KI02 curve (react_galaxy_ism_plus_cr_fuv_savin, radiation field per cell), kernel reaction solver (per-cell KROME kernel, the default), fp64",
    "layouts": [
     {
      "gpus": 4,
@@ -811,7 +812,8 @@
      "prov": "MEASURED",
      "source": "_chem512 horeka_b200 jobs [144775, 146725, 149055] (b8c84e4 + runner a4ec3e8 (astronomix-chem copy)), 138,830.1 s / 20,234 steps; record incoming/ingested/2026-12-10_chem512_job144775.json"
     }
-   ]
+   ],
+   "chem_solver": "kernel"
   },
   "FD|Ccool|512": {
    "steps": 24649,
@@ -1105,6 +1107,45 @@
     }
    ],
    "note": "1000 clusters; no C + cooling run at 2048^3: model C with 1000 clusters at this resolution x the C+cooling / C ratios measured at 512^3 (steps 1.019 from the 16-cluster runs, per step 0.992: Pallas cooling costs ~nothing)"
+  },
+  "FD|Bchem_hybrid|256": {
+   "steps": 8542,
+   "steps_prov": "MEASURED",
+   "frames_gb": 1.28,
+   "ckpt_gb": 0.0,
+   "chem_solver": "hybrid",
+   "note": "model B with the KROME network, hybrid reaction solver (Lorenzo's emulator v2 in thin gas, kernel at n_H >= 1; branch chem-hybrid-emulator), fp64. Same GPU and state, test legs 70 -> 72.5 Myr from the same checkpoint, 1 B200 each (job 164490, compile included): kernel 4.219, hybrid 2.192, emulator 1.633 s/step",
+   "layouts": [
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 2.15043,
+     "mem_gib": 57.2,
+     "mem_approx": true,
+     "prov": "MEASURED",
+     "source": "_chem256hyb horeka_b200 jobs [164491] (d63cd87a), 18,369.0 s / 8,542 steps; record incoming/ingested/2026-12-15_chem256hyb_job164491.json; memory not recorded: the kernel run's 57.2 GiB (H200)"
+    }
+   ]
+  },
+  "FD|Bchem_emulator|256": {
+   "steps": 8542,
+   "steps_prov": "EXTRAPOLATED",
+   "frames_gb": 1.28,
+   "ckpt_gb": 5.41,
+   "chem_solver": "emulator",
+   "status": "never_run",
+   "note": "emulator-only reaction solver (Lorenzo's emulator v2 everywhere), fp64: no complete run yet. The hybrid run's steps and s/step x the emulator / hybrid ratio of the test legs 70 -> 72.5 Myr from the same checkpoint, 1 B200 each (job 164490, compile included) (0.745)",
+   "layouts": [
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 1.6015,
+     "mem_gib": 57.2,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "source": "_chem256hyb (measured, 1 x B200, 2.15043 s/step) x emulator / hybrid s/step of the test legs _hyb_E56 / _hyb_H56 (job 164490: 1.63266 / 2.19223 = 0.745)"
+    }
+   ]
   }
  }
 }

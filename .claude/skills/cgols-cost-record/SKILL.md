@@ -34,7 +34,7 @@ Collect:
   first log; otherwise pass `--diag`. Steps repeated after a restart are dropped.
 - **The CGOLS_* settings** of the run as one string (`--env`), from the sbatch/queue line:
   at least `CGOLS_SOLVER`, `CGOLS_COOLING`, `CGOLS_NUM_CLUSTERS` + `CGOLS_CLUSTER_KERNEL` (model C), `CGOLS_COOLING_PALLAS`, `CGOLS_FEEDBACK`,
-  `CGOLS_X64`, `CGOLS_RIEMANN`/`CGOLS_FV_FOFC` if set, and `CGOLS_BENCH_STEPS` for a
+  `CGOLS_X64`, `CGOLS_CHEMISTRY` + `CGOLS_CHEM_SOLVER` (chemistry), `CGOLS_RIEMANN`/`CGOLS_FV_FOFC` if set, and `CGOLS_BENCH_STEPS` for a
   benchmark (the step count then comes from it; no diag log is needed).
 - **Model** (`-m a|b|c`): not printed in the logs. Model C = cluster feedback. The parser
   refuses a model that contradicts the cooling line (B = cooling on).
@@ -125,6 +125,9 @@ What the rules do (show the dry run to the user before `--apply`; `--auto` uses 
   `C` / `Ccool` = 16 clusters, other counts get the suffix `n<count>` (`FD|Cn1000|2048`, `FD|Ccooln128|512`).
   A complete run with a new count creates its cell; the page has a Clusters selector and column.
   `estimate`/`compare` take `--clusters N`.
+- Chemistry cells are split by **reaction solver** (`CGOLS_CHEM_SOLVER`, default `kernel`; always pass it in `--env`):
+  `Bchem` = kernel, `Bchem_hybrid`, `Bchem_emulator`. A complete run with a solver the table lacks at that resolution
+  creates its cell (record it as `complete`, not `partial`). `estimate`/`compare` take `--chem-solver`.
 - SKIPPED automatically: other fp64 runs, model B without Pallas cooling, cells not in the table.
 - `crashed`/`partial`: REPORT ONLY; stays in `incoming/`. Changing a cell's status (e.g.
   `fails`) or note is a decision for the user.

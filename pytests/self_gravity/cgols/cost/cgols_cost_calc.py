@@ -41,9 +41,14 @@ def load():
     return json.loads(TABLE.read_text())
 
 
-def model_id(model, clusters=None):
+CHEM_SOLVERS = ("kernel", "hybrid", "emulator")  # CGOLS_CHEM_SOLVER; kernel = the per-cell KROME kernel (default)
+
+
+def model_id(model, clusters=None, chem_solver=None):
     """Model C cells are split by cluster count: C / Ccool = 16 clusters, other counts get the suffix n<count>
-    (Cn1000, Ccooln128)."""
+    (Cn1000, Ccooln128). Chemistry cells are split by reaction solver: Bchem = kernel, Bchem_hybrid, Bchem_emulator."""
+    if model.endswith("chem") and chem_solver and chem_solver != "kernel":
+        return f"{model}_{chem_solver}"
     return model if not clusters or int(clusters) == 16 else f"{model}n{int(clusters)}"
 
 
@@ -55,7 +60,7 @@ def split_model(m):
 
 def step_fraction(data, scheme, model, end_myr):
     prof = data["meta"]["steps_profile"]
-    key = f"{scheme}-{split_model(model)[0]}"  # the cluster count does not change the step profile
+    key = f"{scheme}-{split_model(model)[0].split('_')[0]}"  # cluster count / chemistry solver: same step profile
     key = prof["fallback"].get(key, key)
     xs, fs = prof["myr"], prof[key]["frac"]
     end_myr = min(max(end_myr, 0.0), xs[-1])
@@ -70,7 +75,7 @@ def estimate(data, scheme, model, res, runs=1, gpus=4, platform="horeka", end_my
              gpus_per_run=None):
     """Return a dict with the answer, the provenance flags used, and warnings/errors."""
     scheme = scheme.upper()
-    model = model[0].upper() + model[1:].lower()  # b -> B, bchem -> Bchem, ccooln128 -> Ccooln128
+    model = model[0].upper() + model[1:].lower()  # b -> B, bchem -> Bchem, ccooln128 -> Ccooln128, bchem_hybrid
     meta = data["meta"]
     out = {"errors": [], "warnings": [], "prov": {}}
     cell = data["cells"].get(f"{scheme}|{model}|{res}")
@@ -203,7 +208,8 @@ def print_estimate(r, a):
     nodes = f" = {a.nodes} node(s)" if a.nodes else ""
     gt = load()["meta"]["platforms"][a.platform]["gpu_type"]
     base, ncl = split_model(a.model[0].upper() + a.model[1:].lower())
-    mod = {"bchem": "B + chemistry (KROME network instead of the KI02 curve)",
+    base, _, solver = base.partition("_")
+    mod = {"bchem": f"B + chemistry (KROME network instead of the KI02 curve, {solver or 'kernel'} reaction solver)",
            "ccool": "C + KI02 cooling"}.get(base.lower(), base.upper()) + (f", {ncl} clusters" if ncl else "")
     head = f"{a.runs} x {a.scheme.upper()} model {mod} {a.res}^3 to {a.end:g} Myr on {a.gpus} {gt}{nodes} ({a.platform})"
     print(head)
@@ -238,13 +244,15 @@ def compare(data, a):
     """Every combination of the given schemes/models/resolutions/platforms, one row each."""
     import itertools
     rows = []
-    for s, m, r, pl in itertools.product(a.scheme, [model_id(m, a.clusters) if m.lower().startswith("c") else m
-                                                    for m in a.model], a.res, a.platform):
+    ids = [model_id(m, a.clusters) if m.lower().startswith("c") else model_id("Bchem", chem_solver=a.chem_solver)
+           if m.lower() == "bchem" else m for m in a.model]
+    for s, m, r, pl in itertools.product(a.scheme, ids, a.res, a.platform):
         P = data["meta"]["platforms"][pl]
         g = a.nodes * P["gpus_per_node"] if a.nodes else (a.gpus or P["gpus_per_node"])
         x = estimate(data, s, m, r, a.runs, g, pl, a.end)
         base, ncl = split_model(m[0].upper() + m[1:].lower())
-        mod = {"bchem": "B+chem", "ccool": "C+cool"}.get(base.lower(), base.upper()) + (f" ({ncl} cl.)" if ncl else "")
+        base, _, solver = base.partition("_")
+        mod = {"bchem": "B+chem", "ccool": "C+cool"}.get(base.lower(), base.upper()) + (f" ({ncl} cl.)" if ncl else "") + (f" ({solver})" if solver else "")
         head = f"| {s.upper()} {mod} {r}³ | {g} {P['gpu_type']} ({pl}) |"
         if x["errors"] or "run_wall_h" not in x:
             rows.append((float("inf"), head + f" {'; '.join(x['errors'])} | | | | | |"))
@@ -325,7 +333,7 @@ def held_records(data):
         env = rec.get("env", {})
         ncl = int(env.get("CGOLS_NUM_CLUSTERS", "16")) if rec["model"] == "C" else None
         model = rec["model"] + ("chem" if rec["config"].get("chemistry") else "cool" if ncl and env.get("CGOLS_COOLING") == "1" else "")
-        out.append({"tag": rec["tag"], "scheme": rec["scheme"], "model": model_id(model, ncl), "clusters": ncl,
+        out.append({"tag": rec["tag"], "scheme": rec["scheme"], "model": model_id(model, ncl, env.get("CGOLS_CHEM_SOLVER")), "clusters": ncl,
                     "res": rec["res"], "gpu_type": rec["gpu_type"], "gpus": rec["gpus"], "status": rec["status"],
                     "s_per_step": rec["s_per_step"], "steps": rec["steps"], "t_end_myr": rec.get("t_end_myr"),
                     "jobs": rec.get("job_ids") or [], "why": why, "notes": (rec.get("notes") or "")[:300]})
@@ -496,7 +504,8 @@ def record(a):
             # non-equilibrium chemistry (KROME network; the hydro is the model's): the network file and the
             # radiation field (CGOLS_CHEM_FUV=1: a field per cell, the default of the chemistry runs)
             "chemistry": ({"network": Path(env.get("CGOLS_CHEM_NETWORK", "?")).name,
-                           "field_per_cell": env.get("CGOLS_CHEM_FUV", "1") == "1"}
+                           "field_per_cell": env.get("CGOLS_CHEM_FUV", "1") == "1",
+                           "solver": env.get("CGOLS_CHEM_SOLVER", "kernel")}
                           if env.get("CGOLS_CHEMISTRY") == "1" else None)},
         "t_end_myr": round(t_end * 75 / T_END_CODE, 3) if t_end else None,
         "steps": steps, "time_integration_s": round(ti, 1),
@@ -535,7 +544,10 @@ def _ingest_one(data, rec):
     env = rec.get("env", {})
     ccool = rec["model"] == "C" and env.get("CGOLS_COOLING") == "1"
     ncl = int(env.get("CGOLS_NUM_CLUSTERS", "16")) if rec["model"] == "C" else None
-    key = f"{rec['scheme']}|{model_id(rec['model'] + ('chem' if chem else 'cool' if ccool else ''), ncl)}|{rec['res']}"
+    chem_solver = env.get("CGOLS_CHEM_SOLVER", "kernel") if chem else None  # chemistry cells are split by reaction solver
+    if chem and chem_solver not in CHEM_SOLVERS:
+        return f"SKIP {rec['tag']}: unknown chemistry solver {chem_solver}", None
+    key = f"{rec['scheme']}|{model_id(rec['model'] + ('chem' if chem else 'cool' if ccool else ''), ncl, chem_solver)}|{rec['res']}"
     cell = data["cells"].get(key)
     tag = f"{rec['tag']} ({rec['status']}, {rec['gpus']} x {rec['gpu_type']}, jobs {rec['job_ids'] or '-'})"
     if rec["model"] == "C" and env.get("CGOLS_CLUSTER_PRESET", "default") not in ("default", "physical"):
@@ -558,9 +570,10 @@ def _ingest_one(data, rec):
         new_cell = cell = {
             "steps": rec["steps"], "steps_prov": "MEASURED",
             "frames_gb": rec.get("frames_gb_total") or 0.0, "ckpt_gb": rec.get("ckpt_gb_each") or 0.0,
+            "chem_solver": chem_solver,
             "note": (f"model {rec['model']} with the KROME network in place of the KI02 curve ({chem.get('network')}, "
                      f"{'radiation field per cell' if chem.get('field_per_cell') else 'one radiation field'}), "
-                     f"{rec['config'].get('precision')}; only this resolution measured"),
+                     f"{chem_solver} reaction solver, {rec['config'].get('precision')}"),
             "layouts": []}
     if cell is None:
         return f"SKIP {tag}: no cell {key} in the table", None
@@ -767,6 +780,7 @@ def main():
                    help="A, B, C, Bchem (model B with the KROME network instead of the KI02 curve, fp64) or Ccool (model C + KI02 cooling)")
     e.add_argument("-r", "--res", type=int, required=True, choices=RESOLUTIONS)
     e.add_argument("--clusters", type=int, default=16, help="model C / Ccool: number of cluster complexes (16, 128, 1000, 8000 where measured)")
+    e.add_argument("--chem-solver", default="kernel", choices=CHEM_SOLVERS, help="Bchem: reaction solver (CGOLS_CHEM_SOLVER)")
     e.add_argument("-n", "--runs", type=int, default=1)
     e.add_argument("-g", "--gpus", type=int, default=None, help="H200s available in total")
     e.add_argument("-N", "--nodes", type=int, default=None,
@@ -782,6 +796,7 @@ def main():
     c.add_argument("-m", "--model", nargs="+", default=["a"], choices=list("abcABC") + ["bchem", "Bchem", "ccool", "Ccool"])
     c.add_argument("-r", "--res", type=int, nargs="+", default=[512], choices=RESOLUTIONS)
     c.add_argument("--clusters", type=int, default=16, help="model C / Ccool: number of cluster complexes")
+    c.add_argument("--chem-solver", default="kernel", choices=CHEM_SOLVERS, help="Bchem: reaction solver")
     c.add_argument("--platform", nargs="+", default=["horeka"], choices=["horeka", "horeka_b200", "horeka_h100", "compgpu12"])
     c.add_argument("-n", "--runs", type=int, default=1)
     c.add_argument("-g", "--gpus", type=int, default=None)
@@ -841,6 +856,8 @@ def main():
         a.gpus = a.nodes * gpn if a.nodes else (a.gpus or gpn)
         if a.model.lower().startswith("c"):
             a.model = model_id(a.model, a.clusters)
+        elif a.model.lower() == "bchem":
+            a.model = model_id("Bchem", chem_solver=a.chem_solver)
         r = estimate(data, a.scheme, a.model, a.res, a.runs, a.gpus, a.platform, a.end, a.gpus_per_run)
         if a.json:
             r.pop("cell", None)

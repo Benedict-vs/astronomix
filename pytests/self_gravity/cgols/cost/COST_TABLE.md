@@ -1,6 +1,6 @@
 # CGOLS run cost table (H200)
 
-Generated from `cgols_cost_table.json` (updated 2026-12-14) by `python cgols_cost_calc.py build`; do not edit by hand.
+Generated from `cgols_cost_table.json` (updated 2026-12-15) by `python cgols_cost_calc.py build`; do not edit by hand.
 
 One run, box N²×2N, to 75 Myr. M = measured full run, B = benchmarked, E = extrapolated (flag of steps / of s/step). Wall and GPU-h include compile and I/O.
 
@@ -64,3 +64,5 @@ One run, box N²×2N, to 75 Myr. M = measured full run, B = benchmarked, E = ext
 | FD | Ccool | 1000 | 1024 | H200 | 4 | 51,724 | 2.3294 | 33.5 h | 133.87 | 1.78 | ~77.7 | 7.93 | 46 | E/E |  | model C (1000 clusters) at 1024^3 (benchmarked, 4 x H200, 2.3475 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992; 128 vs 16 clusters, 1 x H200) |
 | FD | Ccool | 1000 | 1024 | H200 | 8 | 51,724 | 1.3275 | 19.1 h | 152.59 | 2.03 | ~69 | 7.93 | 46 | E/E |  | model C (1000 clusters) at 1024^3 (measured, 8 x H200, 1.33777 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992; 128 vs 16 clusters, 1 x H200) |
 | FD | Ccool | 1000 | 2048 | B200 | 32 | 117,266 | 1.8488 | 2.5 d | 1,927.12 | 25.7 | ~105 | 31.7 | 365.7 | E/E |  | model C (1000 clusters) at 2048^3 (measured, 32 x B200, 1.86314 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992; 128 vs 16 clusters, 1 x H200) |
+| FD | Bchem_hybrid |  | 256 | B200 | 1 | 8,542 | 2.15043 | 5.1 h | 5.10 | 0.068 | ~57.2 | 1.28 | 0 | M/M |  | _chem256hyb horeka_b200 jobs [164491] (d63cd87a), 18,369.0 s / 8,542 steps; record incoming/ingested/2026-12-15_chem256hyb_job164491.json; memory not recorded: the kernel run's 57.2 GiB (H200) |
+| FD | Bchem_emulator |  | 256 | B200 | 1 | 8,542 | 1.6015 | 3.8 h | 3.80 | 0.0507 | ~57.2 | 1.28 | 5.41 | E/E | never run | _chem256hyb (measured, 1 x B200, 2.15043 s/step) x emulator / hybrid s/step of the test legs _hyb_E56 / _hyb_H56 (job 164490: 1.63266 / 2.19223 = 0.745) |
