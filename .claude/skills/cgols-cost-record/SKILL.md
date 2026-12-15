@@ -131,6 +131,10 @@ What the rules do (show the dry run to the user before `--apply`; `--auto` uses 
 - SKIPPED automatically: other fp64 runs, model B without Pallas cooling, cells not in the table.
 - `crashed`/`partial`: REPORT ONLY; stays in `incoming/`. Changing a cell's status (e.g.
   `fails`) or note is a decision for the user.
+- Every setup has both an H200 and a B200 value: `build` converts the GPU type a setup was not run on
+  (`derived: "gpu"`, EXTRAPOLATED; B200 = H200 / 1.5 for hydro, / 1.2 for chemistry, `GPU_RATIO` in
+  `cgols_cost_calc.py`). A real record of that GPU count and type replaces the conversion; a benchmark still counts
+  as filling a missing GPU type for `--auto`.
 - B200/H100 layouts only show up when that platform is chosen in the calculator; the H200
   packing factors (several small runs per GPU) are not applied to other GPU types.
 

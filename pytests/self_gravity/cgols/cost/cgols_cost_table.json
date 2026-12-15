@@ -210,6 +210,16 @@
      "mem_gib": 0.66,
      "prov": "MEASURED",
      "source": "_A128s1 local, no ckpts: cgols_logs/diagnostics/run_A128s1_console.log (s2, s3 identical)"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.0132,
+     "mem_gib": 0.66,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (1 x H200, 0.0198 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ]
   },
@@ -225,6 +235,16 @@
      "mem_gib": 4.79,
      "prov": "MEASURED",
      "source": "_A256s1 local, no ckpts: cgols_logs/diagnostics/run_A256s1_console.log; steps from _A256 (run_A256_console.log)"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.07467,
+     "mem_gib": 4.79,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (1 x H200, 0.112 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ]
   },
@@ -249,6 +269,26 @@
      "mem_approx": true,
      "prov": "MEASURED",
      "source": "_A512s1 HoreKa job 117181 (1,2,1,1): 3.23 h, 6.46 GPU-h"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.66867,
+     "mem_gib": 27,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (1 x H200, 1.003 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
+    },
+    {
+     "gpus": 2,
+     "gpu_type": "B200",
+     "s_per_step": 0.37267,
+     "mem_gib": 14,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (2 x H200, 0.559 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ]
   },
@@ -273,6 +313,26 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "C1024 4-GPU bench (HoreKa pre-test 133267, 17 Nov, current code: 2.48 s/step, 77,307 MiB) x A/C per step on 8 GPUs (1.314/1.339 = 0.981); replaces the 15 Oct bench 78397 (2.10 s/step), which predates the PP-WENO / dual-energy / WENO-Z numerics"
+    },
+    {
+     "gpus": 8,
+     "gpu_type": "B200",
+     "s_per_step": 0.876,
+     "mem_gib": 69,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (8 x H200, 1.314 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
+    },
+    {
+     "gpus": 4,
+     "gpu_type": "B200",
+     "s_per_step": 1.62267,
+     "mem_gib": 75.5,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 extrapolated (4 x H200, 2.434 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ],
    "note": "4-GPU layout extrapolated from the current-code C1024 4-GPU bench; the old 15 Oct A1024 bench (job 78397) was removed (pre-merge numerics)"
@@ -290,6 +350,16 @@
      "mem_approx": true,
      "prov": "MEASURED",
      "source": "_A2048 HoreKa legs 96655+96657 (8 nodes, 1,8,4,1): 71.6 h, 2,292 GPU-h (+780 lost to a failed leg); steps cgols_diag_A2048.log, wall from memory note cgols-a2048-plan / cgols_fvfd_synthesis.py:196"
+    },
+    {
+     "gpus": 32,
+     "gpu_type": "B200",
+     "s_per_step": 1.85133,
+     "mem_gib": 76,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (32 x H200, 2.777 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ]
   },
@@ -305,6 +375,16 @@
      "mem_gib": 0.62,
      "prov": "MEASURED",
      "source": "_A128fvs1 local, no ckpts: cgols_logs/diagnostics/run_A128fvs1_console.log"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.00627,
+     "mem_gib": 0.62,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (1 x H200, 0.0094 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ]
   },
@@ -320,6 +400,16 @@
      "mem_gib": 4.91,
      "prov": "MEASURED",
      "source": "_A256fvs1 local, no ckpts: cgols_logs/diagnostics/run_A256fvs1_console.log"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.01693,
+     "mem_gib": 4.91,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (1 x H200, 0.0254 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ]
   },
@@ -336,6 +426,16 @@
      "mem_approx": true,
      "prov": "MEASURED",
      "source": "_A512fvf32 local, 15 ckpts: run_A512fvf32_console.log:16332 (0.99 h)"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.146,
+     "mem_gib": 39,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (1 x H200, 0.219 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ]
   },
@@ -351,6 +451,16 @@
      "mem_gib": 89.6,
      "prov": "MEASURED",
      "source": "_A1024fv HoreKa job 106337 (1,2,2,1): 4.85 h, 19.4 GPU-h; reruns 112110/117180/127474/127475 within 1%; memory 91,768 MiB bench"
+    },
+    {
+     "gpus": 4,
+     "gpu_type": "B200",
+     "s_per_step": 0.34867,
+     "mem_gib": 89.6,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (4 x H200, 0.523 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ]
   },
@@ -367,6 +477,16 @@
      "mem_approx": true,
      "prov": "MEASURED",
      "source": "_A2048fv HoreKa job 112293 (8 nodes): 10.95 h, 350 GPU-h; seed rerun 127485 11.21 h"
+    },
+    {
+     "gpus": 32,
+     "gpu_type": "B200",
+     "s_per_step": 0.38133,
+     "mem_gib": 90,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (32 x H200, 0.572 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ]
   },
@@ -383,6 +503,16 @@
      "mem_gib": 0.66,
      "prov": "MEASURED",
      "source": "_B128cost compgpu12 2026-12-05, Pallas cooling, no ckpts: 58.5 s / 2,151 steps; cgols_logs/run_B128cost_console.log, cgols_diag_B128cost.log"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.01813,
+     "mem_gib": 0.66,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (1 x H200, 0.0272 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ]
   },
@@ -432,6 +562,26 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "Pallas cooling: FD-A512 2-GPU (0.559 s/step, job 117181) x 1.03"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.68667,
+     "mem_gib": 38,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 extrapolated (1 x H200, 1.03 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
+    },
+    {
+     "gpus": 2,
+     "gpu_type": "B200",
+     "s_per_step": 0.384,
+     "mem_gib": 19,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 extrapolated (2 x H200, 0.576 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ],
    "note": "no model-B 512^3 run with Pallas cooling exists yet: both layouts scale FD-A512 by the measured B256/A256 per-step ratio (1.03)"
@@ -456,6 +606,26 @@
      "mem_gib": 57.8,
      "prov": "BENCHMARKED",
      "source": "2-node smoke 134332 (1,309 steps to 6.2 Myr, early time only) x measured steps; 59,207 MiB compiled"
+    },
+    {
+     "gpus": 4,
+     "gpu_type": "B200",
+     "s_per_step": 1.68667,
+     "mem_gib": 116,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (4 x H200, 2.53 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
+    },
+    {
+     "gpus": 8,
+     "gpu_type": "B200",
+     "s_per_step": 0.84667,
+     "mem_gib": 57.8,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 benchmarked (8 x H200, 1.27 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ]
   },
@@ -500,6 +670,16 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "FD-A128 x C/A ratio"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.0132,
+     "mem_gib": 0.7,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 extrapolated (1 x H200, 0.0198 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ],
    "clusters": 16,
@@ -518,6 +698,16 @@
      "mem_approx": true,
      "prov": "MEASURED",
      "source": "_C256 local: steps cgols_diag_C256.log, wall 0.573 h from memory note cgols-model-c-todo"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.11933,
+     "mem_gib": 5,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (1 x H200, 0.179 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ],
    "clusters": 16,
@@ -536,6 +726,16 @@
      "mem_approx": true,
      "prov": "MEASURED",
      "source": "_C512 local, 15 ckpts: run_C512_console.log:24280 (6.14 h)"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.60933,
+     "mem_gib": 28,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (1 x H200, 0.914 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ],
    "clusters": 16,
@@ -563,6 +763,26 @@
      "prov": "MEASURED",
      "source": "_C1024 HoreKa job 112298 (8 GPUs, 1 node): 19.24 h, 153.9 GPU-h",
      "gpu_type": "H200"
+    },
+    {
+     "gpus": 4,
+     "gpu_type": "B200",
+     "s_per_step": 1.65333,
+     "mem_gib": 75.5,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 benchmarked (4 x H200, 2.48 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
+    },
+    {
+     "gpus": 8,
+     "gpu_type": "B200",
+     "s_per_step": 0.89267,
+     "mem_gib": 69,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (8 x H200, 1.339 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ],
    "clusters": 16,
@@ -584,6 +804,16 @@
      "mem_approx": true,
      "prov": "MEASURED",
      "source": "_C2048 horeka jobs [134238, 134239, 154424] (90c26e6), 351,586 s / 115,859 steps (344,400 s of it ESTIMATED: legs 1-2 ended at the 48 h limit and print no wall time; estimated as 2 x (48 h - 10 min start-up)). The time of the steps redone after the two restarts (~1.25 Myr each) is included, the steps are not, so s/step is ~2-3 % high; record incoming/ingested/2026-12-12_C2048_job134238.json"
+    },
+    {
+     "gpus": 32,
+     "gpu_type": "B200",
+     "s_per_step": 2.02307,
+     "mem_gib": 105,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (32 x H200, 3.03461 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ],
    "clusters": 16,
@@ -603,6 +833,16 @@
      "mem_gib": 0.62,
      "prov": "MEASURED",
      "source": "_B128fvcost compgpu12 2026-12-05 (Pallas cooling): 47.4 s / 4,351 steps to 47 Myr; cgols_logs/run_B128fvcost_console.log"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.00727,
+     "mem_gib": 0.62,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (1 x H200, 0.0109 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ]
   },
@@ -620,6 +860,16 @@
      "mem_gib": 4.91,
      "prov": "MEASURED",
      "source": "_B256fvcost compgpu12 2026-12-05 (Pallas cooling): 507.3 s / 15,632 steps to 45 Myr; cgols_logs/run_B256fvcost_console.log"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.02167,
+     "mem_gib": 4.91,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (1 x H200, 0.0325 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ]
   },
@@ -638,6 +888,16 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "placeholder (FV-A x FD B/A ratios); FV-B never ran this far - it crashed at 128/256"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.22,
+     "mem_gib": 40,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 extrapolated (1 x H200, 0.33 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ]
   },
@@ -656,6 +916,16 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "placeholder (FV-A x FD B/A ratios); FV-B never ran this far - it crashed at 128/256"
+    },
+    {
+     "gpus": 4,
+     "gpu_type": "B200",
+     "s_per_step": 0.42,
+     "mem_gib": 90,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 extrapolated (4 x H200, 0.63 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ]
   },
@@ -674,6 +944,16 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "placeholder (FV-A x FD B/A ratios); FV-B never ran this far - it crashed at 128/256"
+    },
+    {
+     "gpus": 32,
+     "gpu_type": "B200",
+     "s_per_step": 0.46,
+     "mem_gib": 90,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 extrapolated (32 x H200, 0.69 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ]
   },
@@ -692,6 +972,16 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "FV-A128 x C/A"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.00627,
+     "mem_gib": 0.7,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 extrapolated (1 x H200, 0.0094 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ],
    "clusters": 16,
@@ -712,6 +1002,16 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "FV-A256 x C/A"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.0222,
+     "mem_gib": 5,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 extrapolated (1 x H200, 0.0333 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ],
    "clusters": 16,
@@ -732,6 +1032,16 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "FV-A512 x C/A"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.146,
+     "mem_gib": 40,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 extrapolated (1 x H200, 0.219 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ],
    "clusters": 16,
@@ -752,6 +1062,16 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "FV-A1024 x C/A"
+    },
+    {
+     "gpus": 4,
+     "gpu_type": "B200",
+     "s_per_step": 0.35533,
+     "mem_gib": 90,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 extrapolated (4 x H200, 0.533 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ],
    "clusters": 16,
@@ -772,6 +1092,16 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "FV-A2048 x C/A"
+    },
+    {
+     "gpus": 32,
+     "gpu_type": "B200",
+     "s_per_step": 0.38867,
+     "mem_gib": 90,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 extrapolated (32 x H200, 0.583 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ],
    "clusters": 16,
@@ -792,6 +1122,16 @@
      "mem_approx": true,
      "prov": "MEASURED",
      "source": "_chem256fuv_v3 compgpu12 jobs - (6bbf78f), 46,934.7 s / 8,156 steps; record incoming/ingested/2026-12-05_chem256fuv_v3.json; memory = 48,300 MiB compiled (5-step bench of the same code, per the record's note) + ~10 GiB Warp buffers outside XLA; GPU sharing after the start not checked"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 4.79552,
+     "mem_gib": 57.2,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (1 x H200, 5.75462 s/step) / 1.2 = the H200/B200 time-per-step ratio (chemistry: measured for the KROME kernel at 70-72.5 Myr at 256^3 (fp64-bound, gains less than hydro))"
     }
    ],
    "chem_solver": "kernel"
@@ -811,6 +1151,16 @@
      "mem_approx": false,
      "prov": "MEASURED",
      "source": "_chem512 horeka_b200 jobs [144775, 146725, 149055] (b8c84e4 + runner a4ec3e8 (astronomix-chem copy)), 138,830.1 s / 20,234 steps; record incoming/ingested/2026-12-10_chem512_job144775.json"
+    },
+    {
+     "gpus": 4,
+     "gpu_type": "H200",
+     "s_per_step": 8.23348,
+     "mem_gib": 91.1,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "B200 measured (4 x B200, 6.86123 s/step) x 1.2 = the H200/B200 time-per-step ratio (chemistry: measured for the KROME kernel at 70-72.5 Myr at 256^3 (fp64-bound, gains less than hydro))"
     }
    ],
    "chem_solver": "kernel"
@@ -839,6 +1189,16 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "model C (16 clusters) at 512^3 (measured, 1 x H200, 0.914 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992; 128 vs 16 clusters, 1 x H200)"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.60467,
+     "mem_gib": 28,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 extrapolated (1 x H200, 0.907 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ],
    "clusters": 16,
@@ -858,6 +1218,16 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "model C (16 clusters) at 128^3 (extrapolated, 1 x H200, 0.0198 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992; 128 vs 16 clusters, 1 x H200)"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.01307,
+     "mem_gib": 0.7,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 extrapolated (1 x H200, 0.0196 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ],
    "note": "16 clusters; no C + cooling run at 128^3: model C with 16 clusters at this resolution x the C+cooling / C ratios measured at 512^3 (steps 1.019 from the 16-cluster runs, per step 0.992: Pallas cooling costs ~nothing)",
@@ -917,6 +1287,26 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "model C (16 clusters) at 1024^3 (measured, 8 x H200, 1.339 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992; 128 vs 16 clusters, 1 x H200)"
+    },
+    {
+     "gpus": 4,
+     "gpu_type": "B200",
+     "s_per_step": 1.6406,
+     "mem_gib": 75.5,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 extrapolated (4 x H200, 2.4609 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
+    },
+    {
+     "gpus": 8,
+     "gpu_type": "B200",
+     "s_per_step": 0.8858,
+     "mem_gib": 69,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 extrapolated (8 x H200, 1.3287 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ],
    "note": "16 clusters; no C + cooling run at 1024^3: model C with 16 clusters at this resolution x the C+cooling / C ratios measured at 512^3 (steps 1.019 from the 16-cluster runs, per step 0.992: Pallas cooling costs ~nothing)",
@@ -937,6 +1327,16 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "model C (16 clusters) at 2048^3 (measured, 32 x H200, 3.03461 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992; 128 vs 16 clusters, 1 x H200)"
+    },
+    {
+     "gpus": 32,
+     "gpu_type": "B200",
+     "s_per_step": 2.00747,
+     "mem_gib": 105,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 extrapolated (32 x H200, 3.0112 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ],
    "note": "16 clusters; no C + cooling run at 2048^3: model C with 16 clusters at this resolution x the C+cooling / C ratios measured at 512^3 (steps 1.019 from the 16-cluster runs, per step 0.992: Pallas cooling costs ~nothing)",
@@ -978,6 +1378,16 @@
      "mem_approx": false,
      "prov": "BENCHMARKED",
      "source": "_nbench_n1000a horeka_b200 jobs [154662] (90c26e6), 164.3 s / 100 steps, R = 60 pc; record incoming/ingested/2026-12-11_nbench_n1000a_job154662.json"
+    },
+    {
+     "gpus": 8,
+     "gpu_type": "B200",
+     "s_per_step": 0.89185,
+     "mem_gib": 69,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (8 x H200, 1.33777 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ]
   },
@@ -998,6 +1408,16 @@
      "mem_approx": true,
      "prov": "MEASURED",
      "source": "_C2048n1000 horeka_b200 jobs [148225, 148226, 157404] (90c26e6), 214,316.5 s / 115,030 steps (171,600 s of it ESTIMATED: legs that ended at the job time limit print no wall time); record incoming/ingested/2026-12-14_C2048n1000_job148225.json"
+    },
+    {
+     "gpus": 32,
+     "gpu_type": "H200",
+     "s_per_step": 2.79471,
+     "mem_gib": 105,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "B200 measured (32 x B200, 1.86314 s/step) x 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ]
   },
@@ -1018,6 +1438,16 @@
      "mem_approx": false,
      "prov": "BENCHMARKED",
      "source": "_nbench_n8000a horeka_b200 jobs [154662] (90c26e6), 139.9 s / 100 steps, R = 30 pc; record incoming/ingested/2026-12-11_nbench_n8000a_job154662.json"
+    },
+    {
+     "gpus": 4,
+     "gpu_type": "H200",
+     "s_per_step": 2.09895,
+     "mem_gib": 90.1,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "B200 benchmarked (4 x B200, 1.3993 s/step) x 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ]
   },
@@ -1047,6 +1477,16 @@
      "mem_approx": true,
      "prov": "MEASURED",
      "source": "_C512n128cool_ks10 horeka jobs [157866] (a4ec3e8+fuv_clusters_central.diff), 30,753.3 s / 23,680 steps, FUV_KS_A 2.5e-3 (10x the other runs); record incoming/ingested/2026-12-11_C512n128cool_ks10_job157866.json"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "B200",
+     "s_per_step": 0.60463,
+     "mem_gib": 47.7,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 measured (1 x H200, 0.90695 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ]
   },
@@ -1084,6 +1524,16 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "model C (1000 clusters) at 1024^3 (benchmarked, 4 x B200, 1.3967 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992; 128 vs 16 clusters, 1 x H200)"
+    },
+    {
+     "gpus": 8,
+     "gpu_type": "B200",
+     "s_per_step": 0.885,
+     "mem_gib": 69,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "H200 extrapolated (8 x H200, 1.3275 s/step) / 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ],
    "note": "1000 clusters; no C + cooling run at 1024^3: model C with 1000 clusters at this resolution x the C+cooling / C ratios measured at 512^3 (steps 1.019 from the 16-cluster runs, per step 0.992: Pallas cooling costs ~nothing)"
@@ -1104,6 +1554,16 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "model C (1000 clusters) at 2048^3 (measured, 32 x B200, 1.86314 s/step) x the C+cooling / C per-step ratio measured at 512^3 (0.992; 128 vs 16 clusters, 1 x H200)"
+    },
+    {
+     "gpus": 32,
+     "gpu_type": "H200",
+     "s_per_step": 2.7732,
+     "mem_gib": 105,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "B200 extrapolated (32 x B200, 1.8488 s/step) x 1.5 = the H200/B200 time-per-step ratio (hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value)"
     }
    ],
    "note": "1000 clusters; no C + cooling run at 2048^3: model C with 1000 clusters at this resolution x the C+cooling / C ratios measured at 512^3 (steps 1.019 from the 16-cluster runs, per step 0.992: Pallas cooling costs ~nothing)"
@@ -1124,6 +1584,16 @@
      "mem_approx": true,
      "prov": "MEASURED",
      "source": "_chem256hyb horeka_b200 jobs [164491] (d63cd87a), 18,369.0 s / 8,542 steps; record incoming/ingested/2026-12-15_chem256hyb_job164491.json; memory not recorded: the kernel run's 57.2 GiB (H200)"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "H200",
+     "s_per_step": 2.58052,
+     "mem_gib": 57.2,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "B200 measured (1 x B200, 2.15043 s/step) x 1.2 = the H200/B200 time-per-step ratio (chemistry: measured for the KROME kernel at 70-72.5 Myr at 256^3 (fp64-bound, gains less than hydro))"
     }
    ]
   },
@@ -1144,6 +1614,16 @@
      "mem_approx": true,
      "prov": "EXTRAPOLATED",
      "source": "_chem256hyb (measured, 1 x B200, 2.15043 s/step) x emulator / hybrid s/step of the test legs _hyb_E56 / _hyb_H56 (job 164490: 1.63266 / 2.19223 = 0.745)"
+    },
+    {
+     "gpus": 1,
+     "gpu_type": "H200",
+     "s_per_step": 1.9218,
+     "mem_gib": 57.2,
+     "mem_approx": true,
+     "prov": "EXTRAPOLATED",
+     "derived": "gpu",
+     "source": "B200 extrapolated (1 x B200, 1.6015 s/step) x 1.2 = the H200/B200 time-per-step ratio (chemistry: measured for the KROME kernel at 70-72.5 Myr at 256^3 (fp64-bound, gains less than hydro))"
     }
    ]
   }

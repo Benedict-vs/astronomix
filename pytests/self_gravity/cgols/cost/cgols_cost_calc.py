@@ -199,9 +199,9 @@ def fmt_h(h):
         return f"{h * 3600:.0f} s"
     if h < 1:
         return f"{h * 60:.0f} min"
-    if h < 48:
+    if h < 24:
         return f"{h:.1f} h"
-    return f"{h / 24:.1f} d"
+    return f"{h:.0f} h ({h / 24:.1f} d)"
 
 
 def print_estimate(r, a):
@@ -405,8 +405,47 @@ def derive_ccool(data):
                                 f"per step {rp:.3f}: Pallas cooling costs ~nothing)")
 
 
+# H200 time per step / B200 time per step, used to fill the GPU type a setup was not run on (EXTRAPOLATED).
+# Hydro: measured 1.53 (B256, 1 GPU), 1.63-1.68 (C1024 / B2048 / C2048); 1.5 = the pessimistic round value (Benedict,
+# 2026-12-15). Chemistry: the KROME kernel is fp64-compute bound, measured 1.2 (H200 frames 56->58 of _chem256fuv_v3,
+# 4.89 s/step, vs B200 test leg _hyb_K56, ~4.08 s/step without compile, same 296 steps 70 -> 72.5 Myr); used for every
+# chemistry solver (hybrid / emulator not measured on H200).
+GPU_RATIO = {"hydro": 1.5, "chem": 1.2}
+
+
+def derive_gpu_types(data):
+    """Give every setup both an H200 and a B200 value: each H200 layout without a B200 layout of the same GPU count gets
+    one (s/step / ratio) and vice versa (s/step x ratio), flagged EXTRAPOLATED and marked derived="gpu" so the next
+    build recomputes them. Layouts whose memory does not fit the other GPU are not converted."""
+    plat = {p["gpu_type"]: p["usable_gib"] for p in data["meta"]["platforms"].values()}
+    pair = {"H200": "B200", "B200": "H200"}
+    for key, cell in data["cells"].items():
+        cell["layouts"] = [L for L in cell["layouts"] if L.get("derived") != "gpu"]
+        kind = "chem" if "chem" in key.split("|")[1] else "hydro"
+        r = GPU_RATIO[kind]
+        have = {(L["gpus"], L.get("gpu_type", "H200")) for L in cell["layouts"]}
+        new = []
+        for L in cell["layouts"]:
+            src = L.get("gpu_type", "H200")
+            dst = pair.get(src)
+            if not dst or (L["gpus"], dst) in have or L["mem_gib"] > plat.get(dst, 0):
+                continue
+            sps = L["s_per_step"] / r if dst == "B200" else L["s_per_step"] * r
+            why = ("hydro: measured 1.53-1.68, 1.5 taken as the pessimistic value" if kind == "hydro" else
+                   "chemistry: measured for the KROME kernel at 70-72.5 Myr at 256^3 (fp64-bound, gains less than hydro)")
+            new.append({"gpus": L["gpus"], "gpu_type": dst, "s_per_step": round(sps, 5), "mem_gib": L["mem_gib"],
+                        "mem_approx": True, "prov": "EXTRAPOLATED", "derived": "gpu",
+                        "source": f"{src} {L['prov'].lower()} ({L['gpus']} x {src}, {L['s_per_step']} s/step) "
+                                  f"{'/' if dst == 'B200' else 'x'} {r} = the H200/B200 time-per-step ratio ({why})"})
+            have.add((L["gpus"], dst))
+        cell["layouts"] += new
+
+
 def build(data):
+    for cell in data["cells"].values():  # derived GPU layouts are rebuilt below; C + cooling derives from real ones
+        cell["layouts"] = [L for L in cell["layouts"] if L.get("derived") != "gpu"]
     derive_ccool(data)
+    derive_gpu_types(data)
     check_monotone(data)
     TABLE.write_text(json.dumps(data, indent=1) + "\n")
     MD.write_text(table_markdown(data))
@@ -624,7 +663,7 @@ def _ingest_one(data, rec):
             same = next((L for L in cell["layouts"] if L["gpus"] == new["gpus"] and L is not new), None)
             new["mem_gib"], new["mem_approx"] = (same["mem_gib"] if same else 0.0), True
         cell["layouts"].append(new)
-        if old is not None:
+        if old is not None and old.get("derived") != "gpu":
             cell["note"] = (cell.get("note", "") + f" | {rec['gpus']} x {gt} s/step now {prov} from "
                             f"{rec['tag']} ({rec['recorded'][:10]})").lstrip(" |")
         if set_steps:
@@ -662,7 +701,8 @@ def ingest_auto(files):
         gap_bench = False
         if rec["status"] == "bench" and rec.get("s_per_step_includes_compile") is False and "ADD layout" in text:
             cell = data["cells"].get(text.split(" <- ")[0])  # a benchmark may fill a GPU type with no data at all
-            gap_bench = cell is not None and not any(L.get("gpu_type", "H200") == rec["gpu_type"] for L in cell["layouts"])
+            gap_bench = cell is not None and not any(L.get("gpu_type", "H200") == rec["gpu_type"] and L.get("derived") != "gpu"
+                                                     for L in cell["layouts"])  # a GPU-type conversion is no data
         if rec["status"] != "complete" and not gap_bench:
             if rec["status"] != "bench":
                 why = "not a complete 75 Myr run"
