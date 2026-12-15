@@ -1,6 +1,6 @@
 paper: paper1
-generated: '2026-11-24T09:59:04+00:00'
-astronomix_commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+generated: '2026-12-15T16:21:35+00:00'
+astronomix_commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
 software_versions:
   jax: 0.10.1
   jaxlib: 0.10.1
@@ -124,6 +124,23 @@ software_versions:
       job: '128952'
       evidence: 'job log: code copy of ea9309a'
       confidence: certain
+    C-2048:
+      commit: 90c26e675a444aeed60ee0862235917690e14ca7
+      commit_extra: 5dd4a0f670999248c28fd906fbc9c4eb20824b73
+      machine: HoreKa (8 x 4 H200)
+      job: 134238, 134239, 154424
+      evidence: 'job logs: code copy of 90c26e6 (solver and cgols.py identical to ea9309a, the C-1024
+        N = 1000 copy) + _site_env.sh from 5dd4a0f (XLA autotune level 0 only); N = 16, full kernel'
+      confidence: certain
+    C-2048 (N = 1000):
+      commit: 90c26e675a444aeed60ee0862235917690e14ca7
+      commit_extra: 5dd4a0f670999248c28fd906fbc9c4eb20824b73
+      machine: HoreKa Jade (8 x 4 B200)
+      job: 148225, 148226, 157404
+      evidence: 'job logs: code copy of 90c26e6 (as C-2048) + _site_env.sh of the B200 copy (5dd4a0f autotune
+        off, aarch64 environment, workspace token check; no solver change); N = 1000, R = 30 pc, local-box
+        kernel'
+      confidence: certain
     C-256 N = 16 (3 realisations):
       commits:
         C-256: 36bd8971cc32f5e453cc911aa07f4bba0165d6c0
@@ -204,7 +221,7 @@ numbers:
   - A-2048
   - FV-2048
   script: pytests/self_gravity/cgols/cgols_fvfd_synthesis.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/fvfd_synthesis_metrics.json
     sha256: 057226ca9f48ba34d958f00d01f18a59a7434d94a33e47a16e9c106bd63a453c
@@ -222,7 +239,7 @@ numbers:
   runs:
   - FD/FV 128-2048
   script: pytests/self_gravity/cgols/cgols_cost_accuracy.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data: null
   digits: 2
 - key: CheapestRunFVCount
@@ -238,7 +255,7 @@ numbers:
   runs:
   - FD/FV 128-2048
   script: pytests/self_gravity/cgols/cgols_cost_accuracy.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data: null
   digits: 2
 - key: ClumpExcessFD
@@ -255,7 +272,7 @@ numbers:
   - A-2048
   - FV-2048
   script: pytests/self_gravity/cgols/cgols_fvfd_statistics.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/fvfd_statistics.json
     sha256: 391afd24fa0ad9bbf2b63774521af3e354fca8e8978db6126be1a41d290a684d
@@ -275,7 +292,7 @@ numbers:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_A2048.npz
     sha256: f8a02b16df8ac9a7fa08caea0fd3d7fc55ca2517c52af2162fc74a28ff5f93f5
@@ -293,7 +310,7 @@ numbers:
   - A-2048
   - FV-2048
   script: pytests/self_gravity/cgols/cgols_fvfd_synthesis.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data: null
   digits: 3
 - key: CumMassNmax
@@ -306,7 +323,7 @@ numbers:
   runs:
   - C-512 N = 128
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/frames/cgols_snapshots_Nsweep/C512n128
     sha256: null
@@ -321,10 +338,30 @@ numbers:
   runs:
   - C-512 N = 16
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/frames/cgols_snapshots_C512
     sha256: null
+  digits: 3
+- key: DiscMassC
+  value: 848415687.0056987
+  unit: Msun
+  uncertainty:
+    kind: range
+    lo: 618107877.0463524
+    hi: 851263260.8710054
+  status: converged
+  convergence: converged
+  description: 'Gas mass at |z| < 0.5 kpc at 75 Myr, C-2048 (N = 16); 1.94e+09 Msun at 2.5 Myr, before
+    the 5 Myr feedback onset. Ladder: C-256 6.18e+08; C-512 7.83e+08; C-1024 8.51e+08; C-2048 8.48e+08
+    (-0.3% at the last doubling).'
+  runs:
+  - C-2048
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+    path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_C2048.npz
+    sha256: ea3338d94568259a031c1e85e6b4c8f5eccb7c5b74ceb04185b0be954252de7f
   digits: 3
 - key: DiscMassCTenTwentyFour
   value: 851263260.8710054
@@ -341,7 +378,7 @@ numbers:
   runs:
   - C-1024
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_C1024.npz
     sha256: 08ed28ea8f1c7e0bd1fb693e707e9e46a589948bf700150e85e4a0d9ec80e461
@@ -360,12 +397,34 @@ numbers:
   - C-1024 (N = 1000)
   - C-1024
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_C1024.npz
     sha256: 08ed28ea8f1c7e0bd1fb693e707e9e46a589948bf700150e85e4a0d9ec80e461
   - path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_C1024n1000.npz
     sha256: 3bb1d8e5d5040af873efde916fcfe172fec4775e7ab22a1c12029414b648e9b1
+  digits: 3
+- key: DiscMassCthousandTwentyFortyEight
+  value: 734715377.159941
+  unit: Msun
+  uncertainty: null
+  status: provisional
+  convergence: converged
+  description: 'Gas mass at |z| < 0.5 kpc at 75 Myr, C-2048 with N = 1000; 1.94e+09 Msun at 2.5 Myr, before
+    the feedback onset. By temperature (< 3e4 K / 3e4-5e5 K / > 5e5 K): cold 6.55e+08, warm 7.73e+07,
+    hot 2.44e+06 Msun. Change from C-1024 N = 1000 (DiscMassCthousand): 7.18e+08 -> 7.35e+08 (+2.3 %)
+    Msun. N = 16 at 2048^3: 8.48e+08 Msun (cold 5.39e+08, warm 2.97e+08, hot 1.27e+07), so N = 1000 leaves
+    13 % less disc gas.'
+  runs:
+  - C-2048 (N = 1000)
+  - C-2048
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+  - path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_C2048n1000.npz
+    sha256: 48676cb1342bf8f907870818ff870e0843e2d34dae9028463139b01543ebbbf3
+  - path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_C2048.npz
+    sha256: ea3338d94568259a031c1e85e6b4c8f5eccb7c5b74ceb04185b0be954252de7f
   digits: 3
 - key: EdotAfiveKpc
   value: 2.874705401540253e+42
@@ -382,7 +441,7 @@ numbers:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_A2048.npz
     sha256: f8a02b16df8ac9a7fa08caea0fd3d7fc55ca2517c52af2162fc74a28ff5f93f5
@@ -402,7 +461,7 @@ numbers:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_A2048.npz
     sha256: f8a02b16df8ac9a7fa08caea0fd3d7fc55ca2517c52af2162fc74a28ff5f93f5
@@ -425,10 +484,35 @@ numbers:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/shells_v2_A2048.npz
     sha256: 24648290b012bf8c7eaa5b39bce8f77d9a1261ee3e3e5e5328ac59017abaec09
+  digits: 3
+- key: EtaMCfiveKpc
+  value: 1.190260380977403
+  unit: ''
+  uncertainty:
+    kind: range
+    lo: 1.190260380977403
+    hi: 1.1984308160591117
+  status: converged
+  convergence: converged
+  description: 'Mass loading eta = Mdot / SFR with SFR = 20 Msun/yr, net outflow through the full sphere
+    r = 5 kpc over 15-30 Myr (the window of EtaMAfiveKpc; checkpoints every 2.5 Myr), C-2048 (N = 16).
+    Over 15-40 Myr: 1.31. N = 1000 at 2048^3: 2.77 (15-30 Myr), 2.45 (15-40 Myr). Within 10 deg of the
+    mid-plane: 3.8 % (N = 16), 3.9 % (N = 1000). Shell caches exist only at 1024^3 and 2048^3. Ladder:
+    C-1024 1.2; C-2048 1.19 (-0.7% at the last doubling).'
+  runs:
+  - C-2048
+  - C-2048 (N = 1000)
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+  - path: compgpu12:/export/scratch/bschuber/studies/shells_v2_C2048.npz
+    sha256: e5bcac4d23b21ef398f14fd45ed9a697f0b2fc3fd3c0841e746382f07f88cbfd
+  - path: compgpu12:/export/scratch/bschuber/studies/shells_v2_C2048n1000.npz
+    sha256: 5fb8507867dd546826ce28da8a07d9aa6705f7a8524aa21e152ee073c4507691
   digits: 3
 - key: EtaMCfiveKpcTenTwentyFour
   value: 1.1984308160591117
@@ -444,7 +528,7 @@ numbers:
   - C-1024
   - C-1024 (N = 1000)
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/studies/shells_v2_C1024.npz
     sha256: 7921e11752224b09de24fe96c78487617ca20eb8b6b5b24bd99d0b26c48388da
@@ -466,7 +550,7 @@ numbers:
   runs:
   - FD/FV 128-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/fvfd_synthesis_metrics.json
     sha256: 057226ca9f48ba34d958f00d01f18a59a7434d94a33e47a16e9c106bd63a453c
@@ -487,7 +571,7 @@ numbers:
   runs:
   - FD/FV 128-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/fvfd_synthesis_metrics.json
     sha256: 057226ca9f48ba34d958f00d01f18a59a7434d94a33e47a16e9c106bd63a453c
@@ -507,7 +591,7 @@ numbers:
   runs:
   - FD/FV 128-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/fvfd_synthesis_metrics.json
     sha256: 057226ca9f48ba34d958f00d01f18a59a7434d94a33e47a16e9c106bd63a453c
@@ -528,7 +612,7 @@ numbers:
   runs:
   - FD/FV 128-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/fvfd_synthesis_metrics.json
     sha256: 057226ca9f48ba34d958f00d01f18a59a7434d94a33e47a16e9c106bd63a453c
@@ -545,7 +629,7 @@ numbers:
   - A-2048
   - FV-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/fvfd_synthesis_metrics.json
     sha256: 057226ca9f48ba34d958f00d01f18a59a7434d94a33e47a16e9c106bd63a453c
@@ -562,7 +646,7 @@ numbers:
   - A-2048
   - FV-2048
   script: pytests/self_gravity/cgols/cgols_fvfd_statistics.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/fvfd_statistics.json
     sha256: 391afd24fa0ad9bbf2b63774521af3e354fca8e8978db6126be1a41d290a684d
@@ -579,7 +663,7 @@ numbers:
   runs:
   - all
   script: pytests/self_gravity/cgols/cgols.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data: null
   digits: 3
 - key: JVPCostRatio
@@ -594,7 +678,7 @@ numbers:
   runs:
   - A-256 sensitivity
   script: pytests/self_gravity/cgols/cgols_sensitivity.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/diagnostics/asgard_issue4/gpu0_mem_d.log
     sha256: 4096813247142060e85bad4ae6d263f4b8228104ebd699df385f797437c9f32c
@@ -613,7 +697,7 @@ numbers:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/emission_A2048.npz
     sha256: 6e08705875823f106c10f1798490325bf88969b9bf182c34045411b945282531
@@ -630,12 +714,32 @@ numbers:
   - C-1024
   - C-1024 (N = 1000)
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/studies/emission_C1024.npz
     sha256: 625c123a5a6beab0509844f364d06b442ee409e3ea008bfe0aa668222a474b48
   - path: compgpu12:/export/scratch/bschuber/studies/emission_C1024n1000.npz
     sha256: 4132154d53f8684f9cfd464987969640d4fe63fb50afad7c4ad291624c1cf1dc
+  digits: 3
+- key: LxBurstMeanRatioCthousandTwentyFortyEight
+  value: 2.115125569337033
+  unit: ''
+  uncertainty: null
+  status: provisional
+  convergence: converged
+  description: 'L_X(N = 1000) / L_X(N = 16), means over (15, 40] Myr (10 and 10 snapshots, 2.5 Myr apart),
+    C-2048, CGOLS I recipe: 8.31e+41 / 3.93e+41 erg/s. Change from 1024^3 (LxBurstMeanRatioCthousand):
+    2.1 -> 2.12 (+0.7 %).'
+  runs:
+  - C-2048
+  - C-2048 (N = 1000)
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+  - path: compgpu12:/export/scratch/bschuber/studies/emission_C2048.npz
+    sha256: a98f85eb55cea1fbeffadce80bce5147a2fa06544c5669726455a405394d0e80
+  - path: compgpu12:/export/scratch/bschuber/studies/emission_C2048n1000.npz
+    sha256: fca229b589ae057157453f70d3693eb6b9c215d5265a7ddba2b39ff158f0d538
   digits: 3
 - key: LxBurstRatioCthousand
   value: 3.8585105705122915
@@ -649,7 +753,7 @@ numbers:
   - C-1024
   - C-1024 (N = 1000)
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/studies/emission_C1024.npz
     sha256: 625c123a5a6beab0509844f364d06b442ee409e3ea008bfe0aa668222a474b48
@@ -670,10 +774,27 @@ numbers:
   runs:
   - CGOLS I 2048^3 (public)
   script: pytests/self_gravity/cgols/cgols_cholla_compare.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/emission_CGOLSI.npz
     sha256: 1d766793a0f69c589096a236d5154ad4ab1bd22b265ab22c16b51df06fd70f51
+  digits: 3
+- key: LxCsixtyMyr
+  value: 2.2230061667634174e+40
+  unit: erg/s
+  uncertainty: null
+  status: single_snapshot
+  convergence: not_converged
+  description: 'Soft X-ray luminosity at 60 Myr, CGOLS I recipe (n^2 Lambda_A4, (3/2) kT in 0.3-2 keV,
+    mu = 0.6), whole box, C-2048 (N = 16). Ladder: C-256 1.73e+40; C-512 1.74e+40; C-1024 1.86e+40; C-2048
+    2.22e+40 (+19.7% at the last doubling).'
+  runs:
+  - C-2048
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+    path: compgpu12:/export/scratch/bschuber/studies/emission_C2048.npz
+    sha256: a98f85eb55cea1fbeffadce80bce5147a2fa06544c5669726455a405394d0e80
   digits: 3
 - key: LxCsixtyMyrTenTwentyFour
   value: 1.8566310371545317e+40
@@ -687,7 +808,7 @@ numbers:
   runs:
   - C-1024
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/emission_C1024.npz
     sha256: 625c123a5a6beab0509844f364d06b442ee409e3ea008bfe0aa668222a474b48
@@ -703,12 +824,32 @@ numbers:
   - C-1024
   - C-1024 (N = 1000)
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/studies/emission_C1024.npz
     sha256: 625c123a5a6beab0509844f364d06b442ee409e3ea008bfe0aa668222a474b48
   - path: compgpu12:/export/scratch/bschuber/studies/emission_C1024n1000.npz
     sha256: 4132154d53f8684f9cfd464987969640d4fe63fb50afad7c4ad291624c1cf1dc
+  digits: 3
+- key: LxDropCthousandTwentyFortyEight
+  value: 27.772662660814298
+  unit: ''
+  uncertainty: null
+  status: single_snapshot
+  convergence: single_snapshot
+  description: 'L_X(N = 16) / L_X(N = 1000) at 60 Myr, C-2048, CGOLS I recipe (2.22e+40 / 8e+38 erg/s).
+    Change from 1024^3 (LxDropCthousand): 26.2 -> 27.8 (+5.8 %); L_X of N = 1000 alone 7.07e+38 -> 8e+38
+    (+13.1 %) erg/s.'
+  runs:
+  - C-2048
+  - C-2048 (N = 1000)
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+  - path: compgpu12:/export/scratch/bschuber/studies/emission_C2048.npz
+    sha256: a98f85eb55cea1fbeffadce80bce5147a2fa06544c5669726455a405394d0e80
+  - path: compgpu12:/export/scratch/bschuber/studies/emission_C2048n1000.npz
+    sha256: fca229b589ae057157453f70d3693eb6b9c215d5265a7ddba2b39ff158f0d538
   digits: 3
 - key: LxLateFD
   value: 5.524566034746077e+39
@@ -721,7 +862,7 @@ numbers:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/emission_A2048.npz
     sha256: 6e08705875823f106c10f1798490325bf88969b9bf182c34045411b945282531
@@ -737,7 +878,7 @@ numbers:
   runs:
   - FV-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/emission_A2048fv.npz
     sha256: 724c5a692547555929cde3f65356908a33d8ab07c5f9387a2149ec745cd79f7b
@@ -755,7 +896,7 @@ numbers:
   - A-2048
   - FV-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/fvfd_synthesis_metrics.json
     sha256: 057226ca9f48ba34d958f00d01f18a59a7434d94a33e47a16e9c106bd63a453c
@@ -774,7 +915,7 @@ numbers:
   runs:
   - A-256 sensitivity
   script: pytests/self_gravity/cgols/cgols_sensitivity.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/cgols_sensitivity_d256_t30myr_x64_xray.npz
     sha256: 2af42ce1bfb07c29d9cf9edbe7cf5e1a3328348770dfd803d55cab3bc627b473
@@ -793,7 +934,7 @@ numbers:
   runs:
   - A-256 sensitivity
   script: pytests/self_gravity/cgols/cgols_sensitivity.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/cgols_sensitivity_d256_t30myr_x64_xray.npz
     sha256: 2af42ce1bfb07c29d9cf9edbe7cf5e1a3328348770dfd803d55cab3bc627b473
@@ -811,7 +952,7 @@ numbers:
   - A-2048
   - C-1024
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/studies/emission_A2048.npz
     sha256: 6e08705875823f106c10f1798490325bf88969b9bf182c34045411b945282531
@@ -832,7 +973,7 @@ numbers:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/frames/cgols_snapshots_A2048
     sha256: null
@@ -852,7 +993,7 @@ numbers:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/frames/cgols_snapshots_A2048
     sha256: null
@@ -872,7 +1013,7 @@ numbers:
   runs:
   - A-512
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/frames/cgols_snapshots_A512
     sha256: null
@@ -892,9 +1033,29 @@ numbers:
   runs:
   - A-1024
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/frames/cgols_snapshots_A1024
+    sha256: null
+  digits: 3
+- key: MdotCfiveKpc
+  value: 14.2462904214859
+  unit: Msun/yr
+  uncertainty:
+    kind: range
+    lo: 13.910719394683838
+    hi: 17.087126231193544
+  status: converged
+  convergence: converged
+  description: 'Mean net outflow through both |z| = 5 kpc planes, 15-40 Myr (every snapshot after 15 Myr),
+    C-2048 (N = 16), from the frames (1.25 Myr). Ladder: C-256 17.1; C-512 14.6; C-1024 13.9; C-2048 14.2
+    (+2.4% at the last doubling).'
+  runs:
+  - C-2048
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+    path: compgpu12:/export/scratch/bschuber/frames/cgols_snapshots_C2048
     sha256: null
   digits: 3
 - key: MdotCfiveKpcTenTwentyFour
@@ -912,7 +1073,7 @@ numbers:
   runs:
   - C-1024
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/frames/cgols_snapshots_C1024
     sha256: null
@@ -928,9 +1089,26 @@ numbers:
   runs:
   - C-1024 (N = 1000)
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/frames/cgols_snapshots_C1024n1000
+    sha256: null
+  digits: 3
+- key: MdotCthousandTwentyFortyEight
+  value: 27.28949089050293
+  unit: Msun/yr
+  uncertainty: null
+  status: provisional
+  convergence: converged
+  description: 'Mean net outflow through both |z| = 5 kpc planes, 15-40 Myr (every snapshot after 15 Myr),
+    C-2048 with N = 1000 (one run), from the frames (1.25 Myr). Change from C-1024 N = 1000 (MdotCthousand):
+    26.9 -> 27.3 (+1.3 %) Msun/yr. N = 16 at 2048^3: 14.2 Msun/yr.'
+  runs:
+  - C-2048 (N = 1000)
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+    path: compgpu12:/export/scratch/bschuber/frames/cgols_snapshots_C2048n1000
     sha256: null
   digits: 3
 - key: MixedGasExcessFD
@@ -945,7 +1123,7 @@ numbers:
   - A-2048
   - FV-2048
   script: pytests/self_gravity/cgols/cgols_fvfd_statistics.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/fvfd_statistics.json
     sha256: 391afd24fa0ad9bbf2b63774521af3e354fca8e8978db6126be1a41d290a684d
@@ -962,7 +1140,7 @@ numbers:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_A2048.npz
     sha256: f8a02b16df8ac9a7fa08caea0fd3d7fc55ca2517c52af2162fc74a28ff5f93f5
@@ -979,7 +1157,7 @@ numbers:
   - A-1024
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_A1024.npz
     sha256: 218545ec9973e253dad19e5522db0cc340822cbcebfabd8a896b70688ea91af4
@@ -1003,7 +1181,7 @@ numbers:
   - C-512
   - C-1024
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_C256.npz
     sha256: 8400858406f0cc5e7e8f14ed8aa1b3c6274c19445a5f721abaaa0a6c82fcd0bb
@@ -1011,6 +1189,74 @@ numbers:
     sha256: 2060bc240694ffde7dd31919c247dc650df5624605ceb19e2b5223cf8f3769cd
   - path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_C1024.npz
     sha256: 08ed28ea8f1c7e0bd1fb693e707e9e46a589948bf700150e85e4a0d9ec80e461
+  digits: 3
+- key: MixedMdotCfiveKpcDropTwentyFortyEight
+  value: 2.7870228768678222
+  unit: ''
+  uncertainty:
+    kind: range
+    lo: 0.7269304015271074
+    hi: 6.477477119892635
+  status: not_converged
+  convergence: not_converged
+  description: Factor by which the outflow of mixed-entropy gas through both |z| = 5 kpc planes falls
+    per doubling, 15-30 Myr (every snapshot after 15 Myr), C-256 -> C-2048 (geometric mean of 4.60, 6.48,
+    0.73; C-256 3.63, C-512 0.79, C-1024 0.122, C-2048 0.168 Msun/yr). MixedMdotCfiveKpcDrop is the same
+    over C-256 -> C-1024 (two doublings); the last two doublings give 2.17.
+  runs:
+  - C-256
+  - C-512
+  - C-1024
+  - C-2048
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+  - path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_C256.npz
+    sha256: 8400858406f0cc5e7e8f14ed8aa1b3c6274c19445a5f721abaaa0a6c82fcd0bb
+  - path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_C512.npz
+    sha256: 2060bc240694ffde7dd31919c247dc650df5624605ceb19e2b5223cf8f3769cd
+  - path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_C1024.npz
+    sha256: 08ed28ea8f1c7e0bd1fb693e707e9e46a589948bf700150e85e4a0d9ec80e461
+  - path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_C2048.npz
+    sha256: ea3338d94568259a031c1e85e6b4c8f5eccb7c5b74ceb04185b0be954252de7f
+  digits: 3
+- key: MixedMdotCfiveKpcTwentyFortyEight
+  value: 0.1677019046167064
+  unit: Msun/yr
+  uncertainty:
+    kind: range
+    lo: 0.12190761285988304
+    hi: 3.6304427761076763
+  status: not_converged
+  convergence: not_converged
+  description: 'Outflow of mixed-entropy gas (entropy bin 1 of convergence3d_v3: entrained / mixed / wind
+    / halo) through both |z| = 5 kpc planes, 15-30 Myr (every snapshot after 15 Myr), C-2048 (N = 16),
+    every checkpoint (2.5 Myr). N = 1000 at 2048^3: 16.5 Msun/yr (MixedMdotCthousandfiveKpcTwentyFortyEight).
+    Ladder: C-256 3.63; C-512 0.79; C-1024 0.122; C-2048 0.168 (+37.6% at the last doubling).'
+  runs:
+  - C-2048
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+    path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_C2048.npz
+    sha256: ea3338d94568259a031c1e85e6b4c8f5eccb7c5b74ceb04185b0be954252de7f
+  digits: 3
+- key: MixedMdotCthousandfiveKpcTwentyFortyEight
+  value: 16.45006613106523
+  unit: Msun/yr
+  uncertainty: null
+  status: converged
+  convergence: converged
+  description: 'Outflow of mixed-entropy gas through both |z| = 5 kpc planes, 15-30 Myr (every snapshot
+    after 15 Myr), C-2048 with N = 1000, every checkpoint (2.5 Myr); N = 16 at 2048^3: 0.168 Msun/yr (98.1x
+    less with N = 16). Ladder: C-1024 (N = 1000) 16.5; C-2048 (N = 1000) 16.5 (-0.2% at the last doubling).'
+  runs:
+  - C-2048 (N = 1000)
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+    path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_C2048n1000.npz
+    sha256: 48676cb1342bf8f907870818ff870e0843e2d34dae9028463139b01543ebbbf3
   digits: 3
 - key: MixedMdotFVFDDiff
   value: 4.331242397937918
@@ -1026,7 +1272,7 @@ numbers:
   - A-2048
   - FV-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/studies/fvfd_synthesis_metrics.json
     sha256: 057226ca9f48ba34d958f00d01f18a59a7434d94a33e47a16e9c106bd63a453c
@@ -1053,7 +1299,7 @@ numbers:
   - A-2048
   - FV-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_A2048.npz
     sha256: f8a02b16df8ac9a7fa08caea0fd3d7fc55ca2517c52af2162fc74a28ff5f93f5
@@ -1078,7 +1324,7 @@ numbers:
   - FV-1024
   - FV-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/studies/structure3d_v2_A1024.npz
     sha256: 21747f32156898dcd41beb8eb0d03221e69876c634d13b47f9193b46e523a14b
@@ -1100,7 +1346,7 @@ numbers:
   runs:
   - FD/FV 128-2048
   script: pytests/self_gravity/cgols/cgols_scheme_convergence.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data: null
   digits: 2
 - key: NSigDiffFDFV
@@ -1117,7 +1363,7 @@ numbers:
   - FV-2048 seed 1
   - A-1024 seed 1
   script: pytests/self_gravity/cgols/cgols_scheme_convergence.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data: null
   digits: 2
 - key: NsweepRealisationScatter
@@ -1134,7 +1380,7 @@ numbers:
   - C-256 N = 16 (3 realisations)
   - C-256 N = 64 (3 realisations)
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/home/bschuber/astronomix/pytests/self_gravity/cgols/cgols_snapshots_C256
     sha256: null
@@ -1165,7 +1411,7 @@ numbers:
   - C-512 N = 64
   - C-512 N = 128
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/frames/cgols_snapshots_Nsweep/C512n1
     sha256: null
@@ -1193,10 +1439,31 @@ numbers:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_A2048.npz
     sha256: f8a02b16df8ac9a7fa08caea0fd3d7fc55ca2517c52af2162fc74a28ff5f93f5
+  digits: 3
+- key: OutflowFracROutsideTwoKpcC
+  value: 0.7404858107208554
+  unit: ''
+  uncertainty:
+    kind: range
+    lo: 0.7387870646547459
+    hi: 0.7476010566799847
+  status: converged
+  convergence: converged
+  description: 'Fraction of the net outflow through both |z| = 5 kpc planes that crosses at cylindrical
+    R > 2 kpc (ratio of window means), 15-40 Myr (every snapshot after 15 Myr), C-2048 (N = 16), every
+    checkpoint (2.5 Myr). C-2048 with N = 1000: 0.749. Ladder: C-256 0.748; C-512 0.739; C-1024 0.739;
+    C-2048 0.74 (+0.2% at the last doubling).'
+  runs:
+  - C-2048
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+    path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_C2048.npz
+    sha256: ea3338d94568259a031c1e85e6b4c8f5eccb7c5b74ceb04185b0be954252de7f
   digits: 3
 - key: OutflowFracROutsideTwoKpcCTenTwentyFour
   value: 0.7387870646547459
@@ -1213,7 +1480,7 @@ numbers:
   runs:
   - C-1024
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_C1024.npz
     sha256: 08ed28ea8f1c7e0bd1fb693e707e9e46a589948bf700150e85e4a0d9ec80e461
@@ -1232,11 +1499,30 @@ numbers:
   - A-2048
   - FV-2048
   script: pytests/self_gravity/cgols/cgols_fvfd_statistics.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/fvfd_statistics.json
     sha256: 391afd24fa0ad9bbf2b63774521af3e354fca8e8978db6126be1a41d290a684d
   digits: 2
+- key: RatioMdotCtoA
+  value: 2.051179655999248
+  unit: ''
+  uncertainty: null
+  status: provisional
+  convergence: null
+  description: 'Burst outflow through |z| = 5 kpc of C over A at 2048^3, 15-40 Myr (every snapshot after
+    15 Myr), frames (14.25 / 6.95 Msun/yr; C-1024 / A-1024: 2.00).'
+  runs:
+  - C-2048
+  - A-2048
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+  - path: compgpu12:/export/scratch/bschuber/frames/cgols_snapshots_C2048
+    sha256: null
+  - path: compgpu12:/export/scratch/bschuber/frames/cgols_snapshots_A2048
+    sha256: null
+  digits: 3
 - key: RatioMdotCtoATenTwentyFour
   value: 1.9986467755880057
   unit: ''
@@ -1249,7 +1535,7 @@ numbers:
   - C-1024
   - A-1024
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/frames/cgols_snapshots_C1024
     sha256: null
@@ -1273,7 +1559,7 @@ numbers:
   runs:
   - FD-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_A2048.npz
     sha256: f8a02b16df8ac9a7fa08caea0fd3d7fc55ca2517c52af2162fc74a28ff5f93f5
@@ -1295,7 +1581,7 @@ numbers:
   runs:
   - FV-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_A2048fv.npz
     sha256: f3097bd280a1972fb38de10e6abbc8cbf5a8230b045c487477bead68d79a1e99
@@ -1315,7 +1601,7 @@ numbers:
   - A-1024
   - A-512
   script: pytests/self_gravity/cgols/cgols_cost_accuracy.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data: null
   digits: 3
 - key: RimRoughnessFV
@@ -1337,7 +1623,7 @@ numbers:
   - FV-1024
   - FV-512
   script: pytests/self_gravity/cgols/cgols_cost_accuracy.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data: null
   digits: 3
 - key: SXTangentFDCheck
@@ -1357,7 +1643,7 @@ numbers:
   runs:
   - A-128 sensitivity
   script: pytests/self_gravity/cgols/cgols_sensitivity.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/studies/cgols_sensitivity_d128_t30myr_x64_xray_fdcheck_eps0.05-0.005.npz
     sha256: 5be6a77267d934e0f5d60d6c67b51098283008265356998bec6dc497a90edaa0
@@ -1376,7 +1662,7 @@ numbers:
   runs:
   - A-256 sensitivity
   script: pytests/self_gravity/cgols/cgols_sensitivity.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/cgols_sensitivity_d256_t30myr_x64_xray.npz
     sha256: 2af42ce1bfb07c29d9cf9edbe7cf5e1a3328348770dfd803d55cab3bc627b473
@@ -1399,7 +1685,7 @@ numbers:
   - A-2048
   - C-1024
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/frames/cgols_snapshots_A2048
     sha256: null
@@ -1420,7 +1706,7 @@ numbers:
   - A-2048
   - C-1024
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/studies/emission_A2048_sx0p3_1keV_ph_nh4e20.npz
     sha256: f44d0675c41b97cbdc111b89e276ce5493a0043de80a9875609741cbb6252b94
@@ -1439,7 +1725,7 @@ numbers:
   - A-1024
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/studies/emission_A1024_sx0p3_1keV_ph_nh4e20.npz
     sha256: d8d4bfda20d2eebe092f6ddce9eb06bfb04dd8ed1b457f0f803df2050433515d
@@ -1460,7 +1746,7 @@ numbers:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/emission_A2048_sx0p3_1keV_ph_nh4e20.npz
     sha256: f44d0675c41b97cbdc111b89e276ce5493a0043de80a9875609741cbb6252b94
@@ -1479,7 +1765,7 @@ numbers:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/emission_A2048_sx0p3_1keV_ph_nh4e20.npz
     sha256: f44d0675c41b97cbdc111b89e276ce5493a0043de80a9875609741cbb6252b94
@@ -1496,12 +1782,51 @@ numbers:
   - C-512
   - C-1024
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/studies/emission_C512_sx0p3_1keV_ph_nh4e20.npz
     sha256: bfbd1f71545ca0fca5c7e0d53c98da5cb8ebd50fd162b4d0defc939990738cea
   - path: compgpu12:/export/scratch/bschuber/studies/emission_C1024_sx0p3_1keV_ph_nh4e20.npz
     sha256: 80a130e4a7278b2f28ae8530938b5ac351c190cc5cd358546c931f651d687141
+  digits: 3
+- key: SXratioCchangeTwentyFortyEight
+  value: 14.13078619129301
+  unit: percent
+  uncertainty: null
+  status: provisional
+  convergence: null
+  description: 'Largest relative change of SXratioCtwoKpc and SXratioCfiveKpc from C-1024 to C-2048: -0.1
+    % at 2 kpc, -14.1 % at 5 kpc. SXratioCchange is the C-512 -> C-1024 change.'
+  runs:
+  - C-1024
+  - C-2048
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+  - path: compgpu12:/export/scratch/bschuber/studies/emission_C1024_sx0p3_1keV_ph_nh4e20.npz
+    sha256: 80a130e4a7278b2f28ae8530938b5ac351c190cc5cd358546c931f651d687141
+  - path: compgpu12:/export/scratch/bschuber/studies/emission_C2048_sx0p3_1keV_ph_nh4e20.npz
+    sha256: c5d5febbf00eb8a61ed3455c77b54d46f64a88726787df6287c446baafca948a
+  digits: 3
+- key: SXratioCfiveKpc
+  value: 0.4655274878531074
+  unit: ''
+  uncertainty: null
+  status: provisional
+  convergence: not_converged
+  description: 'S_X / Strickland+04 north fit (Sigma_0 = 29.16e-9 photons s^-1 cm^-2 arcsec^-2, H = 1.42
+    kpc, no conversion factor) at |z| = 5 kpc, geometric mean over 50-70 Myr (8 snapshots after 50 Myr,
+    2.5 Myr apart since C-2048 kept every second checkpoint; C-1024 has 16 at 1.25 Myr), C-2048 (N = 16);
+    AtomDB 3.1.3 0.3-1.0 keV photons after TBabs absorption by N_H = 4e20 cm^-2 (Galactic, toward M82),
+    edge-on x-z projection, north. Ladder: C-256 0.273; C-512 0.355; C-1024 0.542; C-2048 0.466 (-14.1%
+    at the last doubling).'
+  runs:
+  - C-2048
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+    path: compgpu12:/export/scratch/bschuber/studies/emission_C2048_sx0p3_1keV_ph_nh4e20.npz
+    sha256: c5d5febbf00eb8a61ed3455c77b54d46f64a88726787df6287c446baafca948a
   digits: 3
 - key: SXratioCfiveKpcTenTwentyFour
   value: 0.5421354956040179
@@ -1517,7 +1842,7 @@ numbers:
   runs:
   - C-1024
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/emission_C1024_sx0p3_1keV_ph_nh4e20.npz
     sha256: 80a130e4a7278b2f28ae8530938b5ac351c190cc5cd358546c931f651d687141
@@ -1534,10 +1859,29 @@ numbers:
   runs:
   - C-1024 (N = 1000)
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/emission_C1024n1000_sx0p3_1keV_ph_nh4e20.npz
     sha256: ccbeaf20f185674c50c46b71c676a45c82bbb436e6f633f13564ba2b0582ca87
+  digits: 3
+- key: SXratioCthousandfiveKpcTwentyFortyEight
+  value: 0.038552227280864514
+  unit: ''
+  uncertainty: null
+  status: provisional
+  convergence: not_converged
+  description: 'S_X / Strickland+04 north fit at |z| = 5 kpc, geometric mean over 50-70 Myr (8 snapshots
+    after 50 Myr, 2.5 Myr apart; C-1024 N = 1000 has 16), C-2048 with N = 1000; AtomDB 3.1.3 0.3-1.0 keV
+    photons after TBabs absorption by N_H = 4e20 cm^-2 (Galactic, toward M82), edge-on x-z projection,
+    north. Change from C-1024 N = 1000 (SXratioCthousandfiveKpc): 0.0316 -> 0.0386 (+22.2 %); N = 16 at
+    2048^3: 0.466 (12x brighter).'
+  runs:
+  - C-2048 (N = 1000)
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+    path: compgpu12:/export/scratch/bschuber/studies/emission_C2048n1000_sx0p3_1keV_ph_nh4e20.npz
+    sha256: df2cbe0835033ec5e25631d18d4c7b289ae0f0f3353c0b634d8ffb6eb1048535
   digits: 3
 - key: SXratioCthousandtwoKpc
   value: 0.02651146414403952
@@ -1551,10 +1895,49 @@ numbers:
   runs:
   - C-1024 (N = 1000)
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/emission_C1024n1000_sx0p3_1keV_ph_nh4e20.npz
     sha256: ccbeaf20f185674c50c46b71c676a45c82bbb436e6f633f13564ba2b0582ca87
+  digits: 3
+- key: SXratioCthousandtwoKpcTwentyFortyEight
+  value: 0.027343052365821848
+  unit: ''
+  uncertainty: null
+  status: provisional
+  convergence: converged
+  description: 'S_X / Strickland+04 north fit at |z| = 2 kpc, geometric mean over 50-70 Myr (8 snapshots
+    after 50 Myr, 2.5 Myr apart; C-1024 N = 1000 has 16), C-2048 with N = 1000; AtomDB 3.1.3 0.3-1.0 keV
+    photons after TBabs absorption by N_H = 4e20 cm^-2 (Galactic, toward M82), edge-on x-z projection,
+    north. Change from C-1024 N = 1000 (SXratioCthousandtwoKpc): 0.0265 -> 0.0273 (+3.1 %); N = 16 at
+    2048^3: 0.427 (16x brighter).'
+  runs:
+  - C-2048 (N = 1000)
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+    path: compgpu12:/export/scratch/bschuber/studies/emission_C2048n1000_sx0p3_1keV_ph_nh4e20.npz
+    sha256: df2cbe0835033ec5e25631d18d4c7b289ae0f0f3353c0b634d8ffb6eb1048535
+  digits: 3
+- key: SXratioCtwoKpc
+  value: 0.4272990602749769
+  unit: ''
+  uncertainty: null
+  status: provisional
+  convergence: converged
+  description: 'S_X / Strickland+04 north fit (Sigma_0 = 29.16e-9 photons s^-1 cm^-2 arcsec^-2, H = 1.42
+    kpc, no conversion factor) at |z| = 2 kpc, geometric mean over 50-70 Myr (8 snapshots after 50 Myr,
+    2.5 Myr apart since C-2048 kept every second checkpoint; C-1024 has 16 at 1.25 Myr), C-2048 (N = 16);
+    AtomDB 3.1.3 0.3-1.0 keV photons after TBabs absorption by N_H = 4e20 cm^-2 (Galactic, toward M82),
+    edge-on x-z projection, north. Ladder: C-256 0.206; C-512 0.342; C-1024 0.428; C-2048 0.427 (-0.1%
+    at the last doubling).'
+  runs:
+  - C-2048
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+    path: compgpu12:/export/scratch/bschuber/studies/emission_C2048_sx0p3_1keV_ph_nh4e20.npz
+    sha256: c5d5febbf00eb8a61ed3455c77b54d46f64a88726787df6287c446baafca948a
   digits: 3
 - key: SXratioCtwoKpcTenTwentyFour
   value: 0.4275669938869065
@@ -1570,7 +1953,7 @@ numbers:
   runs:
   - C-1024
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/emission_C1024_sx0p3_1keV_ph_nh4e20.npz
     sha256: 80a130e4a7278b2f28ae8530938b5ac351c190cc5cd358546c931f651d687141
@@ -1591,7 +1974,7 @@ numbers:
   runs:
   - A-256 sensitivity
   script: pytests/self_gravity/cgols/cgols_sensitivity.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/cgols_sensitivity_d256_t30myr_x64_xray.npz
     sha256: 2af42ce1bfb07c29d9cf9edbe7cf5e1a3328348770dfd803d55cab3bc627b473
@@ -1610,7 +1993,7 @@ numbers:
   - A-2048
   - FV-2048
   script: pytests/self_gravity/cgols/cgols_fvfd_statistics.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/fvfd_statistics.json
     sha256: 391afd24fa0ad9bbf2b63774521af3e354fca8e8978db6126be1a41d290a684d
@@ -1628,7 +2011,7 @@ numbers:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/emission_A2048_sx0p3_1keV_ph_nh4e20.npz
     sha256: f44d0675c41b97cbdc111b89e276ce5493a0043de80a9875609741cbb6252b94
@@ -1646,12 +2029,30 @@ numbers:
   - A-2048
   - C-1024
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/studies/emission_A2048_sx0p3_1keV_ph_nh4e20.npz
     sha256: f44d0675c41b97cbdc111b89e276ce5493a0043de80a9875609741cbb6252b94
   - path: compgpu12:/export/scratch/bschuber/studies/emission_C1024_sx0p3_1keV_ph_nh4e20.npz
     sha256: 80a130e4a7278b2f28ae8530938b5ac351c190cc5cd358546c931f651d687141
+  digits: 3
+- key: ScaleHeightC
+  value: 1.2783705920488944
+  unit: kpc
+  uncertainty: null
+  status: single_snapshot
+  convergence: not_converged
+  description: 'Exponential scale height of the minor-axis soft X-ray profile, least squares in log S_X
+    over 0.5-5 kpc, 60 Myr, C-2048 (N = 16); AtomDB 3.1.3 0.3-1.0 keV photons after TBabs absorption by
+    N_H = 4e20 cm^-2 (Galactic, toward M82), edge-on x-z projection, north. Strickland+04 north: 1.42
+    kpc. Ladder: C-256 1.18; C-512 1.41; C-1024 1.42; C-2048 1.28 (-10.2% at the last doubling).'
+  runs:
+  - C-2048
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+    path: compgpu12:/export/scratch/bschuber/studies/emission_C2048_sx0p3_1keV_ph_nh4e20.npz
+    sha256: c5d5febbf00eb8a61ed3455c77b54d46f64a88726787df6287c446baafca948a
   digits: 3
 - key: ScaleHeightCTenTwentyFour
   value: 1.4237277305120761
@@ -1666,7 +2067,7 @@ numbers:
   runs:
   - C-1024
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/emission_C1024_sx0p3_1keV_ph_nh4e20.npz
     sha256: 80a130e4a7278b2f28ae8530938b5ac351c190cc5cd358546c931f651d687141
@@ -1683,10 +2084,29 @@ numbers:
   runs:
   - C-1024 (N = 1000)
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/emission_C1024n1000_sx0p3_1keV_ph_nh4e20.npz
     sha256: ccbeaf20f185674c50c46b71c676a45c82bbb436e6f633f13564ba2b0582ca87
+  digits: 3
+- key: ScaleHeightCthousandTwentyFortyEight
+  value: 1.1766770119429883
+  unit: kpc
+  uncertainty: null
+  status: single_snapshot
+  convergence: converged
+  description: 'Exponential scale height of the minor-axis soft X-ray profile, least squares in log S_X
+    over 0.5-5 kpc, 60 Myr, C-2048 with N = 1000; AtomDB 3.1.3 0.3-1.0 keV photons after TBabs absorption
+    by N_H = 4e20 cm^-2 (Galactic, toward M82), edge-on x-z projection, north. Strickland+04 north: 1.42
+    kpc. Change from C-1024 N = 1000 (ScaleHeightCthousand): 1.14 -> 1.18 (+3.5 %) kpc; N = 16 at 2048^3:
+    1.28 kpc.'
+  runs:
+  - C-2048 (N = 1000)
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+    path: compgpu12:/export/scratch/bschuber/studies/emission_C2048n1000_sx0p3_1keV_ph_nh4e20.npz
+    sha256: df2cbe0835033ec5e25631d18d4c7b289ae0f0f3353c0b634d8ffb6eb1048535
   digits: 3
 - key: SeedScatterEarly
   value: 0.849057738827568
@@ -1704,7 +2124,7 @@ numbers:
   - FV-1024
   - FV-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/fvfd_synthesis_metrics.json
     sha256: 057226ca9f48ba34d958f00d01f18a59a7434d94a33e47a16e9c106bd63a453c
@@ -1724,7 +2144,7 @@ numbers:
   - FV-1024
   - FV-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/fvfd_synthesis_metrics.json
     sha256: 057226ca9f48ba34d958f00d01f18a59a7434d94a33e47a16e9c106bd63a453c
@@ -1742,7 +2162,7 @@ numbers:
   runs:
   - FD/FV 128-2048
   script: pytests/self_gravity/cgols/cgols_scheme_convergence.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data: null
   digits: 2
 - key: SelfConvFVEarlier
@@ -1758,7 +2178,7 @@ numbers:
   runs:
   - FD/FV 128-2048
   script: pytests/self_gravity/cgols/cgols_scheme_convergence.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data: null
   digits: 2
 - key: SelfConvNeither
@@ -1774,7 +2194,7 @@ numbers:
   runs:
   - FD/FV 128-2048
   script: pytests/self_gravity/cgols/cgols_scheme_convergence.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data: null
   digits: 2
 - key: SelfConvSame
@@ -1790,7 +2210,7 @@ numbers:
   runs:
   - FD/FV 128-2048
   script: pytests/self_gravity/cgols/cgols_scheme_convergence.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data: null
   digits: 2
 - key: SensRingWavelengthCells
@@ -1810,7 +2230,7 @@ numbers:
   - A-128 sensitivity
   - A-256 sensitivity
   script: pytests/self_gravity/cgols/cgols_sensitivity_rings.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/sensitivity_rings_A.npz
     sha256: 777e0cf31355d8011f23548d920c1ff80ac35be4faace1693097222fbf4a22ba
@@ -1831,7 +2251,7 @@ numbers:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/shells_v2_A2048.npz
     sha256: 24648290b012bf8c7eaa5b39bce8f77d9a1261ee3e3e5e5328ac59017abaec09
@@ -1848,7 +2268,7 @@ numbers:
   - A-2048
   - FV-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/studies/shells_v2_A2048.npz
     sha256: 24648290b012bf8c7eaa5b39bce8f77d9a1261ee3e3e5e5328ac59017abaec09
@@ -1870,7 +2290,7 @@ numbers:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/shells_v2_A2048.npz
     sha256: 24648290b012bf8c7eaa5b39bce8f77d9a1261ee3e3e5e5328ac59017abaec09
@@ -1891,7 +2311,7 @@ numbers:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/shells_v2_A2048.npz
     sha256: 24648290b012bf8c7eaa5b39bce8f77d9a1261ee3e3e5e5328ac59017abaec09
@@ -1911,7 +2331,7 @@ numbers:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/shells_v2_A2048.npz
     sha256: 24648290b012bf8c7eaa5b39bce8f77d9a1261ee3e3e5e5328ac59017abaec09
@@ -1932,12 +2352,35 @@ numbers:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/studies/shells_v2_A2048.npz
     sha256: 24648290b012bf8c7eaa5b39bce8f77d9a1261ee3e3e5e5328ac59017abaec09
   - path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_A2048.npz
     sha256: f8a02b16df8ac9a7fa08caea0fd3d7fc55ca2517c52af2162fc74a28ff5f93f5
+  digits: 3
+- key: ShellToPlaneC
+  value: 1.8303937060311513
+  unit: ''
+  uncertainty:
+    kind: range
+    lo: 1.8303937060311513
+    hi: 1.869583549604671
+  status: converged
+  convergence: converged
+  description: 'Net outflow through the sphere r = 5 kpc over that through both |z| = 5 kpc planes, 15-40
+    Myr (every snapshot after 15 Myr), C-2048 (N = 16), the same 2.5 Myr checkpoints (26.12 / 14.27 Msun/yr).
+    Shell caches exist only at 1024^3 and 2048^3. Ladder: C-1024 1.87; C-2048 1.83 (-2.1% at the last
+    doubling).'
+  runs:
+  - C-2048
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+  - path: compgpu12:/export/scratch/bschuber/studies/shells_v2_C2048.npz
+    sha256: e5bcac4d23b21ef398f14fd45ed9a697f0b2fc3fd3c0841e746382f07f88cbfd
+  - path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_C2048.npz
+    sha256: ea3338d94568259a031c1e85e6b4c8f5eccb7c5b74ceb04185b0be954252de7f
   digits: 3
 - key: ShellToPlaneCTenTwentyFour
   value: 1.869583549604671
@@ -1950,7 +2393,7 @@ numbers:
   runs:
   - C-1024
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/studies/shells_v2_C1024.npz
     sha256: 7921e11752224b09de24fe96c78487617ca20eb8b6b5b24bd99d0b26c48388da
@@ -1972,7 +2415,7 @@ numbers:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/shells_v2_A2048.npz
     sha256: 24648290b012bf8c7eaa5b39bce8f77d9a1261ee3e3e5e5328ac59017abaec09
@@ -1991,7 +2434,7 @@ numbers:
   - A-2048
   - FV-2048
   script: pytests/self_gravity/cgols/cgols_fvfd_statistics.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/fvfd_statistics.json
     sha256: 391afd24fa0ad9bbf2b63774521af3e354fca8e8978db6126be1a41d290a684d
@@ -2012,7 +2455,7 @@ numbers:
   - A-256 sensitivity
   - A-128 sensitivity
   script: pytests/self_gravity/cgols/cgols_sensitivity.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/studies/cgols_sensitivity_d256_t30myr.npz
     sha256: 2deac7a7020a64865086275a4bbf78eaf83e8283cd3bc4acd531a458a967dacc
@@ -2035,7 +2478,7 @@ numbers:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/shells_v2_A2048.npz
     sha256: 24648290b012bf8c7eaa5b39bce8f77d9a1261ee3e3e5e5328ac59017abaec09
@@ -2055,7 +2498,7 @@ numbers:
   - A-2048
   - FV-2048
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/fvfd_synthesis_metrics.json
     sha256: 057226ca9f48ba34d958f00d01f18a59a7434d94a33e47a16e9c106bd63a453c
@@ -2077,7 +2520,7 @@ numbers:
   - FV-2048
   - FV-2048 seed 1
   script: pytests/self_gravity/cgols/cgols_fvfd_statistics.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
   - path: compgpu12:/export/scratch/bschuber/studies/structure3d_v2_A2048.npz
     sha256: a77da33121807b1e876ef9fa282848cf34372b708134e5fff9fc6dac97b1a8a3
@@ -2086,6 +2529,26 @@ numbers:
   - path: compgpu12:/export/scratch/bschuber/studies/structure3d_v2_A2048fvs1.npz
     sha256: 8a1f2720d70978ea17e520e3a1e03d0645015df8a1f9c1e1ba15bb8a197ce264
   digits: 2
+- key: WindMdotCfiveKpc
+  value: 13.0663494128461
+  unit: Msun/yr
+  uncertainty:
+    kind: range
+    lo: 12.381593863291878
+    hi: 13.0663494128461
+  status: not_converged
+  convergence: not_converged
+  description: 'Outflow of wind-entropy gas (6.8 < log K < 7.9) through both |z| = 5 kpc planes, 15-30
+    Myr (every snapshot after 15 Myr), C-2048 (N = 16), every checkpoint (2.5 Myr, as C-1024). Ladder:
+    C-256 12.4; C-512 12.7; C-1024 12.4; C-2048 13.1 (+5.1% at the last doubling).'
+  runs:
+  - C-2048
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  data:
+    path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_C2048.npz
+    sha256: ea3338d94568259a031c1e85e6b4c8f5eccb7c5b74ceb04185b0be954252de7f
+  digits: 3
 - key: WindMdotCfiveKpcTenTwentyFour
   value: 12.427783263578052
   unit: Msun/yr
@@ -2101,7 +2564,7 @@ numbers:
   runs:
   - C-1024
   script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   data:
     path: compgpu12:/export/scratch/bschuber/studies/convergence3d_v3_C1024.npz
     sha256: 08ed28ea8f1c7e0bd1fb693e707e9e46a589948bf700150e85e4a0d9ec80e461
@@ -2114,7 +2577,7 @@ figures:
   runs:
   - C-512 N = 1-128
   script: pytests/self_gravity/cgols/cgols_cluster_number_scaling.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: cost_accuracy
   path: pytests/self_gravity/cgols/figures/cgols/comparisons/cost_accuracy_families.png
@@ -2124,7 +2587,7 @@ figures:
   runs:
   - FD/FV 128-2048
   script: pytests/self_gravity/cgols/cgols_cost_accuracy.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: fv_density_floor
   path: pytests/self_gravity/cgols/figures/cgols/comparisons/fv_density_floor.png
@@ -2134,7 +2597,7 @@ figures:
   - A-512
   - FV-512
   script: pytests/self_gravity/cgols/cgols_density_floor.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: fv_ppm_A256_A512
   path: pytests/self_gravity/cgols/figures/cgols/comparisons/fv_ppm_A256_A512.png
@@ -2148,7 +2611,7 @@ figures:
   - A-512
   - A-1024
   script: pytests/self_gravity/cgols/cgols_fvfd_synthesis.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: fv_precision_A512
   path: pytests/self_gravity/cgols/figures/cgols/comparisons/fv_precision_A512.png
@@ -2158,7 +2621,7 @@ figures:
   - FV-512
   - FV-512 fp64
   script: pytests/self_gravity/cgols/cgols_fv_precision.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: fv_riemann_A512
   path: pytests/self_gravity/cgols/figures/cgols/comparisons/fv_riemann_A512.png
@@ -2169,7 +2632,7 @@ figures:
   - FV-512
   - FV-512 HLLE
   script: pytests/self_gravity/cgols/cgols_fv_riemann.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: fvfd_stats_clumps
   path: pytests/self_gravity/cgols/figures/cgols/comparisons/fvfd_stats_clumps.png
@@ -2182,7 +2645,7 @@ figures:
   - FV-1024
   - FV-2048
   script: pytests/self_gravity/cgols/cgols_fvfd_statistics.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: fvfd_stats_maps
   path: pytests/self_gravity/cgols/figures/cgols/comparisons/fvfd_stats_maps.png
@@ -2195,7 +2658,7 @@ figures:
   - FV-1024
   - FV-2048
   script: pytests/self_gravity/cgols/cgols_fvfd_statistics.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: fvfd_stats_pdfs
   path: pytests/self_gravity/cgols/figures/cgols/comparisons/fvfd_stats_pdfs.png
@@ -2207,7 +2670,7 @@ figures:
   - FV-1024
   - FV-2048
   script: pytests/self_gravity/cgols/cgols_fvfd_statistics.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: fvfd_stats_spectra
   path: pytests/self_gravity/cgols/figures/cgols/comparisons/fvfd_stats_spectra.png
@@ -2219,7 +2682,7 @@ figures:
   - FV-1024
   - FV-2048
   script: pytests/self_gravity/cgols/cgols_fvfd_statistics.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: fvfd_summary
   path: pytests/self_gravity/cgols/figures/cgols/comparisons/fvfd_summary_significance.png
@@ -2228,7 +2691,7 @@ figures:
   runs:
   - FD/FV 128-2048
   script: pytests/self_gravity/cgols/cgols_fvfd_synthesis.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: outflow_A_ladder
   path: pytests/self_gravity/cgols/figures/cgols/comparisons/a_series_outflow_128_2048.png
@@ -2240,7 +2703,29 @@ figures:
   - A-1024
   - A-2048
   script: pytests/self_gravity/cgols/cgols_model_c_compare.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  status: draft
+- key: outflow_C2048_vs_A2048
+  path: pytests/self_gravity/cgols/figures/cgols/paper1/outflow_C2048_vs_A2048.png
+  caption_hint: 'Outflow of C-2048 (N = 16) against A-2048: net outflow through |z| = 1, 5, 8 kpc and
+    cumulative mass through 5 kpc, frames; the 2048^3 version of outflow_C_vs_A'
+  runs:
+  - C-2048
+  - A-2048
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  status: draft
+- key: outflow_C_ladder
+  path: pytests/self_gravity/cgols/figures/cgols/paper1/outflow_C_ladder_256_2048.png
+  caption_hint: 'Net outflow of model C (N = 16) through |z| = 1, 5, 8 kpc and cumulative mass through
+    5 kpc, 256^3-2048^3, from the frames (1.25 Myr); dotted: injected mass rate'
+  runs:
+  - C-256
+  - C-512
+  - C-1024
+  - C-2048
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: outflow_C_vs_A
   path: pytests/self_gravity/cgols/figures/cgols/comparisons/model_c_outflow_c1024_a2048.png
@@ -2250,7 +2735,20 @@ figures:
   - A-1024
   - A-2048
   script: pytests/self_gravity/cgols/cgols_model_c_compare.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  status: draft
+- key: outflow_lx_C2048_N16_N1000
+  path: pytests/self_gravity/cgols/figures/cgols/paper1/outflow_lx_C2048_N16_N1000.png
+  caption_hint: 'Model C with N = 16 against N = 1000 clusters at 2048^3 (solid) and 1024^3 (dashed):
+    net outflow through |z| = 1, 5, 8 kpc, cumulative mass through 5 kpc (frames) and the soft X-ray luminosity
+    (CGOLS I recipe; C-2048 every 2.5 Myr)'
+  runs:
+  - C-2048
+  - C-2048 (N = 1000)
+  - C-1024
+  - C-1024 (N = 1000)
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: outflow_per_R_A_C
   path: pytests/self_gravity/cgols/figures/cgols/comparisons/outflow_per_R_A_C.png
@@ -2266,7 +2764,7 @@ figures:
   - C-1024
   - C-1024 (N = 1000)
   script: pytests/self_gravity/cgols/cgols_outflow_per_radius.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: rim_fdfv_hires
   path: pytests/self_gravity/cgols/figures/cgols/comparisons/a_series_convergence_rim_fdfv_hires.png
@@ -2277,7 +2775,7 @@ figures:
   - FV-1024
   - FV-2048
   script: pytests/self_gravity/cgols/cgols_convergence_3d.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: sensitivity_A256
   path: pytests/self_gravity/cgols/figures/cgols/studies/sensitivity_maps_d256_t30myr_x64.png
@@ -2288,7 +2786,7 @@ figures:
   runs:
   - A-256 sensitivity
   script: pytests/self_gravity/cgols/cgols_sensitivity.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: sensitivity_Lx_A256
   path: pytests/self_gravity/cgols/figures/cgols/studies/sensitivity_xray_atomdb_d256_t30myr_x64_xray.png
@@ -2299,7 +2797,7 @@ figures:
   runs:
   - A-256 sensitivity
   script: pytests/self_gravity/cgols/cgols_sensitivity.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: sensitivity_Lx_A256_beam
   path: pytests/self_gravity/cgols/figures/cgols/studies/sensitivity_xray_atomdb_d256_t30myr_x64_xray_beam312.png
@@ -2310,7 +2808,7 @@ figures:
   runs:
   - A-256 sensitivity
   script: pytests/self_gravity/cgols/cgols_sensitivity_rings.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: sensitivity_rings_A
   path: pytests/self_gravity/cgols/figures/cgols/studies/sensitivity_rings_A.png
@@ -2322,7 +2820,7 @@ figures:
   - A-128 sensitivity
   - A-256 sensitivity
   script: pytests/self_gravity/cgols/cgols_sensitivity_rings.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: shells_A
   path: pytests/self_gravity/cgols/figures/cgols/comparisons/a_series_shells_profiles.png
@@ -2335,7 +2833,7 @@ figures:
   - A-1024
   - A-2048
   script: pytests/self_gravity/cgols/cgols_shell_fluxes.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: slices_A2048
   path: pytests/self_gravity/cgols/figures/cgols/paper/paper_slices_A2048.png
@@ -2344,7 +2842,26 @@ figures:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/cgols_paper_slices.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  status: draft
+- key: slices_C2048
+  path: pytests/self_gravity/cgols/figures/cgols/paper1/slices_C2048.png
+  caption_hint: C-2048 (N = 16) density and temperature x-z slices at 10, 25, 50, 60 Myr (layout of slices_A2048
+    and CGOLS I Fig. 6), 300 dpi
+  runs:
+  - C-2048
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  status: draft
+- key: slices_C2048_N16_N1000
+  path: pytests/self_gravity/cgols/figures/cgols/paper1/slices_C2048_N16_N1000.png
+  caption_hint: 'C-2048 with N = 16 against N = 1000 clusters: density (top) and temperature (bottom)
+    x-z slices at 25 and 60 Myr, layout of slices_A2048'
+  runs:
+  - C-2048
+  - C-2048 (N = 1000)
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: sx_profile_A2048
   path: pytests/self_gravity/cgols/figures/cgols/emission/A2048_sx0p3_1keV_ph_nh4e20_sx_profile.png
@@ -2353,7 +2870,7 @@ figures:
   runs:
   - A-2048
   script: pytests/self_gravity/cgols/cgols_emission.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: sx_profile_C1024
   path: pytests/self_gravity/cgols/figures/cgols/emission/C1024_sx0p3_1keV_ph_nh4e20_sx_profile.png
@@ -2362,7 +2879,20 @@ figures:
   runs:
   - C-1024
   script: pytests/self_gravity/cgols/cgols_emission.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
+  status: draft
+- key: sx_profile_C2048
+  path: pytests/self_gravity/cgols/figures/cgols/paper1/sx_profile_C2048_N16_N1000_A2048.png
+  caption_hint: 'Minor-axis soft X-ray surface brightness of C-2048 with N = 16 and N = 1000 and of A-2048,
+    0.3-1.0 keV photons after Galactic absorption (N_H = 4e20 cm^-2), edge-on x-z, geometric mean over
+    50-70 Myr (shaded: min-max of the north profile; C-2048 every 2.5 Myr, A-2048 every 1.25 Myr), against
+    the Strickland et al. (2004) M82 fits; dotted: 2 and 5 kpc of the SXratio keys'
+  runs:
+  - C-2048
+  - C-2048 (N = 1000)
+  - A-2048
+  script: pytests/self_gravity/cgols/paper_exports/paper1_numbers.py
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
 - key: xray_cgols_vs_A
   path: pytests/self_gravity/cgols/figures/cgols/comparisons/xray_cgols_vs_A.png
@@ -2374,5 +2904,5 @@ figures:
   - CGOLS I 2048^3 (public)
   - A-2048
   script: pytests/self_gravity/cgols/cgols_cholla_compare.py
-  commit: 608f06cca163ad5b0fd62302fd8a99569b39e008
+  commit: 8e0dccd27f453570095ff275fb9a7db7c4e1d9b8
   status: draft
