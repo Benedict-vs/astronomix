@@ -356,6 +356,8 @@ from astronomix.option_classes.simulation_config import (
     finalize_config,
 )
 from astronomix._modules._magnetic_injection.magnetic_injection_options import (
+    POLOIDAL_LOOP,
+    TOROIDAL_LOOP,
     MagneticInjectionConfig,
     MagneticInjectionParams,
 )
@@ -1343,11 +1345,20 @@ CT_UPWIND = os.environ.get("CGOLS_CT_UPWIND", "1") == "1"
 #   CGOLS_B_INJECT_R_PC     loop taper radius R (default 150 pc = the cluster
 #                             radius; keep R >= ~4 cells)
 #   CGOLS_B_INJECT_SEED     seed of the loop axes (default 0)
+#   CGOLS_B_INJECT_SHAPE    toroidal (default; rings around the axis, zero
+#                             field at the cluster centre) or poloidal (a
+#                             confined dipole, field along the axis through
+#                             the centre, returning near the rim); same energy
 B_INJECT_EPS = float(os.environ.get("CGOLS_B_INJECT_EPS", "0"))
 B_INJECT = B_INJECT_EPS > 0.0
 B_INJECT_TAU_MYR = float(os.environ.get("CGOLS_B_INJECT_TAU_MYR", "0.1"))
 B_INJECT_R_PC = float(os.environ.get("CGOLS_B_INJECT_R_PC", "150"))
 B_INJECT_SEED = int(os.environ.get("CGOLS_B_INJECT_SEED", "0"))
+B_INJECT_SHAPE = os.environ.get("CGOLS_B_INJECT_SHAPE", "toroidal")
+if B_INJECT_SHAPE not in ("toroidal", "poloidal"):
+    raise SystemExit(
+        f"CGOLS_B_INJECT_SHAPE must be 'toroidal' or 'poloidal', got {B_INJECT_SHAPE!r}"
+    )
 if B_INJECT and not MHD:
     raise SystemExit("CGOLS_B_INJECT_EPS > 0 needs CGOLS_MHD=1")
 if B_INJECT and not 0.0 < B_INJECT_EPS < 1.0:
@@ -2601,7 +2612,7 @@ def build_config():
             rprint(
                 f"MHD cluster loops ON: eps_B {B_INJECT_EPS:g} (thermal Edot x "
                 f"{1.0 - B_INJECT_EPS:g}), axis correlation time {B_INJECT_TAU_MYR:g} Myr, "
-                f"loop radius {B_INJECT_R_PC:g} pc, seed {B_INJECT_SEED}"
+                f"loop radius {B_INJECT_R_PC:g} pc, {B_INJECT_SHAPE} loops, seed {B_INJECT_SEED}"
             )
 
     config = SimulationConfig(
@@ -2640,7 +2651,11 @@ def build_config():
         **(
             dict(
                 magnetic_injection_config=MagneticInjectionConfig(
-                    magnetic_injection=True, seed=B_INJECT_SEED
+                    magnetic_injection=True,
+                    loop_shape=(
+                        POLOIDAL_LOOP if B_INJECT_SHAPE == "poloidal" else TOROIDAL_LOOP
+                    ),
+                    seed=B_INJECT_SEED,
                 )
             )
             if B_INJECT

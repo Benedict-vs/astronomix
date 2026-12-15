@@ -20,6 +20,14 @@ the total stays the schedule's ``Edot`` (see :class:`MagneticInjectionParams`).
 # typing
 from typing import NamedTuple
 
+# Loop shapes.
+#: ``A = n a g(r)``: closed rings around the axis through the cluster centre;
+#: zero field at the centre and at ``R``, maximum at ``R / sqrt(3)``.
+TOROIDAL_LOOP = 0
+#: ``A = a g(r) (n x r)``: a confined dipole; the field runs along ``n``
+#: through the centre (maximum ``2 a`` there) and returns near the rim.
+POLOIDAL_LOOP = 1
+
 
 class MagneticInjectionConfig(NamedTuple):
     """Static switches of the cluster magnetic-field injection."""
@@ -28,6 +36,9 @@ class MagneticInjectionConfig(NamedTuple):
     #: Needs finite-difference MHD (constrained transport), a 3D grid and the
     #: CGOLS wind with the cluster-sphere geometry.
     magnetic_injection: bool = False
+
+    #: ``TOROIDAL_LOOP`` (default) or ``POLOIDAL_LOOP``.
+    loop_shape: int = TOROIDAL_LOOP
 
     #: Seed of the loop axes. Each axis is a pure function of (seed, slot,
     #: occupant, window), so retried steps and restarts redraw the same axes.

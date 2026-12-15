@@ -62,6 +62,8 @@ from astronomix._modules._cgols_wind.cgols_wind_options import (
     CGOLSWindParams,
 )
 from astronomix._modules._magnetic_injection.magnetic_injection_options import (
+    POLOIDAL_LOOP,
+    TOROIDAL_LOOP,
     MagneticInjectionConfig,
     MagneticInjectionParams,
 )
@@ -88,7 +90,7 @@ EPSILON_B = 1e-2
 TAU = 0.05
 
 
-def _config(num_cells=NUM_CELLS, injection=True, seed=7):
+def _config(num_cells=NUM_CELLS, injection=True, seed=7, shape=TOROIDAL_LOOP):
     """A periodic 3D ideal-gas FD MHD configuration (float64) with the CGOLS
     cluster wind and the cluster magnetic loops."""
     periodic = BoundarySettings1D(PERIODIC_BOUNDARY, PERIODIC_BOUNDARY)
@@ -105,7 +107,7 @@ def _config(num_cells=NUM_CELLS, injection=True, seed=7):
             cgols_wind=True, injection_geometry=CLUSTER_SPHERES
         ),
         magnetic_injection_config=MagneticInjectionConfig(
-            magnetic_injection=injection, seed=seed
+            magnetic_injection=injection, seed=seed, loop_shape=shape
         ),
         progress_bar=False,
     )
@@ -191,8 +193,8 @@ def _uniform_state(config, registered_variables, seed=None):
     )
 
 
-def _setup(clusters, num_cells=NUM_CELLS, seed=None, loop_radius=0.15):
-    config = _config(num_cells)
+def _setup(clusters, num_cells=NUM_CELLS, seed=None, loop_radius=0.15, shape=TOROIDAL_LOOP):
+    config = _config(num_cells, shape=shape)
     registered_variables = get_registered_variables(config)
     state = _uniform_state(config, registered_variables, seed)
     config = finalize_config(config, state.shape)
@@ -232,27 +234,34 @@ def test_curl_of_edge_potential_has_zero_ct_divergence():
     assert float(jnp.max(jnp.abs(divergence))) < 1e-13 * scale
 
 
+SHAPES = pytest.mark.parametrize("shape", [TOROIDAL_LOOP, POLOIDAL_LOOP], ids=["toroidal", "poloidal"])
+
+
+@SHAPES
 @pytest.mark.parametrize("loop_radius_cells, tolerance", [(8, 0.03), (5, 0.08)])
-def test_one_window_injects_eps_edot_tau(loop_radius_cells, tolerance):
+def test_one_window_injects_eps_edot_tau(loop_radius_cells, tolerance, shape):
     """One cluster, one whole window in one step, field-free box."""
     dx = 1.0 / NUM_CELLS
-    setup = _setup(_clusters([[0.0, 0.0, 0.0]], [1.0]), loop_radius=loop_radius_cells * dx)
+    setup = _setup(
+        _clusters([[0.0, 0.0, 0.0]], [1.0]), loop_radius=loop_radius_cells * dx, shape=shape
+    )
     new_state = _inject(setup, TAU, 0.5 * TAU)
     registered_variables = setup[1]
     measured = _cell_magnetic_energy(new_state, registered_variables, dx)
     expected = EPSILON_B / (1.0 - EPSILON_B) * EDOT * TAU
-    print(f"R = {loop_radius_cells} dx: E_B / expected = {measured / expected:.4f}")
+    print(f"shape {shape}, R = {loop_radius_cells} dx: E_B / expected = {measured / expected:.4f}")
     assert abs(measured / expected - 1.0) < tolerance
     assert float(jnp.max(jnp.abs(_face_divergence(new_state, registered_variables)))) < 1e-12
 
 
-def test_several_clusters_share_the_rate():
+@SHAPES
+def test_several_clusters_share_the_rate(shape):
     """Three separated clusters with shares 1 : 2 : 1; energy per sphere."""
     dx = 1.0 / NUM_CELLS
     offsets = [[-0.22, -0.2, 0.0], [0.25, 0.0, 0.1], [-0.1, 0.25, -0.2]]
     shares = [1.0, 2.0, 1.0]
     loop_radius = 6 * dx  # every loop inside the (periodic) box
-    setup = _setup(_clusters(offsets, shares), loop_radius=loop_radius)
+    setup = _setup(_clusters(offsets, shares), loop_radius=loop_radius, shape=shape)
     config, registered_variables, _, helper_data, _ = setup
     new_state = _inject(setup, TAU, 0.5 * TAU)
 
@@ -272,8 +281,9 @@ def test_several_clusters_share_the_rate():
     assert abs(total / expected_total - 1.0) < 0.05
 
 
-def test_non_magnetic_rows_are_unchanged():
-    setup = _setup(_clusters([[0.0, 0.0, 0.0]], [1.0]), seed=3)
+@SHAPES
+def test_non_magnetic_rows_are_unchanged(shape):
+    setup = _setup(_clusters([[0.0, 0.0, 0.0]], [1.0]), seed=3, shape=shape)
     state = setup[2]
     registered_variables = setup[1]
     new_state = _inject(setup, 0.3 * TAU, 0.2 * TAU)
@@ -287,8 +297,11 @@ def test_non_magnetic_rows_are_unchanged():
             np.testing.assert_array_equal(np.asarray(new_state[row]), np.asarray(state[row]))
 
 
-def test_two_half_steps_equal_one_step():
-    setup = _setup(_clusters([[0.0, 0.0, 0.0], [0.2, 0.1, -0.1]], [1.0, 3.0]), seed=4)
+@SHAPES
+def test_two_half_steps_equal_one_step(shape):
+    setup = _setup(
+        _clusters([[0.0, 0.0, 0.0], [0.2, 0.1, -0.1]], [1.0, 3.0]), seed=4, shape=shape
+    )
     config, registered_variables, state, helper_data, params = setup
     dt = 0.2 * TAU
     one = _inject(setup, dt, 0.3 * TAU)
@@ -298,6 +311,36 @@ def test_two_half_steps_equal_one_step():
         jnp.asarray(0.3 * TAU),
     )
     np.testing.assert_allclose(np.asarray(two), np.asarray(one), rtol=0, atol=1e-14)
+
+
+def test_toroidal_and_poloidal_fields_at_the_centre():
+    """Ring: zero field at the centre. Poloidal: 2 a n at the centre, with the
+    amplitude a and the axis n of the module's own rate and axis draw."""
+    dx = 1.0 / NUM_CELLS
+    radius = 8 * dx
+    centre = NUM_CELLS // 2  # the cluster sits on the corner of cells 15 and 16
+    fields = {}
+    for shape in (TOROIDAL_LOOP, POLOIDAL_LOOP):
+        setup = _setup(_clusters([[0.0, 0.0, 0.0]], [1.0]), loop_radius=radius, shape=shape)
+        state = _inject(setup, TAU, 0.5 * TAU)
+        b = setup[1].magnetic_index
+        # mean of the 8 cells around the centre
+        fields[shape] = np.array([
+            float(jnp.mean(state[row][centre - 1:centre + 1, centre - 1:centre + 1, centre - 1:centre + 1]))
+            for row in (b.x, b.y, b.z)
+        ])
+        peak = float(jnp.max(jnp.sqrt(state[b.x] ** 2 + state[b.y] ** 2 + state[b.z] ** 2)))
+        fields[(shape, "peak")] = peak
+    assert np.linalg.norm(fields[TOROIDAL_LOOP]) < 0.05 * fields[(TOROIDAL_LOOP, "peak")]
+
+    # the poloidal amplitude after one window: E = a^2 I / 2 with I = 1024 pi R^3 / 2079
+    energy = EPSILON_B / (1.0 - EPSILON_B) * EDOT * TAU
+    amplitude = np.sqrt(2.0 * energy / (1024.0 * np.pi * radius**3 / 2079.0))
+    axis = np.asarray(loop_axes(7, jnp.zeros(1, dtype=jnp.int32), jnp.int32(0)))[0]
+    centre_field = fields[POLOIDAL_LOOP]
+    # the 8-cell mean sits half a cell off the centre: g = (1 - 3/4 dx^2/R^2)^2 ~ 0.98
+    np.testing.assert_allclose(centre_field / np.linalg.norm(centre_field), axis, atol=0.02)
+    assert abs(np.linalg.norm(centre_field) / (2.0 * amplitude) - 1.0) < 0.05
 
 
 def test_loop_axes_are_deterministic_and_isotropic():
@@ -332,10 +375,11 @@ def test_empty_slots_inject_nothing():
     assert abs(measured / expected - 1.0) < 0.08
 
 
-def test_full_steps_keep_divergence_at_round_off():
+@SHAPES
+def test_full_steps_keep_divergence_at_round_off(shape):
     """A few full FD MHD steps with the cluster wind and the loops."""
     num_cells = 24
-    config = _config(num_cells)
+    config = _config(num_cells, shape=shape)
     registered_variables = get_registered_variables(config)
     state = _uniform_state(config, registered_variables)
     config = finalize_config(config, state.shape)

@@ -6,6 +6,10 @@ adds the increment of a magnetic loop,
 
     dA = n_k  adot_k  dt  g(|x - x_k|),    g(r) = (1 - r^2 / R^2)^2  (r < R),
 
+(``TOROIDAL_LOOP``, rings around the axis) or ``dA = adot_k dt g (n_k x r)``
+(``POLOIDAL_LOOP``, a confined dipole: field along ``n_k`` through the centre,
+returning near the rim),
+
 with a random unit axis ``n_k`` that is redrawn every correlation time. The
 field increment is the discrete curl of ``dA`` with the staggered sixth-order
 interface differences of the constrained transport (``finite_difference_int6``),
@@ -59,6 +63,9 @@ from astronomix.variable_registry.registered_variables import RegisteredVariable
 # astronomix modules
 from astronomix._modules._cgols_wind.cgols_wind_options import CLUSTER_SPHERES
 from astronomix._modules._cgols_wind.cgols_wind_options import CGOLSClusterParams
+from astronomix._modules._magnetic_injection.magnetic_injection_options import (
+    POLOIDAL_LOOP,
+)
 
 # astronomix functions
 from astronomix._spatial_operators._differencing import finite_difference_int6
@@ -71,6 +78,12 @@ ZAXIS = 2
 #: ``int |grad g x n|^2 dV / R`` for ``g = (1 - r^2 / R^2)^2``:
 #: ``(8 pi / 3) * 16 * (1/5 - 2/7 + 1/9) = 1024 pi / 945``.
 LOOP_ENERGY_INTEGRAL_OVER_RADIUS = 1024.0 * jnp.pi / 945.0
+
+#: The same for the poloidal loop ``A = g (n x r)``, whose field is
+#: ``B = [2 g + g' r sin^2] n - g' r cos sin e_perp`` (angle to n):
+#: ``int |B|^2 dV = 4 pi R^3 int_0^1 u^2 [4 g^2 + (8/3) g g' r + (2/3) (g' r)^2] du
+#: = 1024 pi R^3 / 2079``.
+POLOIDAL_LOOP_ENERGY_INTEGRAL_OVER_RADIUS_CUBED = 1024.0 * jnp.pi / 2079.0
 
 
 def check_magnetic_injection_config(config: SimulationConfig) -> None:
@@ -200,7 +213,10 @@ def vector_potential_increment(
 
     tau = injection_params.correlation_time
     radius = injection_params.loop_radius
-    loop_integral = LOOP_ENERGY_INTEGRAL_OVER_RADIUS * radius
+    if config.magnetic_injection_config.loop_shape == POLOIDAL_LOOP:
+        loop_integral = POLOIDAL_LOOP_ENERGY_INTEGRAL_OVER_RADIUS_CUBED * radius**3
+    else:
+        loop_integral = LOOP_ENERGY_INTEGRAL_OVER_RADIUS * radius
     amplitude_rate = jnp.sqrt(2.0 * rate_fraction * magnetic_edot * tau / loop_integral) / tau
 
     window = jnp.floor(time / tau).astype(jnp.int32)
@@ -209,21 +225,36 @@ def vector_potential_increment(
     # per-slot amplitude increment times the axis, (num_slots, 3)
     increment = (amplitude_rate * dt)[:, None] * axes
 
-    # 1D squared offsets of cell centres (c) and faces (f) per slot, scaled by R^2
-    inverse_radius_squared = 1.0 / radius**2
-
+    # 1D offsets of cell centres (c) and faces (f) from every slot's centre,
+    # (num_slots, N_axis) each
     def _offsets(axis_centres, centres):
-        centre_offsets = (axis_centres[None, :] - centres[:, None]) ** 2
-        face_offsets = (axis_centres[None, :] + 0.5 * dx - centres[:, None]) ** 2
-        return centre_offsets * inverse_radius_squared, face_offsets * inverse_radius_squared
+        centre_offsets = axis_centres[None, :] - centres[:, None]
+        return centre_offsets, centre_offsets + 0.5 * dx
 
     x_c, x_f = _offsets(helper_data.cell_centers_x, centre_x)
     y_c, y_f = _offsets(helper_data.cell_centers_y, centre_y)
     z_c, z_f = _offsets(helper_data.cell_centers_z, centre_z)
 
+    inverse_radius_squared = 1.0 / radius**2
+
     def _taper(ox, oy, oz):
-        u = 1.0 - (ox[:, None, None] + oy[None, :, None] + oz[None, None, :])
+        u = 1.0 - inverse_radius_squared * (
+            jnp.square(ox)[:, None, None]
+            + jnp.square(oy)[None, :, None]
+            + jnp.square(oz)[None, None, :]
+        )
         return jnp.square(jnp.maximum(u, 0.0))
+
+    def _x(o):
+        return o[:, None, None]
+
+    def _y(o):
+        return o[None, :, None]
+
+    def _z(o):
+        return o[None, None, :]
+
+    poloidal = config.magnetic_injection_config.loop_shape == POLOIDAL_LOOP
 
     # The slot count is static: the loop unrolls into one fused elementwise
     # pass per component (as in the cluster profile of the wind). Many
@@ -233,9 +264,21 @@ def vector_potential_increment(
     a_y = 0.0
     a_z = 0.0
     for slot in range(num_slots):
-        a_x = a_x + increment[slot, 0] * _taper(x_c[slot], y_f[slot], z_f[slot])
-        a_y = a_y + increment[slot, 1] * _taper(x_f[slot], y_c[slot], z_f[slot])
-        a_z = a_z + increment[slot, 2] * _taper(x_f[slot], y_f[slot], z_c[slot])
+        n_x, n_y, n_z = increment[slot, 0], increment[slot, 1], increment[slot, 2]
+        # each component on its own edges: A_x on (x_c, y_f, z_f), ...
+        taper_x = _taper(x_c[slot], y_f[slot], z_f[slot])
+        taper_y = _taper(x_f[slot], y_c[slot], z_f[slot])
+        taper_z = _taper(x_f[slot], y_f[slot], z_c[slot])
+        if poloidal:
+            # A = g (n x r'), r' the offset from the cluster centre
+            a_x = a_x + taper_x * (n_y * _z(z_f[slot]) - n_z * _y(y_f[slot]))
+            a_y = a_y + taper_y * (n_z * _x(x_f[slot]) - n_x * _z(z_f[slot]))
+            a_z = a_z + taper_z * (n_x * _y(y_f[slot]) - n_y * _x(x_f[slot]))
+        else:
+            # A = g n
+            a_x = a_x + n_x * taper_x
+            a_y = a_y + n_y * taper_y
+            a_z = a_z + n_z * taper_z
     return a_x, a_y, a_z
 
 
