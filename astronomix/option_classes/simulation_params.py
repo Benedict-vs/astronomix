@@ -21,6 +21,9 @@ from astronomix._modules._cosmic_rays.cosmic_ray_options import CosmicRayParams
 from astronomix._modules._neural_net_force._neural_net_force_options import NeuralNetForceParams
 from astronomix._modules._stellar_wind.stellar_wind_options import WindParams
 from astronomix._modules._cgols_wind.cgols_wind_options import CGOLSWindParams
+from astronomix._modules._magnetic_injection.magnetic_injection_options import (
+    MagneticInjectionParams,
+)
 from astronomix._modules._turbulent_forcing._turbulent_forcing_options import TurbulentForcingParams
 
 
@@ -148,6 +151,9 @@ class SimulationParams(NamedTuple):
 
     #: The parameters of the CGOLS-style central starburst wind module.
     cgols_wind_params: CGOLSWindParams = CGOLSWindParams()
+
+    #: The parameters of the cluster magnetic-field injection.
+    magnetic_injection_params: MagneticInjectionParams = MagneticInjectionParams()
 
     #: Cosmic ray parameters
     cosmic_ray_params: CosmicRayParams = CosmicRayParams()

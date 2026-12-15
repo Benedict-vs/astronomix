@@ -75,6 +75,7 @@ from astronomix._modules._iteration_level_updates import (
     _apply_density_floor,
     _iteration_level_updates,
     _post_step_updates,
+    has_post_step_updates,
 )
 from astronomix._modules._cooling._cooling import (
     cooling_time_step_limit,
@@ -82,7 +83,6 @@ from astronomix._modules._cooling._cooling import (
 )
 from astronomix._modules._cgols_wind._cgols_wind import cgols_wind_time_step_limit
 from astronomix._modules._cooling.cooling_options import (
-    COOLING_OPERATOR_SPLIT,
     FUV_ATTENUATION_LINE_OF_SIGHT,
 )
 from astronomix._fluid_equations._passive_scalars import _fill_scalar_ghost_cells
@@ -1128,10 +1128,7 @@ def _integrate_core(
 
             # operator-split physics applied to the post-hydro state (inside
             # ``advance`` so a retried step redoes it at the halved step size)
-            if (
-                config.cooling_config.cooling
-                and config.cooling_config.cooling_placement == COOLING_OPERATOR_SPLIT
-            ):
+            if has_post_step_updates(config):
                 new_state = _post_step_updates(
                     new_state, step_size, config, params, registered_variables,
                     helper_data=helper_data_pad, time=time + 0.5 * step_size,

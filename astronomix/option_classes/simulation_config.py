@@ -33,6 +33,9 @@ from astronomix._modules._neural_net_force._neural_net_force_options import (
 )
 from astronomix._modules._stellar_wind.stellar_wind_options import WindConfig
 from astronomix._modules._cgols_wind.cgols_wind_options import CGOLSWindConfig
+from astronomix._modules._magnetic_injection.magnetic_injection_options import (
+    MagneticInjectionConfig,
+)
 from astronomix._modules._turbulent_forcing._turbulent_forcing_options import (
     TurbulentForcingConfig,
 )
@@ -1163,6 +1166,10 @@ class SimulationConfig(NamedTuple):
 
     #: The configuration for the CGOLS-style central starburst wind module.
     cgols_wind_config: CGOLSWindConfig = CGOLSWindConfig()
+
+    #: Magnetic loops injected at the CGOLS feedback clusters (operator split,
+    #: FD MHD only; see MagneticInjectionConfig).
+    magnetic_injection_config: MagneticInjectionConfig = MagneticInjectionConfig()
 
     #: Cosmic rays
     cosmic_ray_config: CosmicRayConfig = CosmicRayConfig()

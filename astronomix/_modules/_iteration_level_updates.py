@@ -60,6 +60,9 @@ from astronomix._modules._cooling.cooling_options import (
 )
 from astronomix._modules._cosmic_rays.cr_injection import inject_crs_at_strongest_shock
 from astronomix._modules._frame_tracking._frame_tracking import _frame_tracking
+from astronomix._modules._magnetic_injection._magnetic_injection import (
+    inject_cluster_magnetic_fields,
+)
 from astronomix._modules._neural_net_force._neural_net_force import _neural_net_force
 from astronomix._modules._stellar_wind.stellar_wind import _wind_injection
 from astronomix._modules._turbulent_forcing._turbulent_forcing import (
@@ -109,6 +112,14 @@ def _apply_cooling(
     )
 
 
+def has_post_step_updates(config: SimulationConfig) -> bool:
+    """Whether ``_post_step_updates`` has anything to do (static gate)."""
+    return (
+        config.cooling_config.cooling
+        and config.cooling_config.cooling_placement == COOLING_OPERATOR_SPLIT
+    ) or config.magnetic_injection_config.magnetic_injection
+
+
 @partial(jax.jit, static_argnames=["config", "registered_variables"])
 def _post_step_updates(
     primitive_state: STATE_TYPE,
@@ -128,6 +139,9 @@ def _post_step_updates(
     Cholla / CGOLS use: one cooling application per hydro step, on the state the
     hydro update just produced. Solver-mode agnostic, so FV and FD get identical
     splitting.
+
+    After the cooling come the cluster magnetic loops
+    (``magnetic_injection_config``), FD MHD only.
 
     Args:
         primitive_state: The primitive state array, post hydro update.
@@ -161,6 +175,14 @@ def _post_step_updates(
                 primitive_state[registered_variables.pressure_index]
                 / (params.gamma - 1.0)
             )
+
+    # Cluster magnetic loops (CGOLS model C + MHD). Leaves the pressure, and so
+    # the dual-energy row, unchanged.
+    if config.magnetic_injection_config.magnetic_injection:
+        primitive_state = inject_cluster_magnetic_fields(
+            primitive_state, dt, config, params, registered_variables,
+            helper_data, time,
+        )
 
     return primitive_state
 
