@@ -11,6 +11,8 @@
 # run_horeka_chemistry.sh with its own CUDA_VISIBLE_DEVICES, log legs/<tag>.log. Legs (LEGS, space separated):
 #   H56 E56 K56  hybrid / emulator / kernel from checkpoint 56 (70 Myr) of _chem256fuv_v3 to frame 58 (72.5 Myr)
 #   HFULL        the whole 75 Myr run with the hybrid (_chem256hyb)
+#   K12 H12      kernel / hybrid from checkpoint 12 (15 Myr) of _chem256fuv_v3 to 40 Myr: the run-to-run scatter (K12 vs
+#                the original run) and the emulator's effect (H12) where the off-disk H-alpha of _chem256hyb differs
 # Example:
 #   sbatch --time=02:00:00 --gres=gpu:3 --cpus-per-task=24 --mem=300G --export=ALL,LEGS="H56 E56 K56" run_horeka_chem_hybrid_test.sh
 #   sbatch --time=14:00:00 --gres=gpu:1 --cpus-per-task=8 --mem=120G --export=ALL,LEGS=HFULL run_horeka_chem_hybrid_test.sh
@@ -20,6 +22,7 @@ WS=$(readlink -f data)
 EMU="$WS/chem/emulator/v2.npz"
 CK="$WS/chem/ckpt_chem256fuv_v3"
 ONE="CGOLS_DIM=256 CGOLS_NUM_SNAPSHOTS=60 CGOLS_CHECKPOINT_EVERY=1 CGOLS_RESTART_FROM=$CK CGOLS_RESTART_STEP=56 CGOLS_END_FRACTION=0.9666667 CGOLS_CHECKPOINT_ARCHIVE_EVERY=0 CGOLS_CHECKPOINT_KEEP=4"
+TWELVE="CGOLS_DIM=256 CGOLS_NUM_SNAPSHOTS=60 CGOLS_CHECKPOINT_EVERY=1 CGOLS_RESTART_FROM=$CK CGOLS_RESTART_STEP=12 CGOLS_END_FRACTION=0.5333333 CGOLS_CHECKPOINT_ARCHIVE_EVERY=4 CGOLS_CHECKPOINT_KEEP=4"
 mkdir -p legs
 i=0; PIDS=""
 for LEG in ${LEGS:?set LEGS}; do
@@ -27,6 +30,8 @@ for LEG in ${LEGS:?set LEGS}; do
     H56)   E="$ONE CGOLS_RUN_TAG=_hyb_H56 CGOLS_CHEM_SOLVER=hybrid CGOLS_CHEM_EMULATOR=$EMU";;
     E56)   E="$ONE CGOLS_RUN_TAG=_hyb_E56 CGOLS_CHEM_SOLVER=emulator CGOLS_CHEM_EMULATOR=$EMU";;
     K56)   E="$ONE CGOLS_RUN_TAG=_hyb_K56";;
+    K12)   E="$TWELVE CGOLS_RUN_TAG=_hyb_K12";;
+    H12)   E="$TWELVE CGOLS_RUN_TAG=_hyb_H12 CGOLS_CHEM_SOLVER=hybrid CGOLS_CHEM_EMULATOR=$EMU";;
     HFULL) E="CGOLS_DIM=256 CGOLS_RUN_TAG=_chem256hyb CGOLS_CHEM_SOLVER=hybrid CGOLS_CHEM_EMULATOR=$EMU";;
     *) echo "unknown leg $LEG"; exit 1;;
   esac
