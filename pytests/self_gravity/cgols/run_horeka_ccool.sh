@@ -20,6 +20,8 @@
 #   sbatch -p <partition> -t <time> --export=ALL,CGOLS_RUN_TAG=_C256cool,CGOLS_DIM=256,CGOLS_NUM_CLUSTERS=16,\
 #          EXP_CL=16x119.1,EXP_CUBE=10 run_horeka_ccool.sh
 #   optional: CGOLS_FUV_KS_A=2.5e-3 (disc FUV x10); CGOLS_RESTART_FROM=latest (continuation leg, same tag)
+#   MHD (branch M82_MHD): add CGOLS_MHD=1 and the cluster loops CGOLS_B_INJECT_EPS=1e-3[,CGOLS_B_INJECT_SHAPE=poloidal];
+#   the start-up check then also requires the MHD lines of cgols.py.
 #   EXP_CL "<N>x<R>" and EXP_CUBE <cells> are what the start-up line must show ("<N> x R = <R> pc",
 #   "(<cells>^3-cell cubes)"); otherwise the job stops its own run.
 #
@@ -81,6 +83,15 @@ while kill -0 "$pid" 2>/dev/null; do
            || ! echo "$co" | grep -q "attenuation los" || ! echo "$co" | grep -qF "$WANT_KS"; then
             echo "$(date -Is) START-UP CHECK FAILED: want '$WANT_CL', 'kernel local', '$WANT_CUBE', ki02gf12, 32 sub-cycles, los, '$WANT_KS'"
             stop_own; exit 6
+        fi
+        # MHD runs (CGOLS_MHD=1, branch M82_MHD): the field set-up and the cluster loops must be on as asked.
+        if [ "${CGOLS_MHD:-0}" = 1 ]; then
+            mh=$(grep "^MHD ON" "$OUT" | tail -1); ml=$(grep "^MHD cluster loops ON" "$OUT" | tail -1)
+            echo "$(date -Is) start-up: $mh"; [ -n "$ml" ] && echo "$(date -Is) start-up: $ml"
+            if [ -z "$mh" ] || { [ -n "${CGOLS_B_INJECT_EPS:-}" ] && ! echo "$ml" | grep -q "${CGOLS_B_INJECT_SHAPE:-toroidal} loops"; }; then
+                echo "$(date -Is) START-UP CHECK FAILED: want 'MHD ON' and, with CGOLS_B_INJECT_EPS, '${CGOLS_B_INJECT_SHAPE:-toroidal} loops'"
+                stop_own; exit 6
+            fi
         fi
         echo "$(date -Is) start-up check passed"
         checked=1
