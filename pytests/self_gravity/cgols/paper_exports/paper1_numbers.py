@@ -33,6 +33,7 @@ CPU only, about a minute (it reads ~600 frames).
 # general
 import argparse
 import glob
+import itertools
 import json
 import os
 import subprocess
@@ -75,6 +76,7 @@ SX_SUFFIX = "_sx0p3_1keV_ph_nh4e20"
 LABEL = {
     "A512": "A-512", "A1024": "A-1024", "A2048": "A-2048", "A2048fv": "FV-2048",
     "C256": "C-256", "C512": "C-512", "C1024": "C-1024", "C1024n1000": "C-1024 (N = 1000)",
+    "C2048": "C-2048", "C2048n1000": "C-2048 (N = 1000)",
 }  # fmt: skip
 
 
@@ -464,6 +466,7 @@ def numbers():
     yield from numbers_v8()
     yield from numbers_v10()
     yield from numbers_v12()
+    yield from numbers_v13()
 
 
 # --------------------------------------------------------------------------- numbers, v5 (asgard-papers #9, #3)
@@ -1523,6 +1526,7 @@ def figures():
     ]  # fmt: skip
     for key, path, script, caption, runs in entries:
         yield key, path, dict(caption_hint=caption, runs=runs, script=CGOLS / script)
+    yield from figures_v13()
 
 
 # --------------------------------------------------------------------------- numbers, v12 (asgard-papers #9, abundances)
@@ -1650,6 +1654,479 @@ def numbers_v12():
                     "metal part is the line-dominated part (it also holds the metals' small continuum), and S_X "
                     f"scales about as (1 - f) + f Z. Metal share of the emissivity by temperature: {share_text}.",
         runs=["A-2048", "C-1024"], data=[frames_dir("A2048"), frames_dir("C1024")],
+    )  # fmt: skip
+
+
+# --------------------------------------------------------------------------- numbers, v13 (asgard-papers #2, C-2048)
+C_LADDER = ("C256", "C512", "C1024", "C2048")
+C_THOUSAND = ("C1024n1000", "C2048n1000")
+
+
+def change_text(new, old, unit="", fmt=".3g"):
+    """'old -> new (+x.x %)' for a value that moved from 1024^3 to 2048^3."""
+    return f"{old:{fmt}}{unit} -> {new:{fmt}}{unit} ({100 * (new / old - 1):+.1f} %)"
+
+
+def numbers_v13():
+    """Yield (key, kwargs for export_number) for C-2048 with N = 16 and N = 1000 (asgard-papers #2, 15 Dec).
+
+    Same definitions and windows as the TenTwentyFour / Cthousand keys. C-2048 kept every second checkpoint,
+    so the checkpoint and emission caches have a 2.5 Myr cadence (the in-situ frames keep 1.25 Myr).
+    """
+    burst = "15-40 Myr (every snapshot after 15 Myr)"
+    early = "15-30 Myr (every snapshot after 15 Myr)"
+    h5, i5 = h_index(5.0), shell_index(5.0)
+    conv = lambda tag: STUDIES / f"convergence3d_v3_{tag}.npz"
+    shells = lambda tag: STUDIES / f"shells_v2_{tag}.npz"
+    cadence = "C-2048 kept every second checkpoint"
+
+    # ---- outflow, N = 16
+    mdot = {LABEL[t]: plane_mean(t) for t in C_LADDER}
+    verdict, text = ladder(mdot)
+    yield "MdotCfiveKpc", dict(
+        value=mdot["C-2048"], unit="Msun/yr", status=verdict, convergence=verdict, uncertainty=value_range(mdot),
+        description=f"Mean net outflow through both |z| = 5 kpc planes, {burst}, C-2048 (N = 16), from the frames "
+                    f"(1.25 Myr).{text}",
+        runs=["C-2048"], data=frames_dir("C2048"),
+    )  # fmt: skip
+    mdot_a = {t: plane_mean(t) for t in ("A1024", "A2048")}
+    yield "RatioMdotCtoA", dict(
+        value=mdot["C-2048"] / mdot_a["A2048"], unit="", status="provisional", convergence=None,
+        description=f"Burst outflow through |z| = 5 kpc of C over A at 2048^3, {burst}, frames "
+                    f"({mdot['C-2048']:.2f} / {mdot_a['A2048']:.2f} Msun/yr; C-1024 / A-1024: "
+                    f"{mdot['C-1024'] / mdot_a['A1024']:.2f}).",
+        runs=["C-2048", "A-2048"], data=[frames_dir("C2048"), frames_dir("A2048")],
+    )  # fmt: skip
+    wind = {LABEL[t]: record_mean("convergence3d_v3_", t, EARLY, lambda r: r["mdot_out_K"][h5, WIND_ENTROPY_BIN])
+            for t in C_LADDER}  # fmt: skip
+    verdict, text = ladder(wind)
+    yield "WindMdotCfiveKpc", dict(
+        value=wind["C-2048"], unit="Msun/yr", status=verdict, convergence=verdict, uncertainty=value_range(wind),
+        description=f"Outflow of wind-entropy gas (6.8 < log K < 7.9) through both |z| = 5 kpc planes, {early}, "
+                    f"C-2048 (N = 16), every checkpoint (2.5 Myr, as C-1024).{text}",
+        runs=["C-2048"], data=conv("C2048"),
+    )  # fmt: skip
+
+    # shells_v2 exists for C-1024 and C-2048 only, so these ladders have two rungs.
+    shell_plane = {}
+    for t in ("C1024", "C2048"):
+        shell = record_mean("shells_v2_", t, BURST, lambda r: np.sum(r["mdot_net"][:, i5]))
+        plane = record_mean("convergence3d_v3_", t, BURST, lambda r: np.sum(r["mdot_net"][h5]))
+        shell_plane[LABEL[t]] = (shell / plane, shell, plane)
+    ratios = {k: v[0] for k, v in shell_plane.items()}
+    verdict, text = ladder(ratios)
+    _, shell, plane = shell_plane["C-2048"]
+    yield "ShellToPlaneC", dict(
+        value=ratios["C-2048"], unit="", status=verdict, convergence=verdict, uncertainty=value_range(ratios),
+        description=f"Net outflow through the sphere r = 5 kpc over that through both |z| = 5 kpc planes, {burst}, "
+                    f"C-2048 (N = 16), the same 2.5 Myr checkpoints ({shell:.2f} / {plane:.2f} Msun/yr). Shell "
+                    f"caches exist only at 1024^3 and 2048^3.{text}",
+        runs=["C-2048"], data=[shells("C2048"), conv("C2048")],
+    )  # fmt: skip
+
+    c = {t: (record_mean("shells_v2_", t, EARLY, lambda r: np.sum(r["mdot_net"][:, i5])),
+             record_mean("shells_v2_", t, BURST, lambda r: np.sum(r["mdot_net"][:, i5])),
+             shell_midplane_share(t, EARLY)) for t in ("C1024", "C2048", "C2048n1000")}  # fmt: skip
+    eta = {LABEL[t]: c[t][0] / SFR_MSUN_YR for t in ("C1024", "C2048")}
+    verdict, text = ladder(eta)
+    yield "EtaMCfiveKpc", dict(
+        value=eta["C-2048"], unit="", status=verdict, convergence=verdict, uncertainty=value_range(eta),
+        description=f"Mass loading eta = Mdot / SFR with SFR = {SFR_MSUN_YR:g} Msun/yr, net outflow through the full "
+                    f"sphere r = 5 kpc over 15-30 Myr (the window of EtaMAfiveKpc; checkpoints every 2.5 Myr), "
+                    f"C-2048 (N = 16). Over 15-40 Myr: {c['C2048'][1] / SFR_MSUN_YR:.2f}. N = 1000 at 2048^3: "
+                    f"{c['C2048n1000'][0] / SFR_MSUN_YR:.2f} (15-30 Myr), {c['C2048n1000'][1] / SFR_MSUN_YR:.2f} "
+                    f"(15-40 Myr). Within 10 deg of the mid-plane: {100 * c['C2048'][2]:.1f} % (N = 16), "
+                    f"{100 * c['C2048n1000'][2]:.1f} % (N = 1000). Shell caches exist only at 1024^3 and 2048^3.{text}",
+        runs=["C-2048", "C-2048 (N = 1000)"], data=[shells("C2048"), shells("C2048n1000")],
+    )  # fmt: skip
+
+    def r_outside(tag):
+        num = record_mean("convergence3d_v3_", tag, BURST, lambda r: r["mdot_net_radius"][h5, R_OUTSIDE_TWO_KPC_BIN])
+        return num / record_mean("convergence3d_v3_", tag, BURST, lambda r: np.sum(r["mdot_net_radius"][h5]))
+
+    fracs = {LABEL[t]: r_outside(t) for t in C_LADDER}
+    verdict, text = ladder(fracs)
+    yield "OutflowFracROutsideTwoKpcC", dict(
+        value=fracs["C-2048"], unit="", status=verdict, convergence=verdict, uncertainty=value_range(fracs),
+        description=f"Fraction of the net outflow through both |z| = 5 kpc planes that crosses at cylindrical "
+                    f"R > 2 kpc (ratio of window means), {burst}, C-2048 (N = 16), every checkpoint (2.5 Myr). "
+                    f"C-2048 with N = 1000: {r_outside('C2048n1000'):.3f}.{text}",
+        runs=["C-2048"], data=conv("C2048"),
+    )  # fmt: skip
+
+    disc = {}
+    for t in (*C_LADDER, *C_THOUSAND):
+        times, recs, _ = records("convergence3d_v3_", t)
+        disc[t] = (np.asarray(recs[-1]["mass_disk"], dtype=float), float(times[-1]), float(np.sum(recs[0]["mass_disk"])),
+                   float(times[0]))  # fmt: skip
+    masses = {LABEL[t]: float(disc[t][0].sum()) for t in C_LADDER}
+    verdict, text = ladder(masses)
+    d16 = disc["C2048"]
+    yield "DiscMassC", dict(
+        value=masses["C-2048"], unit="Msun", status=verdict, convergence=verdict, uncertainty=value_range(masses),
+        description=f"Gas mass at |z| < 0.5 kpc at {d16[1]:.0f} Myr, C-2048 (N = 16); {d16[2]:.3g} Msun at "
+                    f"{d16[3]:.1f} Myr, before the 5 Myr feedback onset.{text}",
+        runs=["C-2048"], data=conv("C2048"),
+    )  # fmt: skip
+
+    # ---- X-rays, N = 16
+    lx = {}
+    for t in (*C_LADDER, *C_THOUSAND):
+        cache, _ = emission(t)
+        lx[t] = float(cache["per_snapshot__L_xray_cgols_xz"][at_time(cache, 60.0)])
+    verdict, text = ladder({LABEL[t]: lx[t] for t in C_LADDER})
+    yield "LxCsixtyMyr", dict(
+        value=lx["C2048"], unit="erg/s", status="single_snapshot", convergence=verdict,
+        description="Soft X-ray luminosity at 60 Myr, CGOLS I recipe (n^2 Lambda_A4, (3/2) kT in 0.3-2 keV, "
+                    f"mu = 0.6), whole box, C-2048 (N = 16).{text}",
+        runs=["C-2048"], data=STUDIES / "emission_C2048.npz",
+    )  # fmt: skip
+
+    photon = {t: emission(t, SX_SUFFIX) for t in (*C_LADDER, *C_THOUSAND)}
+    sx_text = ("AtomDB 3.1.3 0.3-1.0 keV photons after TBabs absorption by N_H = 4e20 cm^-2 (Galactic, toward "
+               "M82), edge-on x-z projection, north")  # fmt: skip
+    heights = {LABEL[t]: scale_height(photon[t][0]) for t in C_LADDER}
+    verdict, text = ladder(heights)
+    yield "ScaleHeightC", dict(
+        value=heights["C-2048"], unit="kpc", status="single_snapshot", convergence=verdict,
+        description=f"Exponential scale height of the minor-axis soft X-ray profile, least squares in log S_X over "
+                    f"0.5-5 kpc, 60 Myr, C-2048 (N = 16); {sx_text}. Strickland+04 north: 1.42 kpc.{text}",
+        runs=["C-2048"], data=photon["C2048"][1],
+    )  # fmt: skip
+    for z0, word in ((2.0, "two"), (5.0, "five")):
+        sx = {LABEL[t]: sx_ratio(photon[t][0], z0)[0] for t in C_LADDER}
+        count = sx_ratio(photon["C2048"][0], z0)[1]
+        count_1024 = sx_ratio(photon["C1024"][0], z0)[1]
+        verdict, text = ladder(sx)
+        yield f"SXratioC{word}Kpc", dict(
+            value=sx["C-2048"], unit="", status="provisional", convergence=verdict,
+            description=f"S_X / Strickland+04 north fit (Sigma_0 = 29.16e-9 photons s^-1 cm^-2 arcsec^-2, "
+                        f"H = 1.42 kpc, no conversion factor) at |z| = {z0:g} kpc, geometric mean over 50-70 Myr "
+                        f"({count} snapshots after 50 Myr, 2.5 Myr apart since {cadence}; C-1024 has {count_1024} "
+                        f"at 1.25 Myr), "
+                        f"C-2048 (N = 16); {sx_text}.{text}",
+            runs=["C-2048"], data=photon["C2048"][1],
+        )  # fmt: skip
+
+    # ---- N = 1000 at 2048^3 (the Cthousand keys stay with C-1024 N = 1000)
+    n1k = {t: plane_mean(t) for t in C_THOUSAND}
+    verdict, _ = ladder({LABEL[t]: v for t, v in n1k.items()})
+    yield "MdotCthousandTwentyFortyEight", dict(
+        value=n1k["C2048n1000"], unit="Msun/yr", status="provisional", convergence=verdict,
+        description=f"Mean net outflow through both |z| = 5 kpc planes, {burst}, C-2048 with N = 1000 (one run), from "
+                    f"the frames (1.25 Myr). Change from C-1024 N = 1000 (MdotCthousand): "
+                    f"{change_text(n1k['C2048n1000'], n1k['C1024n1000'])} Msun/yr. N = 16 at 2048^3: "
+                    f"{mdot['C-2048']:.3g} Msun/yr.",
+        runs=["C-2048 (N = 1000)"], data=frames_dir("C2048n1000"),
+    )  # fmt: skip
+
+    phases = lambda a: ", ".join(f"{ph} {v:.3g}" for ph, v in zip(DISC_PHASES, a))
+    m1k, m1k_old, m16 = disc["C2048n1000"], disc["C1024n1000"], disc["C2048"]
+    verdict, _ = ladder({LABEL[t]: float(disc[t][0].sum()) for t in C_THOUSAND})
+    yield "DiscMassCthousandTwentyFortyEight", dict(
+        value=float(m1k[0].sum()), unit="Msun", status="provisional", convergence=verdict,
+        description=f"Gas mass at |z| < 0.5 kpc at {m1k[1]:.0f} Myr, C-2048 with N = 1000; {m1k[2]:.3g} Msun at "
+                    f"{m1k[3]:.1f} Myr, before the feedback onset. By temperature (< 3e4 K / 3e4-5e5 K / > 5e5 K): "
+                    f"{phases(m1k[0])} Msun. Change from C-1024 N = 1000 (DiscMassCthousand): "
+                    f"{change_text(m1k[0].sum(), m1k_old[0].sum())} Msun. N = 16 at 2048^3: {m16[0].sum():.3g} Msun "
+                    f"({phases(m16[0])}), so N = 1000 leaves {100 * (1 - m1k[0].sum() / m16[0].sum()):.0f} % less "
+                    "disc gas.",
+        runs=["C-2048 (N = 1000)", "C-2048"], data=[conv("C2048n1000"), conv("C2048")],
+    )  # fmt: skip
+
+    drop = {t16: lx[t16] / lx[t1k] for t16, t1k in (("C1024", "C1024n1000"), ("C2048", "C2048n1000"))}
+    yield "LxDropCthousandTwentyFortyEight", dict(
+        value=drop["C2048"], unit="", status="single_snapshot", convergence="single_snapshot",
+        description=f"L_X(N = 16) / L_X(N = 1000) at 60 Myr, C-2048, CGOLS I recipe ({lx['C2048']:.3g} / "
+                    f"{lx['C2048n1000']:.3g} erg/s). Change from 1024^3 (LxDropCthousand): "
+                    f"{change_text(drop['C2048'], drop['C1024'])}; L_X of N = 1000 alone "
+                    f"{change_text(lx['C2048n1000'], lx['C1024n1000'])} erg/s.",
+        runs=["C-2048", "C-2048 (N = 1000)"],
+        data=[STUDIES / "emission_C2048.npz", STUDIES / "emission_C2048n1000.npz"],
+    )  # fmt: skip
+
+    burst_means = {}
+    for t in ("C1024", "C1024n1000", "C2048", "C2048n1000"):
+        cache, path = emission(t)
+        sel = window(cache["per_snapshot__time_myr"], BURST)
+        burst_means[t] = (float(cache["per_snapshot__L_xray_cgols_xz"][sel].mean()), int(sel.sum()), path)
+    ratio = {n: burst_means[f"C{n}n1000"][0] / burst_means[f"C{n}"][0] for n in (1024, 2048)}
+    yield "LxBurstMeanRatioCthousandTwentyFortyEight", dict(
+        value=ratio[2048], unit="", status="provisional", convergence=ladder({"1024": ratio[1024], "2048": ratio[2048]})[0],
+        description=f"L_X(N = 1000) / L_X(N = 16), means over (15, 40] Myr ({burst_means['C2048n1000'][1]} and "
+                    f"{burst_means['C2048'][1]} snapshots, 2.5 Myr apart), C-2048, CGOLS I recipe: "
+                    f"{burst_means['C2048n1000'][0]:.3g} / {burst_means['C2048'][0]:.3g} erg/s. Change from 1024^3 "
+                    f"(LxBurstMeanRatioCthousand): {change_text(ratio[2048], ratio[1024])}.",
+        runs=["C-2048", "C-2048 (N = 1000)"], data=[burst_means["C2048"][2], burst_means["C2048n1000"][2]],
+    )  # fmt: skip
+
+    h1k = {t: scale_height(photon[t][0]) for t in C_THOUSAND}
+    yield "ScaleHeightCthousandTwentyFortyEight", dict(
+        value=h1k["C2048n1000"], unit="kpc", status="single_snapshot",
+        convergence=ladder({LABEL[t]: v for t, v in h1k.items()})[0],
+        description=f"Exponential scale height of the minor-axis soft X-ray profile, least squares in log S_X over "
+                    f"0.5-5 kpc, 60 Myr, C-2048 with N = 1000; {sx_text}. Strickland+04 north: 1.42 kpc. Change from "
+                    f"C-1024 N = 1000 (ScaleHeightCthousand): {change_text(h1k['C2048n1000'], h1k['C1024n1000'])} kpc; "
+                    f"N = 16 at 2048^3: {heights['C-2048']:.3g} kpc.",
+        runs=["C-2048 (N = 1000)"], data=photon["C2048n1000"][1],
+    )  # fmt: skip
+    for z0, word in ((2.0, "two"), (5.0, "five")):
+        sx = {t: sx_ratio(photon[t][0], z0) for t in (*C_THOUSAND, "C2048")}
+        yield f"SXratioCthousand{word}KpcTwentyFortyEight", dict(
+            value=sx["C2048n1000"][0], unit="", status="provisional",
+            convergence=ladder({t: sx[t][0] for t in C_THOUSAND})[0],
+            description=f"S_X / Strickland+04 north fit at |z| = {z0:g} kpc, geometric mean over 50-70 Myr "
+                        f"({sx['C2048n1000'][1]} snapshots after 50 Myr, 2.5 Myr apart; C-1024 N = 1000 has "
+                        f"{sx['C1024n1000'][1]}), C-2048 with N = 1000; {sx_text}. Change from C-1024 N = 1000 "
+                        f"(SXratioCthousand{word}Kpc): {change_text(sx['C2048n1000'][0], sx['C1024n1000'][0])}; "
+                        f"N = 16 at 2048^3: {sx['C2048'][0]:.3g} ({sx['C2048'][0] / sx['C2048n1000'][0]:.0f}x brighter).",
+            runs=["C-2048 (N = 1000)"], data=photon["C2048n1000"][1],
+        )  # fmt: skip
+
+    # ---- mixed-entropy outflow through |z| = 5 kpc, 15-30 Myr (the quantity of MixedMdotCfiveKpcDrop)
+    mixed = {t: record_mean("convergence3d_v3_", t, EARLY, lambda r: r["mdot_out_K"][h5, MIXED_ENTROPY_BIN])
+             for t in (*C_LADDER, *C_THOUSAND)}  # fmt: skip
+    verdict, text = ladder({LABEL[t]: mixed[t] for t in C_LADDER})
+    yield "MixedMdotCfiveKpcTwentyFortyEight", dict(
+        value=mixed["C2048"], unit="Msun/yr", status=verdict, convergence=verdict,
+        uncertainty=value_range({t: mixed[t] for t in C_LADDER}),
+        description=f"Outflow of mixed-entropy gas (entropy bin 1 of convergence3d_v3: entrained / mixed / wind / "
+                    f"halo) through both |z| = 5 kpc planes, {early}, C-2048 (N = 16), every checkpoint (2.5 Myr). "
+                    f"N = 1000 at 2048^3: {mixed['C2048n1000']:.3g} Msun/yr "
+                    f"(MixedMdotCthousandfiveKpcTwentyFortyEight).{text}",
+        runs=["C-2048"], data=conv("C2048"),
+    )  # fmt: skip
+    verdict, text = ladder({LABEL[t]: mixed[t] for t in C_THOUSAND})
+    yield "MixedMdotCthousandfiveKpcTwentyFortyEight", dict(
+        value=mixed["C2048n1000"], unit="Msun/yr", status=verdict, convergence=verdict,
+        description=f"Outflow of mixed-entropy gas through both |z| = 5 kpc planes, {early}, C-2048 with N = 1000, "
+                    f"every checkpoint (2.5 Myr); N = 16 at 2048^3: {mixed['C2048']:.3g} Msun/yr "
+                    f"({mixed['C2048n1000'] / mixed['C2048']:.1f}x less with N = 16).{text}",
+        runs=["C-2048 (N = 1000)"], data=conv("C2048n1000"),
+    )  # fmt: skip
+
+    # ---- MixedMdotCfiveKpcDrop and SXratioCchange with the 1024 -> 2048 doubling (new keys; the old keep 256-1024
+    # and 512 -> 1024).
+    drops = [mixed[a] / mixed[b] for a, b in itertools.pairwise(C_LADDER)]
+    yield "MixedMdotCfiveKpcDropTwentyFortyEight", dict(
+        value=float(np.exp(np.mean(np.log(drops)))), unit="", status="not_converged", convergence="not_converged",
+        uncertainty={"kind": "range", "lo": min(drops), "hi": max(drops)},
+        description=f"Factor by which the outflow of mixed-entropy gas through both |z| = 5 kpc planes falls per "
+                    f"doubling, {early}, C-256 -> C-2048 (geometric mean of " + ", ".join(f"{d:.2f}" for d in drops)
+                    + "; " + ", ".join(f"{LABEL[t]} {mixed[t]:.3g}" for t in C_LADDER) + " Msun/yr). "
+                    f"MixedMdotCfiveKpcDrop is the same over C-256 -> C-1024 (two doublings); the last two "
+                    f"doublings give {np.sqrt(drops[1] * drops[2]):.2f}.",
+        runs=[LABEL[t] for t in C_LADDER], data=[conv(t) for t in C_LADDER],
+    )  # fmt: skip
+    changes = {z0: sx_ratio(photon["C2048"][0], z0)[0] / sx_ratio(photon["C1024"][0], z0)[0] - 1.0 for z0 in (2.0, 5.0)}
+    largest = max(changes.values(), key=abs)
+    yield "SXratioCchangeTwentyFortyEight", dict(
+        value=100.0 * abs(largest), unit="percent", status="provisional", convergence=None,
+        description="Largest relative change of SXratioCtwoKpc and SXratioCfiveKpc from C-1024 to C-2048: "
+                    f"{100 * changes[2.0]:+.1f} % at 2 kpc, {100 * changes[5.0]:+.1f} % at 5 kpc. SXratioCchange "
+                    "is the C-512 -> C-1024 change.",
+        runs=["C-1024", "C-2048"], data=[photon["C1024"][1], photon["C2048"][1]],
+    )  # fmt: skip
+
+
+# --------------------------------------------------------------------------- figures, v13 (asgard-papers #2, C-2048)
+PAPER1_FIGURES = FIGURES / "paper1"
+SLICE_TIMES_MYR = (10.0, 25.0, 50.0, 60.0)
+N_RANGE, T_RANGE = (1e-4, 1e3), (1e3, 10**7.5)
+#: Strickland et al. (2004) Table 6, 0.3-1.0 keV photons: side, z range [kpc], H [kpc], Sigma_0 [1e-9 / arcsec^2].
+STRICKLAND_FITS = (("north", (0.5, 5.0), 1.42, 29.16), ("south", (0.2, 10.0), 0.73, 103.4))
+
+
+def _frame_at(tag, time_myr):
+    """The in-situ frame of a run closest to a time (np.load handle) and its time."""
+    paths = sorted(frames_dir(tag).glob("frame_*.npz"))
+    times = np.array([float(np.load(p)["time_myr"]) for p in paths])
+    k = int(np.argmin(np.abs(times - time_myr)))
+    return np.load(paths[k]), float(times[k])
+
+
+def _slice_panel(ax, image, norm, cmap, label):
+    """One x-z slice in the layout of cgols.plot_paper_slices: full box, inward ticks, time label, 1 kpc bar."""
+    from matplotlib.ticker import MultipleLocator
+
+    half_x, half_z = 5.0, BOX_HEIGHT_KPC / 2
+    im = ax.imshow(image.T, origin="lower", extent=[-half_x, half_x, -half_z, half_z], aspect="equal", cmap=cmap,
+                   norm=norm, interpolation="none")  # fmt: skip
+    ax.xaxis.set_major_locator(MultipleLocator(1.0))
+    ax.yaxis.set_major_locator(MultipleLocator(1.0))
+    ax.tick_params(which="both", direction="in", length=3, color="black", top=True, right=True, labelbottom=False,
+                   labelleft=False)  # fmt: skip
+    y = 0.95
+    ax.text(0.09, y, label, transform=ax.transAxes, color="white", fontsize=8.5, ha="left", va="center")
+    ax.plot([0.695, 0.795], [y, y], "-", color="white", lw=0.8, transform=ax.transAxes)
+    ax.text(0.815, y, "1 kpc", transform=ax.transAxes, color="white", fontsize=8.5, ha="left", va="center")
+    return im
+
+
+def draw_slices(columns, out, dpi=300):
+    """2-row (n, T) x N-column x-z slices; columns = [(tag, time, label prefix)]."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import LogNorm
+
+    n_norm, t_norm = LogNorm(*N_RANGE), LogNorm(*T_RANGE)
+    fig, axes = plt.subplots(2, len(columns), figsize=(2.7 * len(columns), 9.5), squeeze=False,
+                             constrained_layout=True)  # fmt: skip
+    for col, (tag, time_myr, prefix) in enumerate(columns):
+        frame, t = _frame_at(tag, time_myr)
+        label = f"{prefix}{t:.0f} Myr"
+        im_n = _slice_panel(axes[0, col], frame["n_xz"], n_norm, "viridis", label)
+        im_t = _slice_panel(axes[1, col], frame["T_xz"], t_norm, "inferno", label)
+    fig.colorbar(im_n, ax=axes[0, :].tolist(), label=r"$n$ [cm$^{-3}$]", shrink=0.85)
+    fig.colorbar(im_t, ax=axes[1, :].tolist(), label="T [K]", shrink=0.85)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=dpi)
+    plt.close(fig)
+
+
+def draw_outflow(runs, out, lx_panel=False):
+    """Net outflow through |z| = 1, 5, 8 kpc and cumulative mass through 5 kpc (and optionally L_X) against time.
+
+    runs = [(tag, label, style dict)]. No titles: the height is in the y label.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    heights = (1.0, 5.0, 8.0)
+    n_panels = 4 + int(lx_panel)
+    fig, axes = plt.subplots(1, n_panels, figsize=(4.6 * n_panels, 4.0), constrained_layout=True)
+    t_ref = np.linspace(0.0, 75.0, 751)
+    for ax in axes[:3]:
+        ax.plot(t_ref, np.interp(t_ref, SCHEDULE_TIMES_MYR, SCHEDULE_MDOT), color="0.6", lw=1, ls=":",
+                label="injected")  # fmt: skip
+        ax.axhline(0.0, color="0.7", lw=0.6)
+    for tag, label, style in runs:
+        for ax, h in zip(axes[:3], heights):
+            times, rates = plane_outflow(tag, h)
+            ax.plot(times, rates, label=label, **style)
+            if h == 5.0:
+                cumulative = np.r_[0.0, np.cumsum(0.5 * (rates[1:] + rates[:-1]) * np.diff(times))] * 1e6
+                axes[3].plot(times, cumulative, label=label, **style)
+        if lx_panel:
+            cache, _ = emission(tag)
+            axes[4].plot(cache["per_snapshot__time_myr"], cache["per_snapshot__L_xray_cgols_xz"], label=label, **style)
+    for ax, h in zip(axes[:3], heights):
+        ax.set_ylabel(rf"$\dot M$ through $|z| = {h:.0f}$ kpc [M$_\odot$ yr$^{{-1}}$]")
+    axes[3].set_ylabel(r"$M_{\rm out}(<t)$ through $|z| = 5$ kpc [M$_\odot$]")
+    if lx_panel:
+        axes[4].set_yscale("log")
+        axes[4].set_ylabel(r"$L_X$ (CGOLS I recipe, 0.3-2 keV) [erg s$^{-1}$]")
+    for ax in axes:
+        ax.set_xlabel("t [Myr]")
+        ax.set_xlim(0.0, 75.0)
+    axes[0].legend(fontsize=8)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=200)
+    plt.close(fig)
+
+
+def draw_sx_profiles(runs, out):
+    """Minor-axis 0.3-1.0 keV absorbed photon profiles, north and south, geometric mean over 50-70 Myr, with the
+    50-70 Myr min-max of the north profile shaded; runs = [(tag, label, colour)]."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(6.4, 4.6), constrained_layout=True)
+    for tag, label, color in runs:
+        cache, _ = emission(tag, SX_SUFFIX)
+        sel = np.flatnonzero(window(cache["per_snapshot__time_myr"], SX_WINDOW))
+        z = np.asarray(cache["per_snapshot__profile_z_kpc"][sel[0]])
+        for side, ls in (("north", "-"), ("south", "--")):
+            profiles = np.array([cache[f"per_snapshot__profile_xray_atomdb_xz_{side}"][i] for i in sel])
+            profiles = profiles / ARCMIN2_PER_STERADIAN
+            ax.plot(z, np.exp(np.mean(np.log(profiles), axis=0)), color=color, ls=ls,
+                    label=f"{label} ({side})")  # fmt: skip
+            if side == "north":
+                ax.fill_between(z, profiles.min(axis=0), profiles.max(axis=0), color=color, alpha=0.15, lw=0)
+    for side, (z0, z1), h, sigma0 in STRICKLAND_FITS:
+        zf = np.linspace(z0, z1, 100)
+        ax.plot(zf, sigma0 * 1e-9 * np.exp(-zf / h) * 3600.0, color="red", lw=2, alpha=0.7,
+                ls="-" if side == "north" else "--", label=f"Strickland+04 {side}, H = {h} kpc")  # fmt: skip
+    for z0 in (2.0, 5.0):
+        ax.axvline(z0, color="0.75", lw=0.6, ls=":")
+    ax.set_yscale("log")
+    ax.set_xlim(0.0, 10.0)
+    ax.set_xlabel("|z| [kpc]")
+    ax.set_ylabel(r"$S_X$ (0.3-1.0 keV) [photons s$^{-1}$ cm$^{-2}$ arcmin$^{-2}$]")
+    ax.legend(fontsize=7.5, loc="upper right")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=200)
+    plt.close(fig)
+
+
+def figures_v13():
+    """Draw the C-2048 figures of asgard-papers #2 from the frames and caches, and yield them for export_figure.
+
+    The C-1024 figures (outflow_C_vs_A, sx_profile_C1024) keep their keys and meaning; C-2048 gets new keys.
+    """
+    script = HERE / "paper1_numbers.py"
+    colors = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd"]
+    out = {
+        "slices_C2048": PAPER1_FIGURES / "slices_C2048.png",
+        "outflow_C_ladder": PAPER1_FIGURES / "outflow_C_ladder_256_2048.png",
+        "outflow_C2048_vs_A2048": PAPER1_FIGURES / "outflow_C2048_vs_A2048.png",
+        "sx_profile_C2048": PAPER1_FIGURES / "sx_profile_C2048_N16_N1000_A2048.png",
+        "outflow_lx_C2048_N16_N1000": PAPER1_FIGURES / "outflow_lx_C2048_N16_N1000.png",
+        "slices_C2048_N16_N1000": PAPER1_FIGURES / "slices_C2048_N16_N1000.png",
+    }
+    draw_slices([("C2048", t, "") for t in SLICE_TIMES_MYR], out["slices_C2048"])
+    yield "slices_C2048", out["slices_C2048"], dict(
+        caption_hint="C-2048 (N = 16) density and temperature x-z slices at 10, 25, 50, 60 Myr (layout of "
+                     "slices_A2048 and CGOLS I Fig. 6), 300 dpi",
+        runs=["C-2048"], script=script,
+    )  # fmt: skip
+    draw_outflow([(t, LABEL[t], dict(color=colors[k], lw=1.5)) for k, t in enumerate(C_LADDER)],
+                 out["outflow_C_ladder"])  # fmt: skip
+    yield "outflow_C_ladder", out["outflow_C_ladder"], dict(
+        caption_hint="Net outflow of model C (N = 16) through |z| = 1, 5, 8 kpc and cumulative mass through 5 kpc, "
+                     "256^3-2048^3, from the frames (1.25 Myr); dotted: injected mass rate",
+        runs=[LABEL[t] for t in C_LADDER], script=script,
+    )  # fmt: skip
+    draw_outflow([("C2048", "C-2048 (N = 16)", dict(color=colors[0], lw=1.5)),
+                  ("A2048", "A-2048", dict(color=colors[2], lw=1.5, ls="--"))], out["outflow_C2048_vs_A2048"])  # fmt: skip
+    yield "outflow_C2048_vs_A2048", out["outflow_C2048_vs_A2048"], dict(
+        caption_hint="Outflow of C-2048 (N = 16) against A-2048: net outflow through |z| = 1, 5, 8 kpc and "
+                     "cumulative mass through 5 kpc, frames; the 2048^3 version of outflow_C_vs_A",
+        runs=["C-2048", "A-2048"], script=script,
+    )  # fmt: skip
+    draw_sx_profiles([("C2048", "C-2048, N = 16", colors[0]), ("C2048n1000", "C-2048, N = 1000", colors[1]),
+                      ("A2048", "A-2048", colors[2])], out["sx_profile_C2048"])  # fmt: skip
+    yield "sx_profile_C2048", out["sx_profile_C2048"], dict(
+        caption_hint="Minor-axis soft X-ray surface brightness of C-2048 with N = 16 and N = 1000 and of A-2048, "
+                     "0.3-1.0 keV photons after Galactic absorption (N_H = 4e20 cm^-2), edge-on x-z, geometric mean "
+                     "over 50-70 Myr (shaded: min-max of the north profile; C-2048 every 2.5 Myr, A-2048 every "
+                     "1.25 Myr), against the Strickland et al. (2004) M82 fits; dotted: 2 and 5 kpc of the SXratio keys",
+        runs=["C-2048", "C-2048 (N = 1000)", "A-2048"], script=script,
+    )  # fmt: skip
+    draw_outflow([("C2048", "C-2048, N = 16", dict(color=colors[0], lw=1.5)),
+                  ("C2048n1000", "C-2048, N = 1000", dict(color=colors[1], lw=1.5)),
+                  ("C1024", "C-1024, N = 16", dict(color=colors[0], lw=0.8, ls="--")),
+                  ("C1024n1000", "C-1024, N = 1000", dict(color=colors[1], lw=0.8, ls="--"))],
+                 out["outflow_lx_C2048_N16_N1000"], lx_panel=True)  # fmt: skip
+    yield "outflow_lx_C2048_N16_N1000", out["outflow_lx_C2048_N16_N1000"], dict(
+        caption_hint="Model C with N = 16 against N = 1000 clusters at 2048^3 (solid) and 1024^3 (dashed): net "
+                     "outflow through |z| = 1, 5, 8 kpc, cumulative mass through 5 kpc (frames) and the soft X-ray "
+                     "luminosity (CGOLS I recipe; C-2048 every 2.5 Myr)",
+        runs=["C-2048", "C-2048 (N = 1000)", "C-1024", "C-1024 (N = 1000)"], script=script,
+    )  # fmt: skip
+    draw_slices([("C2048", 25.0, "N = 16, "), ("C2048n1000", 25.0, "N = 1000, "),
+                 ("C2048", 60.0, "N = 16, "), ("C2048n1000", 60.0, "N = 1000, ")],
+                out["slices_C2048_N16_N1000"])  # fmt: skip
+    yield "slices_C2048_N16_N1000", out["slices_C2048_N16_N1000"], dict(
+        caption_hint="C-2048 with N = 16 against N = 1000 clusters: density (top) and temperature (bottom) x-z "
+                     "slices at 25 and 60 Myr, layout of slices_A2048",
+        runs=["C-2048", "C-2048 (N = 1000)"], script=script,
     )  # fmt: skip
 
 

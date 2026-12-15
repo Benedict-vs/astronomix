@@ -53,6 +53,24 @@ runs:
   C-512: {commit: 7d2ea50, machine: local, evidence: "gpu2_runs.log 10-23 13:41 start (7d2ea50)", confidence: certain}
   C-1024: {commit: 32a89bc, machine: HoreKa, job: "112298", evidence: job log, confidence: certain}
   C-1024 (N = 1000): {commit: ea9309a, machine: HoreKa, job: "128952", evidence: "job log: code copy of ea9309a", confidence: certain}
+  C-2048:
+    commit: 90c26e6
+    commit_extra: 5dd4a0f
+    machine: "HoreKa (8 x 4 H200)"
+    job: "134238, 134239, 154424"
+    evidence: >-
+      job logs: code copy of 90c26e6 (solver and cgols.py identical to ea9309a, the C-1024 N = 1000 copy)
+      + _site_env.sh from 5dd4a0f (XLA autotune level 0 only); N = 16, full kernel
+    confidence: certain
+  C-2048 (N = 1000):
+    commit: 90c26e6
+    commit_extra: 5dd4a0f
+    machine: "HoreKa Jade (8 x 4 B200)"
+    job: "148225, 148226, 157404"
+    evidence: >-
+      job logs: code copy of 90c26e6 (as C-2048) + _site_env.sh of the B200 copy (5dd4a0f autotune off,
+      aarch64 environment, workspace token check; no solver change); N = 1000, R = 30 pc, local-box kernel
+    confidence: certain
   C-256 N = 16 (3 realisations):
     commits: {C-256: 36bd897, "seeds 2, 3": d5d3386}
     machine: "local (C-256), JUPITER 2456153-2456156 (seeds)"
