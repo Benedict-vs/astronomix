@@ -355,6 +355,10 @@ from astronomix.option_classes.simulation_config import (
     StaticIntVector,
     finalize_config,
 )
+from astronomix._modules._magnetic_injection.magnetic_injection_options import (
+    MagneticInjectionConfig,
+    MagneticInjectionParams,
+)
 from astronomix._modules._cgols_wind.cgols_wind_options import (
     CLUSTER_KERNEL_FULL_GRID,
     CLUSTER_KERNEL_LOCAL_BOX,
@@ -1324,6 +1328,31 @@ B_BETA = float(os.environ.get("CGOLS_B_BETA", "1"))
 B0_UG = float(os.environ.get("CGOLS_B0_UG", "1"))
 CT_UPWIND = os.environ.get("CGOLS_CT_UPWIND", "1") == "1"
 
+# Magnetic loops at the feedback clusters (CGOLS_MHD=1, model C only; off by
+# default). Without a source the wind flushes the injection region in ~0.5 Myr
+# and the wind core stays field-free. Each living cluster adds one ring-shaped
+# loop (vector potential n a(t) (1 - r^2/R^2)^2, random axis n redrawn every
+# correlation time) after every step; see astronomix/_modules/_magnetic_injection.
+#   CGOLS_B_INJECT_EPS      magnetic share eps_B of the feedback energy rate
+#                             (0 = off; literature 1e-4 to 1e-2, centre 1e-3).
+#                             Taken out of the thermal rate: the wind then
+#                             heats with (1 - eps_B) Edot, so the total stays
+#                             the paper's Edot.
+#   CGOLS_B_INJECT_TAU_MYR  correlation time of the loop axes (default 0.1 Myr,
+#                             below the ~0.5 Myr flush time of the clusters)
+#   CGOLS_B_INJECT_R_PC     loop taper radius R (default 150 pc = the cluster
+#                             radius; keep R >= ~4 cells)
+#   CGOLS_B_INJECT_SEED     seed of the loop axes (default 0)
+B_INJECT_EPS = float(os.environ.get("CGOLS_B_INJECT_EPS", "0"))
+B_INJECT = B_INJECT_EPS > 0.0
+B_INJECT_TAU_MYR = float(os.environ.get("CGOLS_B_INJECT_TAU_MYR", "0.1"))
+B_INJECT_R_PC = float(os.environ.get("CGOLS_B_INJECT_R_PC", "150"))
+B_INJECT_SEED = int(os.environ.get("CGOLS_B_INJECT_SEED", "0"))
+if B_INJECT and not MHD:
+    raise SystemExit("CGOLS_B_INJECT_EPS > 0 needs CGOLS_MHD=1")
+if B_INJECT and not 0.0 < B_INJECT_EPS < 1.0:
+    raise SystemExit(f"CGOLS_B_INJECT_EPS must lie in (0, 1), got {B_INJECT_EPS}")
+
 # Optional suffix for per-run outputs (the snapshots directory and the final
 # state .npy) so several experiment runs can coexist without clobbering each
 # other or the production outputs. Defaults to "_B" for a radiative (ki02gf12) run
@@ -1444,6 +1473,8 @@ if CHEMISTRY and SOLVER != "fd":
     raise ValueError("CGOLS_CHEMISTRY=1 requires CGOLS_SOLVER=fd")
 if CHEMISTRY and MHD:
     raise ValueError("CGOLS_CHEMISTRY=1 with CGOLS_MHD=1 is untested; run them separately")
+if B_INJECT and not CLUSTERS:
+    raise ValueError("CGOLS_B_INJECT_EPS > 0 needs the cluster feedback (model C)")
 
 # Runtime numerics knobs (defaults are the production values).
 # CGOLS_CFL: 0.9 is production-proven for fd, whose dt = C dx / sum_d(|v_d| + c)
@@ -2059,6 +2090,13 @@ def build_cgols_wind_params():
 
     mdot_low, mdot_high = mdot_to_code(1.5), mdot_to_code(12.0)
     edot_low, edot_high = edot_to_code(1.5e42), edot_to_code(5.4e42)
+    if B_INJECT:
+        # The cluster loops take eps_B of the feedback energy; the wind heats
+        # with the rest, so the total stays the paper's Edot.
+        edot_low, edot_high = (
+            (1.0 - B_INJECT_EPS) * edot_low,
+            (1.0 - B_INJECT_EPS) * edot_high,
+        )
 
     # Feedback onset. Default is the paper-faithful step into the low state at
     # 5 Myr (duplicate 5 Myr knot, so jnp.interp jumps 0 -> low there);
@@ -2559,6 +2597,12 @@ def build_config():
             f"{'on' if CT_UPWIND else 'off'}; 1 code field unit = "
             f"{_code_field_to_microgauss():.4g} uG (diag-line max|B| is in code units)"
         )
+        if B_INJECT:
+            rprint(
+                f"MHD cluster loops ON: eps_B {B_INJECT_EPS:g} (thermal Edot x "
+                f"{1.0 - B_INJECT_EPS:g}), axis correlation time {B_INJECT_TAU_MYR:g} Myr, "
+                f"loop radius {B_INJECT_R_PC:g} pc, seed {B_INJECT_SEED}"
+            )
 
     config = SimulationConfig(
         memory_analysis=True,
@@ -2593,6 +2637,15 @@ def build_config():
         # Ideal MHD (CGOLS_MHD=1). Conditional kwargs, so the hydro config
         # stays byte-identical (a static argument: any change recompiles).
         **(dict(mhd=True, ct_upwind_dissipation=CT_UPWIND) if MHD else {}),
+        **(
+            dict(
+                magnetic_injection_config=MagneticInjectionConfig(
+                    magnetic_injection=True, seed=B_INJECT_SEED
+                )
+            )
+            if B_INJECT
+            else {}
+        ),
         # Benchmark mode: run exactly BENCH_STEPS equal-sized steps and print the
         # elapsed (post-compile) time so cgols_scaling.py can derive sec/step.
         # progress_bar / monitor add per-step host syncs, so drop them when timing.
@@ -3324,6 +3377,17 @@ def build_simulation_params(Phi_total):
         minimum_pressure=1e-5,
         gravitational_potential=Phi_total,
         cgols_wind_params=build_cgols_wind_params(),
+        **(
+            dict(
+                magnetic_injection_params=MagneticInjectionParams(
+                    epsilon_b=B_INJECT_EPS,
+                    correlation_time=(B_INJECT_TAU_MYR * u.Myr).to(code_units.code_time).value,
+                    loop_radius=(B_INJECT_R_PC * u.pc).to(code_units.code_length).value,
+                )
+            )
+            if B_INJECT
+            else {}
+        ),
         **_cooling_params_kwargs(),
         **(dict(chemistry_params=chemistry_setup().params) if CHEMISTRY else {}),
     )
