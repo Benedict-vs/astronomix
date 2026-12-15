@@ -99,6 +99,10 @@ def convert(run, log_path, dry_run=False):
     start = time.perf_counter()
     state = np.array(state)  # the whole state in memory (41 GB for a 1024^3 FV run)
     source_md5 = md5_of(source)
+    import jax
+
+    # JAX is 32-bit by default and would silently write an fp64 state as fp32.
+    jax.config.update("jax_enable_x64", state.dtype == np.float64)
     import jax.numpy as jnp
     import orbax.checkpoint as ocp
 
