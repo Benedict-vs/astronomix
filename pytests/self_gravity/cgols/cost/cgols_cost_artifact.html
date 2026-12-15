@@ -104,7 +104,7 @@ code { font-family: var(--mono); font-size: 12px; }
 
   <section aria-labelledby="fac-h" style="display:grid;gap:10px;min-width:0">
     <h2 id="fac-h">How the setups compare</h2>
-    <p class="hint" style="margin:0">GPU-h of one run, second setup ÷ first, at the same resolution and on the same GPU type, using each setup's best-measured GPU count. Below 1 = cheaper.</p>
+    <p class="hint" style="margin:0">GPU-h of one run, second setup ÷ first, at the same resolution and on the same GPU type (marked † where that does not exist), using each setup's best-measured GPU count. Below 1 = cheaper.</p>
     <div class="tablewrap"><table id="fac"></table></div>
     <p class="hint" style="margin:0" id="fac-note"></p>
   </section>
@@ -381,8 +381,12 @@ const FACTORS = [
   { name: "A → B", what: "cooling + FUV heating", x: "FD|A|", y: "FD|B|" },
   { name: "A → C", what: "16 star-cluster complexes", x: "FD|A|", y: "FD|C|" },
   { name: "B → C", what: "", x: "FD|B|", y: "FD|C|" },
-  { name: "16 → 1000 clusters", what: "model C", x: "FD|C|", y: "FD|Cn1000|" },
-  { name: "Chemistry off → on", what: "model B, KROME network, kernel solver", x: "FD|B|", y: "FD|Bchem|" },
+  { name: "16 → 1000 clusters", what: "model C", x: "FD|C|", y: "FD|Cn1000|", bridge: "FD|B|" },
+  { name: "Chemistry off → kernel", what: "model B → KROME network, per-cell kernel", x: "FD|B|", y: "FD|Bchem|", bridge: "FD|B|" },
+  { name: "Chemistry off → hybrid", what: "emulator in thin gas, kernel at n_H ≥ 1", x: "FD|B|", y: "FD|Bchem_hybrid|", bridge: "FD|B|" },
+  { name: "Chemistry off → emulator", what: "emulator everywhere", x: "FD|B|", y: "FD|Bchem_emulator|", bridge: "FD|B|" },
+  { name: "Chemistry kernel → hybrid", what: "reaction solver", x: "FD|Bchem|", y: "FD|Bchem_hybrid|", bridge: "FD|B|" },
+  { name: "Chemistry kernel → emulator", what: "reaction solver", x: "FD|Bchem|", y: "FD|Bchem_emulator|", bridge: "FD|B|" },
   { name: "FD → FV", what: "model A", x: "FD|A|", y: "FV|A|" },
 ];
 function bestLayout(cell, type) {  // best data first, then fewest GPUs
@@ -390,15 +394,28 @@ function bestLayout(cell, type) {  // best data first, then fewest GPUs
   if (!ls.length) return null;
   return ls.map(L => ({ L, p: PROV.indexOf(worst(L.prov, cell.steps_prov)) })).sort((a, b) => a.p - b.p || a.L.gpus - b.L.gpus)[0];
 }
-function factor(kx, ky) {
+const gpuH = (cell, b) => cell.steps * b.L.s_per_step / 3600 * b.L.gpus;
+function factor(kx, ky, kb) {
   const cx = DATA.cells[kx], cy = DATA.cells[ky];
   if (!cx || !cy || cx.status === "fails" || cy.status === "fails") return null;
   let best = null;
   for (const t of GPU_ORDER) {
     const bx = bestLayout(cx, t), by = bestLayout(cy, t);
     if (!bx || !by) continue;
-    const gx = cx.steps * bx.L.s_per_step / 3600 * bx.L.gpus, gy = cy.steps * by.L.s_per_step / 3600 * by.L.gpus;
-    const c = { r: gy / gx, p: Math.max(bx.p, by.p), t };
+    const c = { r: gpuH(cy, by) / gpuH(cx, bx), p: Math.max(bx.p, by.p), t };
+    if (!best || c.p < best.p) best = c;
+  }
+  if (best || !kb) return best;
+  // never run on the same GPU type: convert through a bridge setup measured on both types (model B):
+  // (y on ty / x on tx) x (bridge on tx / bridge on ty). Always counted as EXTRAPOLATED.
+  const cb = DATA.cells[kb];
+  if (!cb) return null;
+  for (const tx of GPU_ORDER) for (const ty of GPU_ORDER) {
+    if (tx === ty) continue;
+    const bx = bestLayout(cx, tx), by = bestLayout(cy, ty), bbx = bestLayout(cb, tx), bby = bestLayout(cb, ty);
+    if (!bx || !by || !bbx || !bby) continue;
+    const c = { r: gpuH(cy, by) / gpuH(cx, bx) * gpuH(cb, bbx) / gpuH(cb, bby), p: Math.max(2, bx.p, by.p, bbx.p, bby.p),
+                t: `${tx} vs ${ty}, converted with model B's ${ty}/${tx} GPU-h ratio at this resolution`, bridged: true };
     if (!best || c.p < best.p) best = c;
   }
   return best;
@@ -407,14 +424,19 @@ function renderFactors() {
   const head = RES.map(r => `<th class="n">${r}³</th>`).join("");
   const body = FACTORS.map(f => `<tr class="static"><td>${f.name}${f.what ? ` <span class="sub">${f.what}</span>` : ""}</td>` +
     RES.map(r => {
-      const x = factor(f.x + r, f.y + r);
+      const x = factor(f.x + r, f.y + r, f.bridge && f.bridge + r);
       if (!x) return `<td class="n sub">–</td>`;
       const p = PROV[x.p];
-      return `<td class="n${r === state.res ? " cur" : ""}" title="${p.toLowerCase()} · ${x.t}">${x.r >= 10 ? x.r.toFixed(0) : x.r.toFixed(2)}× <span class="dot ${p}" aria-label="${p}"></span></td>`;
+      return `<td class="n${r === state.res ? " cur" : ""}" title="${p.toLowerCase()} · ${x.t}">${x.r >= 10 ? x.r.toFixed(0) : x.r.toFixed(2)}×${x.bridged ? "†" : ""} <span class="dot ${p}" aria-label="${p}"></span></td>`;
     }).join("") + "</tr>").join("");
   $("fac").innerHTML = `<thead><tr><th>From → to</th>${head}</tr></thead><tbody>${body}</tbody>`;
   $("fac-note").innerHTML = `Dot: <span class="dot MEASURED"></span> both measured · <span class="dot BENCHMARKED"></span> one benchmarked · <span class="dot EXTRAPOLATED"></span> one extrapolated. ` +
-    `In short: B costs about the same as A (fewer steps at low resolution); C costs 1.1–1.3× A where both are measured with the same output (512³, 1024³); chemistry is the expensive switch (≈ 50× at 256³; the 512³ chemistry run exists on B200 only); FV costs about a sixth of FD. ` +
+    `† The two setups never ran on the same GPU type: converted with model B's H200/B200 GPU-h ratio at that resolution (always counted as extrapolated). ` +
+    `In short: B costs about the same as A (fewer steps at low resolution); C costs 1.1–1.3× A where both are measured with the same output (512³, 1024³); ` +
+    `chemistry is the expensive switch: at 256³ ≈ 48× model B with the kernel solver, ≈ 28× with the hybrid, ≈ 21× with the emulator (no complete emulator run yet). ` +
+    `The 512³ chemistry run (kernel, B200) has no model-B B200 run to compare with. ` +
+    `On one GPU from the same state (B200 test legs, 70–72.5 Myr) hybrid and emulator take 0.52× and 0.39× the kernel's time per step; with the hybrid's 5 % more steps that is ≈ 0.54× and 0.40× the GPU-h, close to the † values. ` +
+    `FV costs about a sixth of FD. ` +
     `The measured runs did not all write the same number of checkpoints, which moves single entries by up to ~20 % (e.g. C at 256³).`;
 }
 
