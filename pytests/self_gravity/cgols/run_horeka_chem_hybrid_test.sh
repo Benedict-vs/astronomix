@@ -10,6 +10,8 @@
 # chemistry run (model B + KROME savin network). One leg per GPU of the allocation, each through
 # run_horeka_chemistry.sh with its own CUDA_VISIBLE_DEVICES, log legs/<tag>.log. Legs (LEGS, space separated):
 #   H56 E56 K56  hybrid / emulator / kernel from checkpoint 56 (70 Myr) of _chem256fuv_v3 to frame 58 (72.5 Myr)
+#   H56o E56o H56t  as H56/E56 with Lorenzo's optimisation patch (o), and the hybrid with the kernel only below
+#                2e4 K (CGOLS_CHEM_HYBRID_MAX_TEMPERATURE=2e4, t)
 #   HFULL        the whole 75 Myr run with the hybrid (_chem256hyb)
 #   K12 H12      kernel / hybrid from checkpoint 12 (15 Myr) of _chem256fuv_v3 to 40 Myr: the run-to-run scatter (K12 vs
 #                the original run) and the emulator's effect (H12) where the off-disk H-alpha of _chem256hyb differs
@@ -29,6 +31,9 @@ for LEG in ${LEGS:?set LEGS}; do
   case $LEG in
     H56)   E="$ONE CGOLS_RUN_TAG=_hyb_H56 CGOLS_CHEM_SOLVER=hybrid CGOLS_CHEM_EMULATOR=$EMU";;
     E56)   E="$ONE CGOLS_RUN_TAG=_hyb_E56 CGOLS_CHEM_SOLVER=emulator CGOLS_CHEM_EMULATOR=$EMU";;
+    H56o)  E="$ONE CGOLS_RUN_TAG=_hyb_H56o CGOLS_CHEM_SOLVER=hybrid CGOLS_CHEM_EMULATOR=$EMU";;
+    E56o)  E="$ONE CGOLS_RUN_TAG=_hyb_E56o CGOLS_CHEM_SOLVER=emulator CGOLS_CHEM_EMULATOR=$EMU";;
+    H56t)  E="$ONE CGOLS_RUN_TAG=_hyb_H56t CGOLS_CHEM_SOLVER=hybrid CGOLS_CHEM_EMULATOR=$EMU CGOLS_CHEM_HYBRID_MAX_TEMPERATURE=2e4";;
     K56)   E="$ONE CGOLS_RUN_TAG=_hyb_K56";;
     K12)   E="$TWELVE CGOLS_RUN_TAG=_hyb_K12";;
     H12)   E="$TWELVE CGOLS_RUN_TAG=_hyb_H12 CGOLS_CHEM_SOLVER=hybrid CGOLS_CHEM_EMULATOR=$EMU";;
