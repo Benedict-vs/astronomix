@@ -467,6 +467,39 @@ def numbers():
     yield from numbers_v10()
     yield from numbers_v12()
     yield from numbers_v13()
+    yield from numbers_v14_wide()
+
+
+# --------------------------------------------------------------------------- numbers, v14 (asgard-papers #1)
+def numbers_v14_wide():
+    """L_X of the CGOLS recipe with the 0.2-2 keV window CGOLS I actually used (E. Schneider, priv. comm.)."""
+    published = 1.9e40
+    for key, tag, run in (("LxCGOLSsnapshotWide", "CGOLSI", "CGOLS I 2048^3 (public)"),
+                          ("LxAsixtyMyrWide", "A2048c", "A-2048")):  # fmt: skip
+        path = STUDIES / f"cholla_compare_windows_{tag}.npz"
+        if not path.exists():
+            print(f"skipped {key}: no {path.name} (cgols_cholla_compare.py windows --tag _{tag})")
+            continue
+        cache = np.load(path, allow_pickle=False)
+        names = [str(n) for n in cache["window_names"]]
+        wide, default = names.index("1.5kT_0.2-2keV"), names.index("1.5kT_0.3-2keV")
+        if not bool(cache["complete"]) or abs(float(cache["reference_relative_residual"])) > 1e-6:
+            raise ValueError(f"{path.name}: incomplete pass or default window off the emission cache")
+        lx, lx_default = float(cache["L_xray_cgols"][wide]), float(cache["L_xray_cgols"][default])
+        low, high = float(cache["window_low_k"][wide]), float(cache["window_high_k"][wide])
+        state = ("the public CGOLS I 2048^3 state at 60 Myr (Schneider 2026, doi:10.13139/OLCF/3366667, file "
+                 "'CGOLS I/60.h5')" if tag == "CGOLSI" else "our A-2048 at 60 Myr (checkpoint 48)")  # fmt: skip
+        yield key, dict(
+            value=lx, unit="erg/s", status="single_snapshot", convergence="single_snapshot",
+            description=f"Soft X-ray luminosity, CGOLS I recipe (n^2 Lambda_A4, mu = 0.6) with the window CGOLS I "
+                        f"was run with, (3/2) kT in 0.2-2.0 keV = {low / 1e6:.3f}-{high / 1e6:.2f} MK (E. Schneider, "
+                        f"priv. comm. to T. Buck, 15 Dec 2026; the paper's text implies 0.3 keV = 2.32 MK), cell by "
+                        f"cell, whole box, {state}. {lx / published:.3f}x the published {published:.2g} erg/s. With "
+                        f"the 0.3 keV edge the same pass gives {lx_default:.4g} erg/s, equal to the emission cache to "
+                        f"{abs(float(cache['reference_relative_residual'])):.0e} (LxCGOLSsnapshot / LxAsixtyMyr keep "
+                        f"that window).",
+            runs=[run], data=path, script=CGOLS / "cgols_cholla_compare.py",
+        )  # fmt: skip
 
 
 # --------------------------------------------------------------------------- numbers, v5 (asgard-papers #9, #3)
