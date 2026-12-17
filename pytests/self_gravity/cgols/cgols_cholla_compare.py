@@ -485,7 +485,8 @@ def plot():
     axes[4].set(xscale="log", yscale="log", xlabel="lower edge of the temperature window [MK]",
                 ylabel="box L_X, CGOLS recipe [erg s$^{-1}$]", title="L_X against the window's lower edge")  # fmt: skip
     axes[4].set_xticks([1, 1.5, 2, 3, 4], labels=["1", "1.5", "2", "3", "4"])
-    axes[4].legend(fontsize=7, loc="lower left")
+    axes[4].set_ylim(top=6e41)  # room for the legend above the curves
+    axes[4].legend(fontsize=7, loc="upper right")
     fig.tight_layout()
     out = OWN.figure or os.path.join(ce.SCRIPT_DIR, "figures", "cgols", "comparisons", "xray_cgols_vs_A.png")
     fig.savefig(out, dpi=150)
