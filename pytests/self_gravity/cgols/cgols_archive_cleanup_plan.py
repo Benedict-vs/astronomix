@@ -166,7 +166,10 @@ def main():
         for path, size, reason in removals:
             script.write(f"rm -r -- '{path}' && echo \"$(date -Is) deleted {path} ({size} B): {reason}\" >> $LOG\n")
         for source, target in moves:
-            script.write(f"mv -- '{source}' '{target}' && echo \"$(date -Is) moved {source} -> {target}\" >> $LOG\n")
+            # The target's own steps were removed above; drop its now-empty dir, otherwise
+            # mv puts the source INSIDE it (target/checkpoints/checkpoints, as on 2026-12-17).
+            script.write(f"rmdir -- '{target}'\n")
+            script.write(f"mv -T -- '{source}' '{target}' && echo \"$(date -Is) moved {source} -> {target}\" >> $LOG\n")
             script.write(f"rmdir -- '{os.path.dirname(source)}/final' 2>/dev/null || true\n")
             script.write(f"rmdir -- '{os.path.dirname(source)}' && echo \"$(date -Is) removed empty {os.path.dirname(source)}\" >> $LOG\n")
         script.write("find model_* chemistry -maxdepth 4 -type d -name final -empty -print -delete >> $LOG\n")
