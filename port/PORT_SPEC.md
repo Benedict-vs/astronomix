@@ -87,6 +87,8 @@ added after each stage as in ours: `-grad(phi)` by the second-order centred diff
 (`_external_gravitational_acceleration`, into `_finite_volume/_gravity_coupling.py`), `rho a` and `rho v.a` at the
 stage's initial state, added in `_finite_volume/_integrators.py` next to `_add_explicit_sources`. Every other VL2
 gravity configuration behaves as upstream.
+Consequence (FV1 review): with `SIMPLE_SOURCE` kept, `time_centred_energy_source=True` raises for this combination;
+upstream switched it silently to `ATHENA_SECOND_ORDER`.
 
 ### D7. Boundaries
 `OPEN_BOUNDARY_DIODE = 6` (F10) and the masked-select form of the open fills (F11) in `_geometry/boundaries.py`;
