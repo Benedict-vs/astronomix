@@ -556,6 +556,7 @@ def attach_emulator(
     solver_capacity: int = 0,
     solver_outside_domain: bool = False,
     fit_calls_to_time_grid: bool = False,
+    solver_temperature_ceiling_kelvin: float = 0.0,
 ) -> Tuple[ChemistryConfig, ChemistryParams]:
     """Replace the stiff solve by a neural emulator exported to npz.
 
@@ -603,10 +604,11 @@ def attach_emulator(
             model.
         network_dtype: Precision in which the network(s) are stored and evaluated:
             ``"float64"`` (default), ``"float32"``, or ``"mixed"`` (hidden layers in
-            float32, the first and the last layer of every stack in float64). Only
-            the dense layers run in it: the standardisation, the skip, the
-            conservation projection and the guards stay in double precision (see
-            ``_emulator_network``).
+            float32, the first and the last layer of every stack in float64). With
+            ``"float32"`` the logarithms in front of the network and the
+            exponential behind it are taken in single precision too; the state
+            they act on, the conservation projection and the guards stay in
+            double precision (see ``_chemistry._emulator_transform_dtype``).
         solver_density_threshold_cgs: Gate of the hybrid: cells with at least this
             many hydrogen nuclei per cm^3 are integrated by the per-cell kernel
             (``ChemistryConfig.chemistry_subcycle_density_threshold_cgs``). 0: no
@@ -617,6 +619,10 @@ def attach_emulator(
         solver_outside_domain: In the hybrid, also give the kernel the cells
             outside the range of states the emulator was trained on, which the
             emulator would leave unchanged (``ChemistryConfig.stiff_outside_domain``).
+        solver_temperature_ceiling_kelvin: Upper temperature of the density gate of
+            the hybrid: a cell at or above the gate density that is at least this
+            hot stays with the emulator
+            (``ChemistryConfig.stiff_temperature_ceiling_kelvin``). 0: none.
         fit_calls_to_time_grid: Take a step longer than the time grid of the model
             in passes that fit it and scale the change of a step shorter than its
             first time (``ChemistryConfig.emulator_fit_calls_to_time_grid``);
@@ -636,6 +642,8 @@ def attach_emulator(
         )
     if solver_capacity <= 0 and (solver_density_threshold_cgs > 0 or solver_outside_domain):
         raise ValueError("a gate of the hybrid without solver_capacity: no cell would reach the solver")
+    if solver_temperature_ceiling_kelvin > 0 and not solver_density_threshold_cgs > 0:
+        raise ValueError("an upper temperature of the density gate of the hybrid without a gate density")
 
     def layer_dtype(index, count):
         """Precision of layer ``index`` of a stack of ``count`` layers."""
@@ -733,12 +741,15 @@ def attach_emulator(
         emulator_field_parameter=field_parameter,
         emulator_fit_calls_to_time_grid=bool(fit_calls_to_time_grid),
         emulator_project_conservation=project_conservation,
+        # one element per species: the projection is a single rescaling
+        emulator_disjoint_elements=bool(np.count_nonzero(element_matrix, axis=1).max() <= 1),
     )
     if solver_capacity > 0:
         config = config._replace(
             chemistry_subcycle_density_threshold_cgs=float(solver_density_threshold_cgs),
             stiff_core_capacity=int(solver_capacity),
             stiff_outside_domain=bool(solver_outside_domain),
+            stiff_temperature_ceiling_kelvin=float(solver_temperature_ceiling_kelvin),
         )
     params = chemistry_params._replace(
         emulator_weights=weights,

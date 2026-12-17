@@ -137,6 +137,7 @@ def build_chemistry(
     emulator_precision="float32",
     hybrid_gate_density=1.0,
     hybrid_capacity=0,
+    hybrid_temperature_ceiling=0.0,
 ):
     """The chemistry of a CGOLS run in the code units of ``cgols.py``.
 
@@ -155,7 +156,9 @@ def build_chemistry(
             ``"emulator"`` (the neural emulator of ``emulator_path`` in every
             cell) or ``"hybrid"`` (the emulator, and the kernel in the cells at
             or above ``hybrid_gate_density`` and in those outside the range of
-            states the emulator was trained on).
+            states the emulator was trained on; with
+            ``hybrid_temperature_ceiling`` > 0 only the gated cells below that
+            temperature [K], the hotter ones stay with the emulator).
         relative_tolerance, absolute_tolerance: The tolerances of the solver
             (the absolute one in cm^-3 and K).
         max_steps: The most solver steps a cell may take in one reaction.
@@ -388,6 +391,7 @@ def build_chemistry(
             solver_density_threshold_cgs=float(hybrid_gate_density) if hybrid else 0.0,
             solver_capacity=int(hybrid_capacity) if hybrid else 0,
             solver_outside_domain=hybrid,
+            solver_temperature_ceiling_kelvin=float(hybrid_temperature_ceiling) if hybrid else 0.0,
             # a coarse run steps past the end of the emulator's time grid, and the step onto an output time is short
             fit_calls_to_time_grid=True,
         )

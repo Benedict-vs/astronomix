@@ -173,9 +173,14 @@ class ChemistryConfig(NamedTuple):
     # the cell unchanged). Not implemented on the sub-cycling clock, which has
     # ``chemistry_call_splits``.
     emulator_fit_calls_to_time_grid: bool = False
-    # After the emulator step, rescale the H-bearing species to the cell's
-    # hydrogen-nuclei budget and reset electrons to charge neutrality.
+    # After the emulator step, rescale the species of every element to the
+    # cell's budget of that element and reset electrons to charge neutrality.
     emulator_project_conservation: bool = True
+    # No species of the network holds two elements (set by ``attach_emulator``
+    # from the species names). The budgets of the elements are then restored by
+    # one rescaling of all species at once; with species that share elements
+    # (CO, HCO+, ...) the elements are swept one after the other, twice.
+    emulator_disjoint_elements: bool = False
     # Guards against off-manifold runaway (an emulator is unbounded where it was
     # not trained): clip standardised inputs to +-this many sigma, and cap the
     # per-step change of log10 species fractions and of log10 T (dex; 0 = off).
@@ -229,6 +234,16 @@ class ChemistryConfig(NamedTuple):
     # the density hydrogen in its species, i.e. species n_H ~ 0.3-1 cm^-3, below the
     # pool of every emulator; frozen, it never cools behind the collision shock.
     stiff_outside_domain: bool = False
+    # Hybrid without the sub-cycling clock: an upper temperature [K] of its density
+    # gate. A cell at or above the gate density that is at least this hot stays with
+    # the emulator (unless it is outside the range of the emulator and
+    # ``stiff_outside_domain`` hands it to the solver). 0: no upper temperature.
+    # The launch of the per-cell kernel lasts as long as its slowest cells, and
+    # those are the few hot dense ones, which cool through the peak of the cooling
+    # curve within the step: in the 256 CGOLS run the cells above 2e4 K are 1% of
+    # the gated cells and half of the time of the launch. Whether the emulator
+    # follows them well enough is for the run to show; it is off by default.
+    stiff_temperature_ceiling_kelvin: float = 0.0
     # Stiff-core solver (2026-10-12): "diffrax" = the vmapped Kvaerno5 of _advance_single_cell; "warp" = the fused
     # per-cell Rosenbrock23 Warp kernel of _warp_stiff.py, 9-13x faster on the cores at the same tolerance. The kernel
     # closes over the concrete chemistry parameters, so it is built at set-up time (make_vector_field +

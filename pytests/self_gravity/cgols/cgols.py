@@ -1174,10 +1174,21 @@ if KI02 and "CGOLS_IC_TAG" not in os.environ:
 #   CGOLS_CHEM_EMULATOR_PRECISION  float32 (default), float64 or mixed (first
 #                          and last layer in double precision): the precision
 #                          of the network; the state stays double precision
+#   CGOLS_CHEM_EMULATOR_CHUNK  cells the emulator takes at a time (262144).
+#                          The hidden layers of the network hold 2 kB per
+#                          cell in single precision: the whole 256 grid at
+#                          once (0) needs some 140 GB for them, a chunk 0.5 GB.
+#                          The result does not depend on it.
 #   CGOLS_CHEM_HYBRID_DENSITY  gate of the hybrid: cells with at least this
 #                          many hydrogen nuclei per cm^3 go to the kernel (1:
 #                          half a percent of the cells of the 256 run, and
 #                          nine tenths of its mass)
+#   CGOLS_CHEM_HYBRID_MAX_TEMPERATURE  upper temperature [K] of that gate (0:
+#                          none): a gated cell at least this hot stays with
+#                          the emulator. The kernel's launch lasts as long as
+#                          its slowest cells, the few hot dense ones: above
+#                          2e4 K they are 1% of the gated cells of the 256 run
+#                          and half of the time of the launch
 #   CGOLS_CHEM_HYBRID_CAPACITY  the most cells per device and reaction that
 #                          the kernel takes in the hybrid (default: a 64th of
 #                          the grid); gated cells beyond it keep the emulator's
@@ -1227,8 +1238,10 @@ CHEM_KROME_DATA = os.environ.get("CGOLS_CHEM_KROME_DATA", "")
 CHEM_SOLVER = os.environ.get("CGOLS_CHEM_SOLVER", "kernel")
 CHEM_EMULATOR = os.environ.get("CGOLS_CHEM_EMULATOR", "")
 CHEM_EMULATOR_PRECISION = os.environ.get("CGOLS_CHEM_EMULATOR_PRECISION", "float32")
+CHEM_EMULATOR_CHUNK = int(os.environ.get("CGOLS_CHEM_EMULATOR_CHUNK", "262144"))
 CHEM_HYBRID_DENSITY = float(os.environ.get("CGOLS_CHEM_HYBRID_DENSITY", "1"))
 CHEM_HYBRID_CAPACITY = int(os.environ.get("CGOLS_CHEM_HYBRID_CAPACITY", "0"))
+CHEM_HYBRID_MAX_TEMPERATURE = float(os.environ.get("CGOLS_CHEM_HYBRID_MAX_TEMPERATURE", "0"))
 CHEM_RTOL = float(os.environ.get("CGOLS_CHEM_RTOL", "1e-4"))
 CHEM_ATOL = float(os.environ.get("CGOLS_CHEM_ATOL", "1e-12"))
 CHEM_STEP_MYR = float(os.environ.get("CGOLS_CHEM_STEP_MYR", "0"))
@@ -1669,9 +1682,12 @@ def chemistry_setup():
             dust_heating_neutral_only=CHEM_DUST_HEATING_NEUTRAL,
             emulator_path=CHEM_EMULATOR,
             emulator_precision=CHEM_EMULATOR_PRECISION,
+            # only the emulator is chunked: the kernel has one thread per cell and no working set to bound
+            reaction_chunk_size=CHEM_EMULATOR_CHUNK if CHEM_SOLVER in ("emulator", "hybrid") else 0,
             hybrid_gate_density=CHEM_HYBRID_DENSITY,
             # a 64th of the grid: three times the cells at or above 1 cm^-3 in the 256 run
             hybrid_capacity=CHEM_HYBRID_CAPACITY or (2 * RESOLUTION**3) // 64,
+            hybrid_temperature_ceiling=CHEM_HYBRID_MAX_TEMPERATURE,
         )
         if CHEM_FUV:
             # The sources of model B's FUV field, with the dust opacity per
@@ -2532,7 +2548,9 @@ def build_config():
             + (
                 f"emulator {os.path.basename(CHEM_EMULATOR)} with the network in {CHEM_EMULATOR_PRECISION}"
                 + (
-                    f" and the kernel in the cells at n_H >= {CHEM_HYBRID_DENSITY:g} cm^-3 and outside the range "
+                    f" and the kernel in the cells at n_H >= {CHEM_HYBRID_DENSITY:g} cm^-3"
+                    + (f" below {CHEM_HYBRID_MAX_TEMPERATURE:g} K" if CHEM_HYBRID_MAX_TEMPERATURE > 0 else "")
+                    + " and outside the range "
                     f"of its training (at most {_setup.config.stiff_core_capacity} cells per device and reaction), "
                     if CHEM_SOLVER == "hybrid"
                     else " in every cell, "
