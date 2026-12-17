@@ -14,8 +14,12 @@ coupling as an explicit choice (``self_gravity_version=SIMPLE_SOURCE``), on eith
   runs with the simple source and gives the native result to rounding.
 * ``test_uniform_gas_sign_and_magnitude``, ``test_isothermal_atmosphere_stays_near_equilibrium``: the source has the
   right sign and size, and a hydrostatic atmosphere stays near equilibrium.
+* ``test_gravity_with_explicit_source``, ``test_isothermal_uniform_gas``: an explicit source in the same stages is
+  added once with the stage's time step; an isothermal gas receives no energy source.
 * ``test_acceleration_reads_the_ghost_layer``, ``test_potential_padded_once_per_step``: the gradient next to the
   domain edge reads the potential's ghost layer, and a step pads the potential at most once (not per stage).
+* ``test_pallas_reverse_mode_equals_forward_mode``: with Pallas and ghost cells the reverse mode is finite and
+  equals the forward mode.
 * ``test_finalize_*``: ``finalize_config`` keeps ``SIMPLE_SOURCE`` for VL2 only for a static external potential
   without self-gravity; every other configuration is as upstream.
 
@@ -40,10 +44,13 @@ import numpy as np
 from astronomix import (
     FINITE_DIFFERENCE,
     FINITE_VOLUME,
+    HLL,
     HLLC,
+    ISOTHERMAL,
     MUSCL_HANCOCK,
     NATIVE_JAX,
     OPEN_BOUNDARY,
+    OPEN_BOUNDARY_DIODE,
     PALLAS,
     PERIODIC_BOUNDARY,
     PIECEWISE_LINEAR,
@@ -103,6 +110,7 @@ pytestmark = pytest.mark.x64
 _NATIVE = BackendConfig(backend=NATIVE_JAX)
 _PALLAS_INTERPRET = BackendConfig(backend=PALLAS, pallas_interpret=True)
 _OPEN = BoundarySettings1D(OPEN_BOUNDARY, OPEN_BOUNDARY)
+_DIODE = BoundarySettings1D(OPEN_BOUNDARY_DIODE, OPEN_BOUNDARY_DIODE)
 _PERIODIC = BoundarySettings1D(PERIODIC_BOUNDARY, PERIODIC_BOUNDARY)
 
 #: The scheme of the CGOLS finite-volume runs on the new configuration API.
@@ -119,17 +127,25 @@ _SIMPLE_EXTERNAL = GravityConfig(self_gravity=False, self_gravity_version=SIMPLE
 _ROUNDING = 1e-12
 
 
-def _config(num_cells, box_size, backend_config=_NATIVE, gravity_config=_SIMPLE_EXTERNAL, **kwargs):
-    """A 3D VL2 configuration of the CGOLS finite-volume scheme with open boundaries (not finalized)."""
+def _config(
+    num_cells,
+    box_size,
+    backend_config=_NATIVE,
+    gravity_config=_SIMPLE_EXTERNAL,
+    boundary=_OPEN,
+    solver_config=_CGOLS_FV_SOLVER,
+    **kwargs,
+):
+    """A 3D VL2 configuration, by default of the CGOLS finite-volume scheme with open boundaries (not finalized)."""
     return SimulationConfig(
         dimensionality=3,
         box_size=StaticFloatVector(*box_size),
         num_cells=StaticIntVector(*num_cells),
         solver_mode=FINITE_VOLUME,
-        solver_config=_CGOLS_FV_SOLVER,
+        solver_config=solver_config,
         positivity_config=PositivityConfig(per_step_mode=POSITIVITY_HARD_FLOOR),
         backend_config=backend_config,
-        boundary_settings=BoundarySettings(_OPEN, _OPEN, _OPEN),
+        boundary_settings=BoundarySettings(boundary, boundary, boundary),
         gravity_config=gravity_config,
         **kwargs,
     )
@@ -298,6 +314,77 @@ def test_uniform_gas_sign_and_magnitude(backend_config):
     assert np.all(final[registered_variables.velocity_index.z] < 0.0)
 
 
+#: The heating rate (energy per volume and time) of ``_uniform_heating``.
+_HEATING_RATE = 50.0
+
+
+def _uniform_heating(conserved_state, dt, gamma, config, params, helper_data, registered_variables, **kwargs):
+    """An explicit source in place of the modules' ones: the energy increment ``q dt`` in every cell."""
+    return jnp.zeros_like(conserved_state).at[registered_variables.energy_index].set(_HEATING_RATE * dt)
+
+
+@pytest.fixture
+def uniform_heating(monkeypatch):
+    """The VL2 stages add ``_uniform_heating`` as their explicit source. The jit caches are cleared before and
+    after, so that no trace with or without the heating is reused across tests."""
+    monkeypatch.setattr(fv_integrators, "has_explicit_sources", lambda config: True)
+    monkeypatch.setattr(fv_integrators, "explicit_sources", _uniform_heating)
+    jax.clear_caches()
+    yield
+    jax.clear_caches()
+
+
+@pytest.mark.parametrize("backend_config", [_NATIVE, _PALLAS_INTERPRET], ids=["native", "pallas"])
+def test_gravity_with_explicit_source(backend_config, uniform_heating):
+    """
+    Gravity and an explicit source in the same VL2 stages (the branch the CGOLS wind runs through): the uniform gas
+    of ``test_uniform_gas_sign_and_magnitude``, heated at the rate ``q``, one fixed step ``dt``. Away from the z
+    edges the gravity part is unchanged and the corrector adds ``q dt`` to the energy, so ``v_z = -g dt`` and the
+    pressure rises by ``(gamma - 1) q dt``.
+    """
+    density, pressure, dt, gamma = 2.0, 1.5, 1e-3, 5.0 / 3.0
+    fields = _column_fields(lambda z: np.full_like(z, density), lambda z: np.full_like(z, pressure))
+    config = _config(_COLUMN_CELLS, _COLUMN_BOX, backend_config=backend_config, fixed_timestep=True, num_timesteps=1)
+    final, config, registered_variables = _run(fields, config, _column_params(fields, dt, gamma=gamma))
+    assert uses_vl2_simple_gravity_source(config)
+
+    interior = final[..., 6:-6]
+    np.testing.assert_allclose(interior[registered_variables.velocity_index.z], -_GRAVITY * dt, rtol=1e-12)
+    np.testing.assert_allclose(interior[registered_variables.density_index], density, rtol=1e-14)
+    np.testing.assert_allclose(
+        interior[registered_variables.pressure_index], pressure + (gamma - 1.0) * _HEATING_RATE * dt, rtol=1e-12
+    )
+
+
+@pytest.mark.parametrize("backend_config", [_NATIVE, _PALLAS_INTERPRET], ids=["native", "pallas"])
+def test_isothermal_uniform_gas(backend_config):
+    """
+    An isothermal gas has no energy equation, so the source adds only ``rho a`` to the momentum: uniform gas at
+    rest in the potential ``g z``, one fixed step ``dt``, gives ``v_z = -g dt`` and the density unchanged away
+    from the z edges.
+    """
+    density, dt = 2.0, 1e-3
+    fields = _column_fields(lambda z: np.full_like(z, density), lambda z: np.full_like(z, 1.0))
+    config = _config(
+        _COLUMN_CELLS,
+        _COLUMN_BOX,
+        backend_config=backend_config,
+        solver_config=_CGOLS_FV_SOLVER._replace(riemann_solver=HLL),
+        equation_of_state=ISOTHERMAL,
+        fixed_timestep=True,
+        num_timesteps=1,
+    )
+    final, config, registered_variables = _run(fields, config, _column_params(fields, dt))
+    assert uses_vl2_simple_gravity_source(config)
+    # density and velocity only, no pressure row
+    assert final.shape[0] == 4
+
+    interior = final[..., 6:-6]
+    np.testing.assert_allclose(interior[registered_variables.velocity_index.z], -_GRAVITY * dt, rtol=1e-12)
+    np.testing.assert_allclose(interior[registered_variables.velocity_index.x], 0.0, atol=1e-15)
+    np.testing.assert_allclose(interior[registered_variables.density_index], density, rtol=1e-14)
+
+
 def test_isothermal_atmosphere_stays_near_equilibrium():
     """
     An isothermal atmosphere ``rho = exp(-g z / c^2)``, ``p = c^2 rho`` in the potential ``g z`` stays near rest
@@ -346,10 +433,10 @@ def test_isothermal_atmosphere_stays_near_equilibrium():
 # -------------------------------------------------------------
 
 
-def _finalized_column(backend_config=_NATIVE):
+def _finalized_column(backend_config=_NATIVE, boundary=_OPEN):
     """The finalized column configuration, its registry and a state of the padded shape."""
     fields = _column_fields(lambda z: np.ones_like(z), lambda z: np.ones_like(z))
-    config = _config(_COLUMN_CELLS, _COLUMN_BOX, backend_config=backend_config)
+    config = _config(_COLUMN_CELLS, _COLUMN_BOX, backend_config=backend_config, boundary=boundary)
     registered_variables = get_registered_variables(config)
     state = construct_primitive_state(
         config=config,
@@ -443,6 +530,43 @@ def test_potential_padded_once_per_step(backend_config):
 
 # -------------------------------------------------------------
 # ============ ↑ Potential: ghost layer, one pad ↑ ============
+# -------------------------------------------------------------
+
+# -------------------------------------------------------------
+# ================ ↓ Reverse mode on Pallas ↓ =================
+# -------------------------------------------------------------
+
+
+def test_pallas_reverse_mode_equals_forward_mode():
+    """
+    The derivative of a VL2 step on the Pallas backend (interpret mode) with diode boundaries (ghost cells), with
+    respect to the state and the potential: the reverse mode is finite and equals the forward mode. The fused stage
+    writes the interior only, so the ghost cells of its output are filled before the sources convert the whole
+    array.
+    """
+    fields, config, registered_variables, padded_state = _finalized_column(_PALLAS_INTERPRET, _DIODE)
+    assert fv_integrators._fv_stage_pallas_supported(padded_state, config)
+    params = _column_params(fields, 1.0)
+    rng = np.random.default_rng(0)
+    state = padded_state + 0.1 * rng.uniform(size=padded_state.shape)
+    potential = params.gravitational_potential
+    weights = rng.normal(size=padded_state.shape)
+
+    def loss(state, potential):
+        step_params = params._replace(gravitational_potential=potential)
+        new_state = vl2_step(state, 1e-3, 5.0 / 3.0, config, step_params, None, registered_variables)
+        return jnp.sum(weights * new_state)
+
+    tangents = (rng.normal(size=state.shape), rng.normal(size=potential.shape))
+    gradients = jax.grad(loss, argnums=(0, 1))(state, potential)
+    assert all(np.all(np.isfinite(gradient)) for gradient in gradients)
+    reverse = sum(float(jnp.vdot(gradient, tangent)) for gradient, tangent in zip(gradients, tangents))
+    _, forward = jax.jvp(loss, (state, potential), tangents)
+    np.testing.assert_allclose(reverse, float(forward), rtol=1e-10)
+
+
+# -------------------------------------------------------------
+# ================ ↑ Reverse mode on Pallas ↑ =================
 # -------------------------------------------------------------
 
 # -------------------------------------------------------------
