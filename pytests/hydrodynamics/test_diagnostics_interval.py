@@ -4,7 +4,8 @@ The per-step diagnostics monitor (``SimulationConfig.monitor_diagnostics``) and 
 
 The monitor only reads the state: the final states with the monitor off, on every step and on every 4th step are
 bit-identical. The ``$ASTRONOMIX_DIAG_LOG`` file holds one ``[diag]`` line per step, a quarter of them (rounded
-down) with the interval 4, and none with the monitor off.
+down) with the interval 4, and none with the monitor off. Each run starts a new mass change (its first line reads
+``dM=n/a``).
 
     JAX_PLATFORMS=cpu python -m pytest pytests/hydrodynamics/test_diagnostics_interval.py
 """
@@ -59,6 +60,8 @@ def test_diagnostics_interval(tmp_path, monkeypatch):
     every, interval = results["every"][1], results["interval"][1]
     assert len(every) > 100  # one line per step
     assert all(line.startswith("[diag] t=") for line in every + interval)
+    # each run starts a new mass change: its first line reads dM=n/a (not the change since the previous run)
+    assert every[0].endswith("dM=n/a") and interval[0].endswith("dM=n/a")
     assert len(interval) == len(every) // INTERVAL
     # the interval run reports steps 4, 8, ...: the same times as those lines of the every-step run
     times = [line.split()[1] for line in every]

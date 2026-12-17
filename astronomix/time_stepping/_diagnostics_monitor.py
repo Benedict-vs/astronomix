@@ -82,9 +82,11 @@ def _first_location_of_max(field, maximum):
     """
     The index of the first cell (in C order) where ``field`` equals ``maximum``, as an int32 vector.
 
-    The same cell as ``argmax``, found without it: on a field split over devices XLA partitions the (value, index)
-    reduce of ``argmax`` as an all-gather of the whole field along an axis, and its flat int32 index overflows past
-    2^31 cells. Narrowing the cells equal to the maximum one axis at a time needs only scalar reductions.
+    The same cell as ``argmax`` for a finite field, found without it: on a field split over devices XLA partitions
+    the (value, index) reduce of ``argmax`` as an all-gather of the whole field along an axis, and its flat int32
+    index overflows past 2^31 cells. Narrowing the cells equal to the maximum one axis at a time needs only scalar
+    reductions. A field holding a NaN has a NaN maximum that no cell equals: every entry is then int32 max (the
+    line shows it minus the ghost width; the NaN flag reports the failure).
     """
     is_max = field == maximum
     big = jnp.iinfo(jnp.int32).max
@@ -186,12 +188,18 @@ def diagnostic_reductions(
                 primitive_state[face_index.z],
                 config.grid_spacing,
             )
-        else:
-            # in 1D and 2D only the face components along the grid axes have a derivative
+        elif config.dimensionality == 2:
+            # in 2D only the face components along the grid axes have a derivative
             divergence = sum(
                 finite_difference_int6(primitive_state[face_index[axis]], axis=axis) / config.grid_spacing
                 for axis in range(config.dimensionality)
             )
+        else:
+            # The stencil on a periodically padded copy, cropped back: the same values in every cell as on the
+            # field itself. The form matters: on the field itself XLA:CPU fuses the open ghost fill, the six rolls
+            # and the mask into one kernel whose LLVM optimisation does not finish (the compile hangs).
+            padded = jnp.pad(primitive_state[face_index.x], 3, mode="wrap")
+            divergence = finite_difference_int6(padded, axis=0)[3:-3] / config.grid_spacing
         divergence = jnp.abs(divergence)
         deep_interior = _interior_mask(divergence.shape, ghost_width + 3)
         reductions.update(

@@ -6,8 +6,10 @@ The per-step diagnostics monitor of the port (``port/PORT_SPEC.md``, decision D1
   the fork's run and numbers that differ only in the last digits.
 * The reductions are right on states built by hand: the location of the maximum density (the first cell in C order,
   in interior indices, also in a ghost cell), the interior mass and its change between lines, the NaN flag, the
-  pressure of a barotropic gas and the MHD fields (max |B|, min beta, the divergence of the face field in the cells
-  at least three cells inside the ghost layer).
+  pressure of a barotropic gas, an infinite value and the MHD fields (max |B|, min beta, the divergence of the face
+  field in the cells at least three cells inside the ghost layer, in 1D from a padded copy of the face field).
+* The percentage is ``t / t_end``; a 1D finite-difference MHD run with open boundaries and the monitor on every step
+  compiles (in a separate process with a timeout) and ends in the state of the run without the monitor.
 * ``integrate`` calls the monitor after every step or every n-th step in each loop backend.
 * A 3D finite-difference hydro run, a 3D finite-difference MHD run and a 3D VL2 run on one device and split over
   four CPU devices: the monitor changes no bit of the final state, and the two device layouts report the same
@@ -22,7 +24,9 @@ The per-step diagnostics monitor of the port (``port/PORT_SPEC.md``, decision D1
 import importlib
 import os
 import re
+import subprocess
 import sys
+import textwrap
 from collections import Counter
 
 # testing
@@ -96,6 +100,7 @@ if _HERE not in sys.path:
 from _diagnostics_line_cases import PRINTER_CASES, SOD_RUNS, SOD_TAIL  # noqa: E402
 
 GOLDEN_PATH = os.path.join(_HERE, "golden", "diagnostics_lines.txt")
+_REPOSITORY = os.path.dirname(os.path.dirname(_HERE))
 
 # the module (the package re-exports the function under the same name)
 time_integration_module = importlib.import_module("astronomix.time_stepping.time_integration")
@@ -287,6 +292,15 @@ def test_reductions_of_a_hydro_state(boundary_handling):
         assert bool(reductions["has_nan"])
 
 
+def test_an_infinite_value_trips_the_flag():
+    config = _hydro_config()
+    registered_variables = get_registered_variables(config)
+    state = _padded_state(registered_variables, (10, 9, 8))
+    state[registered_variables.velocity_index.y][4, 3, 2] = -np.inf
+    reductions = diagnostic_reductions(jnp.asarray(state), config, SimulationParams(), registered_variables)
+    assert bool(reductions["has_nan"])
+
+
 def test_barotropic_gas_reports_the_pressure_of_its_law():
     config = _hydro_config(equation_of_state=ISOTHERMAL)
     registered_variables = get_registered_variables(config)
@@ -338,9 +352,9 @@ def test_other_ranks_print_nothing(tmp_path, monkeypatch, capsys):
     assert not log_path.exists()
 
 
-def _mhd_reductions(dimensionality, num_cells, num_ghost_cells, face_fields):
+def _mhd_reductions(dimensionality, num_cells, num_ghost_cells, face_fields, boundary_handling=GHOST_CELLS):
     config = SimulationConfig(dimensionality=dimensionality, num_cells=num_cells, mhd=True, backend_config=_NATIVE)
-    config = config._replace(num_ghost_cells=num_ghost_cells, grid_spacing=0.25, boundary_handling=GHOST_CELLS)
+    config = config._replace(num_ghost_cells=num_ghost_cells, grid_spacing=0.25, boundary_handling=boundary_handling)
     registered_variables = get_registered_variables(config)
     shape = (num_cells + 2 * num_ghost_cells,) * dimensionality
     state = _padded_state(registered_variables, shape, seed=3)
@@ -408,6 +422,115 @@ def test_mhd_reductions():
         / float(reductions["max_magnetic_field"]),
         rtol=1e-5,
     )
+
+
+@pytest.mark.parametrize("boundary_handling", [GHOST_CELLS, PERIODIC_ROLL], ids=["ghost-cells", "periodic-roll"])
+def test_mhd_divergence_in_1d(boundary_handling):
+    """1D takes the stencil from a padded copy of the face field: the same values as the stencil on the field itself
+    (periodic rolls) in every cell the monitor reports, also where the rolls wrap around the box."""
+    g = 2 if boundary_handling == GHOST_CELLS else 0
+    n = 16 + 2 * g
+
+    def check(face_fields):
+        reductions, state, registered_variables, config = _mhd_reductions(1, 16, g, face_fields, boundary_handling)
+        face_x = state[registered_variables.interface_magnetic_field_index.x]
+        divergence = np.abs(np.asarray(finite_difference_int6(jnp.asarray(face_x), axis=0)))
+        np.testing.assert_allclose(
+            float(reductions["relative_divergence"]),
+            divergence[g + 3:n - g - 3].max() / float(reductions["max_magnetic_field"]),
+            rtol=1e-6,
+        )
+        return float(reductions["relative_divergence"])
+
+    assert check(lambda shape: [np.random.default_rng(axis).normal(size=shape).astype(np.float32)
+                                for axis in range(3)]) > 0.0
+
+    # one perturbed face at each position, the edges of the padded box included
+    def bumped(position):
+        def fields(shape):
+            fields = [np.full(shape, value, np.float32) for value in (0.3, -0.2, 0.1)]
+            fields[0][position] += 1.0
+            return fields
+        return fields
+
+    # the faces g .. n - g - 2 reach a reported cell
+    assert sum(check(bumped(position)) > 0.0 for position in range(n)) == n - 2 * g - 1
+
+
+_OPEN_1D_FD_MHD_RUNS = """
+    import sys
+    import jax
+    import jax.numpy as jnp
+    import numpy as np
+    from astronomix import (
+        FINITE_DIFFERENCE, OPEN_BOUNDARY, BoundarySettings1D, SimulationConfig, SimulationParams,
+        construct_primitive_state, finalize_config, get_registered_variables, time_integration,
+    )
+
+    num_cells = 32
+    x = (jnp.arange(num_cells) + 0.5) / num_cells
+    ones = jnp.ones(num_cells)
+    for monitor in (False, True):
+        config = SimulationConfig(
+            solver_mode=FINITE_DIFFERENCE, mhd=True, dimensionality=1, num_cells=num_cells,
+            boundary_settings=BoundarySettings1D(OPEN_BOUNDARY, OPEN_BOUNDARY), monitor_diagnostics=monitor,
+        )
+        registered_variables = get_registered_variables(config)
+        state = construct_primitive_state(
+            config, registered_variables,
+            density=1.0 + 0.5 * jnp.sin(2.0 * jnp.pi * x), velocity_x=0.3 * ones, velocity_y=0.2 * ones,
+            velocity_z=0.9 * ones, gas_pressure=1.0 + 0.2 * jnp.cos(2.0 * jnp.pi * x),
+            magnetic_field_x=0.5 * ones, magnetic_field_y=0.2 * jnp.sin(2.0 * jnp.pi * x), magnetic_field_z=0.0 * ones,
+        )
+        config = finalize_config(config, state.shape)
+        final = time_integration(state, config, SimulationParams(t_end=0.05, C_cfl=0.8), registered_variables)
+        np.save(f"{sys.argv[1]}/monitor_{monitor}.npy", np.asarray(final))
+    jax.effects_barrier()
+"""
+
+
+def test_open_1d_fd_mhd_run(tmp_path):
+    """A 1D finite-difference MHD run with open boundaries and the monitor on every step compiles (once it did
+    not: XLA:CPU fused the ghost fill, the rolls of the divergence stencil and the mask into a kernel LLVM never
+    finished) and ends in the state of the run without the monitor. In a fresh process with a timeout, so that a
+    hanging compile fails this test instead of blocking the suite; without ``XLA_FLAGS``, at the default
+    optimisation level of XLA:CPU."""
+    log_path = tmp_path / "diag.log"
+    environment = dict(os.environ, JAX_PLATFORMS="cpu", CUDA_VISIBLE_DEVICES="", ASTRONOMIX_DIAG_LOG=str(log_path))
+    environment.pop("XLA_FLAGS", None)
+    environment["PYTHONPATH"] = os.pathsep.join(
+        [_REPOSITORY] + [path for path in environment.get("PYTHONPATH", "").split(os.pathsep) if path]
+    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", textwrap.dedent(_OPEN_1D_FD_MHD_RUNS), str(tmp_path)],
+            env=environment, capture_output=True, text=True, timeout=180,
+        )
+    except subprocess.TimeoutExpired:
+        pytest.fail("the 1D FD MHD run with open boundaries and the monitor did not finish in 180 s")
+    assert result.returncode == 0, result.stderr[-4000:]
+    np.testing.assert_array_equal(np.load(tmp_path / "monitor_True.npy"), np.load(tmp_path / "monitor_False.npy"))
+    lines = log_path.read_text().splitlines()
+    assert len(lines) >= 3 and all(line.startswith("[diag] t=") and "  divB=" in line for line in lines)
+
+
+def test_percentage_is_t_over_t_end(tmp_path, monkeypatch):
+    """The percentage on the line is ``t / t_end`` (as in the fork), also for a run that starts at ``t_start > 0``."""
+    log_path = tmp_path / "diag.log"
+    monkeypatch.setenv("ASTRONOMIX_DIAG_LOG", str(log_path))
+    config = SimulationConfig(num_cells=50, monitor_diagnostics=True, progress_bar=True)
+    registered_variables = get_registered_variables(config)
+    state, config, params = setup_sod_shock_tube(
+        config, registered_variables, SimulationParams(), get_helper_data(config)
+    )
+    params = params._replace(t_start=0.1, t_end=0.15)
+    np.asarray(time_integration(state, config, params, registered_variables))
+    jax.effects_barrier()
+    lines = log_path.read_text().splitlines()
+    assert len(lines) >= 3
+    for line in lines:
+        values = _values(line)
+        assert abs(values["pct"] - 100.0 * values["t"] / params.t_end) <= 0.05 + 1e-9, line
 
 
 # -----------------------------------------------------------------------------
