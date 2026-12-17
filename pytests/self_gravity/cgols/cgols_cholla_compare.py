@@ -19,6 +19,16 @@ The plot mode also scans the lower edge of the CGOLS-recipe temperature window (
 0.3-2 keV puts it at 2.32 MK): from the mass histogram, the box L_X is rescaled by
 sum(M n Lambda_A4(T)) over the bins inside each window, normalised to the full calculation at the default window.
 
+TobiBu/asgard-papers issue #1, follow-up: CGOLS I used a 0.2-2.0 keV window (E. Schneider, priv. comm.), i.e.
+(3/2) k_B T in 1.547-15.47 MK instead of the 2.32-15.47 MK that the 0.3 keV of the paper gives. The windows mode
+reads a state slab by slab and sums the recipe emissivity cell by cell for a list of windows (WINDOWS), exactly as
+cgols_emission computes L_xray_cgols_xz: n = rho / (mu m_p) with mu = 0.6, T = mu m_p P / (k_B rho), the Eq. A4
+cooling curve, n^2 Lambda_A4(T) inside the window, summed along y in float32 per block, then
+L = 4 pi sum(map) dA in float64. The default window must reproduce L_xray_cgols_xz of the state's emission cache
+(--reference, default data/studies/emission<tag>.npz) to rounding; the residual is printed and stored in
+data/studies/cholla_compare_windows<tag>.npz (keys: window_names, window_low_k, window_high_k, L_xray_cgols
+[erg/s], L_reference_default, reference_relative_residual, time_myr, cell_size_kpc, grid, source, runtime_s).
+
 Sources:
   --h5 FILE           one Cholla snapshot (README of the CGOLS data release, doi:10.13139/OLCF/3366667):
                       datasets density [Msun/kpc^3], GasEnergy (thermal energy density) [Msun/(kpc kyr^2)],
@@ -28,22 +38,27 @@ Sources:
 Usage (CPU only; every option it does not know goes to cgols_emission, --tag is required there):
     python cgols_cholla_compare.py measure --h5 ~/cgols_public/CGOLS_I/60.h5 --tag _CGOLSI --threads 16
     python cgols_cholla_compare.py measure --checkpoint ~/asgard/model_A/2048/A2048/checkpoints/48 --tag _A2048c
+    python cgols_cholla_compare.py windows --h5 ~/cgols_public/CGOLS_I/60.h5 --tag _CGOLSI --threads 16
+    python cgols_cholla_compare.py windows --checkpoint ~/asgard/model_A/2048/A2048/checkpoints/48 --tag _A2048c
     python cgols_cholla_compare.py plot --tag _CGOLSI --against _A2048c
 """
 
 # general
 import argparse
+import math
 import os
 import sys
 import time
 
 _parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-_parser.add_argument("mode", choices=("measure", "plot"))
+_parser.add_argument("mode", choices=("measure", "windows", "plot"))
 _parser.add_argument("--h5", default=None, help="Cholla HDF5 snapshot")
 _parser.add_argument("--checkpoint", default=None, help="our Orbax checkpoint step directory")
 _parser.add_argument("--slab", type=int, default=32, help="x planes per block")
 _parser.add_argument("--against", default=None, help="plot: tag of the second state")
 _parser.add_argument("--figure", default=None, help="plot: output path")
+_parser.add_argument("--reference", default=None, help="windows: emission cache of the state (default from --tag)")
+_parser.add_argument("--max-slabs", type=int, default=None, help="windows: read only the first N slabs (a test)")
 OWN, FORWARDED = _parser.parse_known_args()
 # cgols_emission parses its options at import: hand it the rest.
 sys.argv = [sys.argv[0], *FORWARDED]
@@ -55,6 +70,7 @@ import jax
 import jax.numpy as jnp
 import matplotlib
 import numpy as np
+from astropy import constants as const
 from astropy import units as u
 
 matplotlib.use("Agg")
@@ -71,6 +87,7 @@ from astronomix.analysis_helpers.emission import (
     EmissionMapSettings,
     cgols_xray_emissivity,
     emission_conversions,
+    line_of_sight_integral,
     load_xray_emissivity_table,
 )
 
@@ -87,6 +104,25 @@ HOT_RANGE_K = (2e6, 1.5e7)
 READABLE = {"_CGOLSI": "CGOLS I (public, 2048$^3$)", "_A2048c": "our A-2048"}
 #: Lower window edges [K] for the scan of the CGOLS-recipe temperature window.
 LOWER_EDGES_K = np.geomspace(1.0e6, 4.0e6, 31)
+
+
+def _window_edge_k(energy_kev, kelvin_factor=1.5):
+    """Temperature [K] with kelvin_factor * k_B T = energy (the conversion of emission.CGOLS_XRAY_TEMPERATURE_*)."""
+    return float((energy_kev * u.keV / (kelvin_factor * const.k_B)).to(u.K).value)
+
+
+#: (name, lower edge [K], upper edge [K]) of the windows mode. The first is the default recipe window
+#: (CGOLS_XRAY_TEMPERATURE_MIN_K / MAX_K, validated against the cache); the second is CGOLS I as run.
+WINDOWS = (
+    ("1.5kT_0.3-2keV", _window_edge_k(0.3), _window_edge_k(2.0)),  # 2.32-15.47 MK, the paper's text
+    ("1.5kT_0.2-2keV", _window_edge_k(0.2), _window_edge_k(2.0)),  # 1.547-15.47 MK, CGOLS I as run
+    ("1.5kT_0.3keV-inf", _window_edge_k(0.3), np.inf),  # no upper edge
+    ("1.5kT_0.2keV-inf", _window_edge_k(0.2), np.inf),
+    ("kT_0.3-2keV", _window_edge_k(0.3, 1.0), _window_edge_k(2.0, 1.0)),  # 3.48-23.2 MK, k_B T reading
+)
+assert (WINDOWS[0][1], WINDOWS[0][2]) == (CGOLS_XRAY_TEMPERATURE_MIN_K, CGOLS_XRAY_TEMPERATURE_MAX_K)
+#: The lower edge of CGOLS I's window as run: (3/2) k_B T = 0.2 keV.
+CGOLS_RUN_TEMPERATURE_MIN_K = WINDOWS[1][1]
 
 CONVERSIONS = emission_conversions(ce.CODE_UNITS)
 #: sr -> arcmin^2, for the profiles in photons per arcmin^2.
@@ -250,6 +286,86 @@ def measure():
     print(f"wrote {path}")
 
 
+def make_window_projector(cell_size_code):
+    """Jitted block -> (window, x, z) maps of the CGOLS recipe, emission.emission_maps' xray_cgols_xz per window.
+
+    Same operations in the same order as cgols_xray_emissivity and the projection (float32 throughout), so the
+    default window reproduces the cache to rounding.
+    """
+    curve_in_unit = CIEParabolicParams(log10_lambda_cgs_to_code=-math.log10(XRAY_EMISSIVITY_UNIT))
+    scale = XRAY_EMISSIVITY_UNIT * cell_size_code * CONVERSIONS.centimeters_per_code_length / (4.0 * math.pi)
+
+    @jax.jit
+    def project(density, pressure):
+        number_density = density * CONVERSIONS.total_number_density_per_code_density
+        temperature = (pressure / density) * CONVERSIONS.kelvin_per_code_specific_energy
+        integrand = number_density * number_density * cooling_rate_cie_parabolic(temperature, curve_in_unit)
+        return jnp.stack([
+            line_of_sight_integral(jnp.where((temperature >= low) & (temperature <= high), integrand, 0.0), 1, scale)
+            for _name, low, high in WINDOWS
+        ])  # fmt: skip
+
+    return project
+
+
+def windows():
+    """Exact box L_X of the CGOLS recipe for every window of WINDOWS, cell by cell, one pass over the state."""
+    args = ce.ARGS
+    if (OWN.h5 is None) == (OWN.checkpoint is None):
+        raise SystemExit("give exactly one of --h5 / --checkpoint")
+    if OWN.h5:
+        grid, time_myr, blocks = cholla_blocks(os.path.expanduser(OWN.h5), OWN.slab)
+        source = f"cholla_hdf5:{os.path.abspath(os.path.expanduser(OWN.h5))}"
+    else:
+        grid, time_myr, blocks = checkpoint_blocks(os.path.expanduser(OWN.checkpoint), OWN.slab, args.threads)
+        source = f"checkpoint:{os.path.abspath(os.path.expanduser(OWN.checkpoint))}"
+    nx, ny, nz = grid
+    if nz != 2 * nx or nx != ny:
+        raise SystemExit(f"unexpected CGOLS grid {grid}")
+    cell_size_kpc = ce.BOX_SIZE_KPC[0] / nx
+    cell_size_code = float((cell_size_kpc * u.kpc).to(ce.CODE_UNITS.code_length).value)
+    cell_cm = float((cell_size_kpc * u.kpc).to(u.cm).value)  # as cgols_emission.summarise
+    num_slabs = -(-nx // OWN.slab)
+    if OWN.max_slabs is not None:
+        num_slabs = min(num_slabs, OWN.max_slabs)
+    print(f"{args.tag}: {source}, grid {grid}, t = {time_myr:.3f} Myr, {num_slabs} slabs", flush=True)
+
+    project = make_window_projector(cell_size_code)
+    totals = np.zeros(len(WINDOWS))
+    start = time.perf_counter()
+    for count, (_rows, density, pressure) in enumerate(blocks):
+        if count == num_slabs:
+            break
+        block_maps = np.asarray(project(jnp.asarray(density), jnp.asarray(pressure)), dtype=np.float64)
+        totals += block_maps.sum(axis=(1, 2))
+        print(f"  slab {count + 1}/{num_slabs} ({time.perf_counter() - start:.0f} s)", flush=True)
+    luminosity = 4.0 * math.pi * totals * cell_cm**2  # emission.luminosity_from_map
+    runtime = time.perf_counter() - start
+
+    complete = num_slabs == -(-nx // OWN.slab)
+    studies = os.path.join(ce.SCRIPT_DIR, "data", "studies")
+    reference_path = OWN.reference or os.path.join(studies, f"emission{args.tag}.npz")
+    reference, residual = np.nan, np.nan
+    if complete and os.path.exists(reference_path):
+        records, _, _ = ce.load_cache(reference_path)
+        reference = float(next(iter(records.values()))["L_xray_cgols_xz"])
+        residual = luminosity[0] / reference - 1.0
+    for (name, low, high), value in zip(WINDOWS, luminosity, strict=True):
+        print(f"  {name:18s} {low / 1e6:7.3f}-{high / 1e6:7.3f} MK: L_X = {value:.6e} erg/s")
+    print(f"  default window against {reference_path}: {reference:.6e} erg/s, relative residual {residual:.2e}")
+
+    suffix = "" if complete else f"_first{num_slabs}slabs"
+    path = os.path.join(studies, f"cholla_compare_windows{args.tag}{suffix}.npz")
+    np.savez(
+        path, window_names=np.array([name for name, _, _ in WINDOWS]),
+        window_low_k=np.array([low for _, low, _ in WINDOWS]), window_high_k=np.array([high for _, _, high in WINDOWS]),
+        L_xray_cgols=luminosity, L_reference_default=reference, reference_relative_residual=residual,
+        reference_path=reference_path, time_myr=time_myr, cell_size_kpc=cell_size_kpc, grid=np.array(grid),
+        slabs_read=num_slabs, complete=complete, source=source, runtime_s=runtime,
+    )  # fmt: skip
+    print(f"wrote {path} ({runtime:.0f} s)")
+
+
 # -------------------------------------------------------------
 # =============== ↓ Figure ↓ ==================================
 # -------------------------------------------------------------
@@ -260,6 +376,12 @@ def _load(tag):
     phase = dict(np.load(os.path.join(studies, f"cholla_compare{tag}.npz"), allow_pickle=False))
     records, _, _ = ce.load_cache(os.path.join(studies, f"emission{tag}{VARIANTS[1][2]}.npz"))
     return phase, next(iter(records.values()))
+
+
+def _load_windows(tag):
+    """The windows-mode result of a state (exact L_X per window), or None if it has not been measured."""
+    path = os.path.join(ce.SCRIPT_DIR, "data", "studies", f"cholla_compare_windows{tag}.npz")
+    return dict(np.load(path, allow_pickle=False)) if os.path.exists(path) else None
 
 
 def _height_means(phase, bin_kpc=0.25):
@@ -330,8 +452,13 @@ def plot():
         extent = (LOG_N_EDGES[0], LOG_N_EDGES[-1], LOG_T_EDGES[0], LOG_T_EDGES[-1])
         image = ax.imshow(np.log10(np.maximum(hist.T, 1e-8)), origin="lower", extent=extent, aspect="auto",
                           vmin=-6, vmax=-1, cmap="magma")  # fmt: skip
-        for limit in HOT_RANGE_K:
+        # the recipe window (0.3 keV text of the paper; the histograms use it) and the 0.2 keV edge CGOLS I ran with
+        for limit in (CGOLS_XRAY_TEMPERATURE_MIN_K, CGOLS_XRAY_TEMPERATURE_MAX_K):
             ax.axhline(np.log10(limit), color="w", lw=0.8, ls=":")
+        ax.axhline(np.log10(CGOLS_RUN_TEMPERATURE_MIN_K), color="0.75", lw=0.8, ls="--")
+        for limit, text in ((CGOLS_XRAY_TEMPERATURE_MIN_K, "0.3 keV"), (CGOLS_RUN_TEMPERATURE_MIN_K, "0.2 keV"),
+                            (CGOLS_XRAY_TEMPERATURE_MAX_K, "2 keV")):  # fmt: skip
+            ax.text(-4.95, np.log10(limit) + 0.03, text, color="w", fontsize=7, va="bottom")
         ax.set(xlim=(-5, 0), ylim=(5.5, 8.5), xlabel="log n [cm$^{-3}$]", ylabel="log T [K]",
                title=f"{labels[tag]}, L_X-weighted (CGOLS recipe)")  # fmt: skip
     fig.colorbar(image, ax=axes[2], label="log fraction of L_X per bin")
@@ -339,10 +466,26 @@ def plot():
     axes[3].legend(fontsize=7)
     axes[4].axhline(published, color="k", lw=1, alpha=0.6, label="CGOLS I, A-2048, 60 Myr")
     axes[4].axvline(CGOLS_XRAY_TEMPERATURE_MIN_K / 1e6, color="0.5", lw=0.8, ls="--", label="(3/2) kT = 0.3 keV")
+    axes[4].axvline(CGOLS_RUN_TEMPERATURE_MIN_K / 1e6, color="0.2", lw=0.8, ls="-.",
+                    label="(3/2) kT = 0.2 keV (CGOLS I as run)")  # fmt: skip
+    for tag, color in zip(states, ("C3", "C0"), strict=True):
+        exact = _load_windows(tag)
+        if exact is None:
+            continue
+        for upper, marker in ((CGOLS_XRAY_TEMPERATURE_MAX_K, "o"), (np.inf, "s")):
+            sel = (exact["window_high_k"] == upper) & np.isin(
+                exact["window_low_k"], (CGOLS_XRAY_TEMPERATURE_MIN_K, CGOLS_RUN_TEMPERATURE_MIN_K)
+            )
+            axes[4].plot(exact["window_low_k"][sel] / 1e6, exact["L_xray_cgols"][sel], ls="none", marker=marker,
+                         mfc="none" if np.isinf(upper) else color, mec=color, ms=6)  # fmt: skip
+        for name, value in zip(exact["window_names"], exact["L_xray_cgols"], strict=True):
+            print(f"{tag:10s} exact {name:18s}: L_X = {value:.4e} erg/s ({value / published:.3f} x published)")
+    axes[4].plot([], [], ls="none", marker="o", mfc="0.4", mec="0.4", label="cell by cell, upper edge 15.5 MK")
+    axes[4].plot([], [], ls="none", marker="s", mfc="none", mec="0.4", label="cell by cell, no upper edge")
     axes[4].set(xscale="log", yscale="log", xlabel="lower edge of the temperature window [MK]",
                 ylabel="box L_X, CGOLS recipe [erg s$^{-1}$]", title="L_X against the window's lower edge")  # fmt: skip
     axes[4].set_xticks([1, 1.5, 2, 3, 4], labels=["1", "1.5", "2", "3", "4"])
-    axes[4].legend(fontsize=7)
+    axes[4].legend(fontsize=7, loc="lower left")
     fig.tight_layout()
     out = OWN.figure or os.path.join(ce.SCRIPT_DIR, "figures", "cgols", "comparisons", "xray_cgols_vs_A.png")
     fig.savefig(out, dpi=150)
@@ -352,6 +495,8 @@ def plot():
 if __name__ == "__main__":
     if OWN.mode == "measure":
         measure()
+    elif OWN.mode == "windows":
+        windows()
     else:
         if OWN.against is None:
             raise SystemExit("plot needs --against <tag>")
