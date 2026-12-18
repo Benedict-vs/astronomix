@@ -239,6 +239,8 @@ Hard rule: a port run never uses an existing run tag. Tags are `_port<name>` (fr
 After L0-L3 pass and Benedict agrees: tag the old main, merge `port-upstream` into main with the library and
 upstream tests from the port and everything else (figures, cost data, analysis scripts) from main; update CLAUDE.md
 (tests are a pytest suite; new config layout). Running jobs finish on their code copies.
+A merge, never a rewrite of main's history: the tags `paper1-results-v*` are pinned by the paper repository and
+must stay reachable. Tell session ASGARD before the switch (its export scripts need a check against the new API).
 
 ## 7. Questions and answers (Benedict, 12-13)
 
