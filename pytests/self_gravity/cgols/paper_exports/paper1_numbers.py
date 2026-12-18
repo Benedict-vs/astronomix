@@ -468,7 +468,6 @@ def numbers():
     yield from numbers_v12()
     yield from numbers_v13()
     yield from numbers_v14_wide()
-    yield from numbers_v15_abundance()
 
 
 # --------------------------------------------------------------------------- numbers, v14 (asgard-papers #1)
@@ -501,65 +500,6 @@ def numbers_v14_wide():
                         f"that window).",
             runs=[run], data=path, script=CGOLS / "cgols_cholla_compare.py",
         )  # fmt: skip
-
-
-# --------------------------------------------------------------------------- numbers, v15 (asgard-papers #9, C-2048)
-def numbers_v15_abundance():
-    """The abundance keys of numbers_v12 with C-2048 in place of C-1024 (new keys; the v12 keys keep C-1024)."""
-    tags = ("A2048", "C2048", "C2048n1000")
-    photon = {t: emission(t, SX_SUFFIX) for t in tags}
-    if any(cache is None for cache, _ in photon.values()):
-        print("skipped the TwentyFortyEight abundance keys: no photon caches")
-        return
-    a09, lopez = "per_snapshot__profile_xray_atomdb_xz_north", "per_snapshot__profile_xray_atomdb_lopez_xz_north"
-    changes = {}
-    for tag, name in (("A2048", "A"), ("C2048", "C"), ("C2048n1000", "Cthousand")):
-        for z0, word in ((2.0, "two"), (5.0, "five")):
-            cache = photon[tag][0]
-            changes[(tag, f"SXratio{name}{word}Kpc" + ("TwentyFortyEight" if tag == "C2048n1000" else ""))] = (
-                sx_ratio_profile(cache, z0, lopez) / sx_ratio_profile(cache, z0, a09) - 1.0)
-    main = {k: v for k, v in changes.items() if k[0] != "C2048n1000"}
-    largest = max(main.values(), key=abs)
-    text = ", ".join(f"{k[1]} {100 * v:+.1f} %" for k, v in main.items())
-    thousand = ", ".join(f"{k[1]} {100 * v:+.1f} %" for k, v in changes.items() if k[0] == "C2048n1000")
-    yield "SXratioAbundanceChangeTwentyFortyEight", dict(
-        value=100.0 * abs(largest), unit="percent", status="provisional", convergence=None,
-        description="As SXratioAbundanceChange, with C-2048 (N = 16) in place of C-1024: largest relative change of "
-                    "the four SXratio keys (A-2048 and C-2048, 2 and 5 kpc) when the Lopez et al. (2020) M82 wind "
-                    "abundances replace solar A09 (Z = 1), same 0.3-1.0 keV absorbed photon profiles and 50-70 Myr "
-                    f"geometric means: {text} (all fainter). C-2048 with N = 1000: {thousand}.",
-        runs=["A-2048", "C-2048", "C-2048 (N = 1000)"], data=[photon[t][1] for t in tags],
-    )  # fmt: skip
-    heights = {}
-    for tag, key in (("A2048", "ScaleHeightA"), ("C2048", "ScaleHeightC"),
-                     ("C2048n1000", "ScaleHeightCthousandTwentyFortyEight")):  # fmt: skip
-        cache = photon[tag][0]
-        heights[key] = (scale_height_profile(cache, a09), scale_height_profile(cache, lopez))
-    main_h = {k: h for k, h in heights.items() if "thousand" not in k}
-    largest_h = max((h[1] / h[0] - 1.0 for h in main_h.values()), key=abs)
-    fmt = lambda k, h: f"{k} {h[0]:.3f} -> {h[1]:.3f} kpc ({100 * (h[1] / h[0] - 1):+.1f} %)"
-    yield "ScaleHeightAbundanceChangeTwentyFortyEight", dict(
-        value=100.0 * abs(largest_h), unit="percent", status="provisional", convergence=None,
-        description="As ScaleHeightAbundanceChange, with C-2048 (N = 16) in place of C-1024: largest relative change "
-                    "of ScaleHeightA (A-2048) and ScaleHeightC (C-2048) when the Lopez et al. (2020) abundances "
-                    "replace A09, same fit (log S_X over 0.5-5 kpc, 60 Myr): "
-                    + ", ".join(fmt(k, h) for k, h in main_h.items())
-                    + ". C-2048 with N = 1000: " + fmt("ScaleHeightCthousandTwentyFortyEight",
-                                                         heights["ScaleHeightCthousandTwentyFortyEight"]) + ".",
-        runs=["A-2048", "C-2048", "C-2048 (N = 1000)"], data=[photon[t][1] for t in tags],
-    )  # fmt: skip
-    log_t, tables = photon_emissivity_tables()
-    total, metals = tables["A09"]
-    share, quantiles, frames = halo_metal_share("C2048", log_t, total, metals)
-    yield "SXmetalShareHaloCTwentyFortyEight", dict(
-        value=100.0 * share, unit="percent", status="provisional", convergence=None,
-        description="As SXmetalShareHalo (which is A-2048), for C-2048 (N = 16): share of the 0.3-1.0 keV absorbed "
-                    "photon emission (AtomDB, N_H = 4e20 cm^-2, A09, Z = 1) of the halo gas that comes from metals, "
-                    "mid-plane slices of the frames, |z| > 1 kpc, weighted by n^2 epsilon(T), 50-70 Myr "
-                    f"({frames} frames). Emission-weighted log T {quantiles[1]:.2f} (10-90 %: {quantiles[0]:.2f}-"
-                    f"{quantiles[2]:.2f}).",
-        runs=["C-2048"], data=frames_dir("C2048"),
-    )  # fmt: skip
 
 
 # --------------------------------------------------------------------------- numbers, v5 (asgard-papers #9, #3)
@@ -1695,60 +1635,74 @@ def halo_metal_share(tag, log_t, total, metals):
 
 
 def numbers_v12():
-    """Yield (key, kwargs for export_number) for the abundance dependence of the X-ray comparison (#9)."""
-    photon = {t: emission(t, SX_SUFFIX) for t in ("A2048", "C1024")}
+    """Yield (key, kwargs for export_number) for the abundance dependence of the X-ray comparison (#9).
+
+    Since v15 (asgard-papers #2, 18 Dec) the C keys are C-2048 (N = 16); the C-1024 changes stay in the
+    descriptions. The C-2048 means use the same snapshots as SXratioCtwoKpc / SXratioCfiveKpc (8 in 50-70 Myr).
+    """
+    tags = ("A2048", "C2048", "C1024")
+    photon = {t: emission(t, SX_SUFFIX) for t in tags}
     if any(cache is None for cache, _ in photon.values()):
         print("skipped SXratioAbundanceChange/ScaleHeightAbundanceChange/SXmetalShareHalo: no photon caches")
         return
     a09, lopez = "per_snapshot__profile_xray_atomdb_xz_north", "per_snapshot__profile_xray_atomdb_lopez_xz_north"
-    changes = {}
-    for tag, key_suffix in (("A2048", "A"), ("C1024", "C")):
+    keys = {"A2048": ("A", ""), "C2048": ("C", ""), "C1024": ("C", "TenTwentyFour")}
+    changes, counts = {}, {}
+    for tag, (model, suffix) in keys.items():
+        cache = photon[tag][0]
+        counts[tag] = int(window(cache["per_snapshot__time_myr"], SX_WINDOW).sum())
         for z0, word in ((2.0, "two"), (5.0, "five")):
-            cache = photon[tag][0]
-            changes[f"SXratio{key_suffix}{word}Kpc" + ("TenTwentyFour" if key_suffix == "C" else "")] = sx_ratio_profile(cache, z0, lopez) / sx_ratio_profile(
+            changes[f"SXratio{model}{word}Kpc{suffix}"] = sx_ratio_profile(cache, z0, lopez) / sx_ratio_profile(
                 cache, z0, a09) - 1.0
-    largest = max(changes.values(), key=abs)
-    sources = [photon[t][1] for t in photon]
-    text = ", ".join(f"{k} {100 * v:+.1f} %" for k, v in changes.items())
+    main = {k: v for k, v in changes.items() if not k.endswith("TenTwentyFour")}
+    largest = max(main.values(), key=abs)
+    text = ", ".join(f"{k} {100 * v:+.1f} %" for k, v in main.items())
+    old = ", ".join(f"{k} {100 * v:+.1f} %" for k, v in changes.items() if k.endswith("TenTwentyFour"))
+    sources = [photon[t][1] for t in tags]
     yield "SXratioAbundanceChange", dict(
         value=100.0 * abs(largest), unit="percent", status="provisional", convergence=None,
-        description="Largest relative change of the four SXratio keys (A-2048 and C-1024, 2 and 5 kpc) when the "
+        description="Largest relative change of the four SXratio keys (A-2048 and C-2048, 2 and 5 kpc) when the "
                     "Lopez et al. (2020) M82 wind abundances replace solar A09 (Z = 1), the same 0.3-1.0 keV absorbed "
-                    f"photon profiles and 50-70 Myr geometric means: {text} (all fainter).",
-        runs=["A-2048", "C-1024"], data=sources,
+                    f"photon profiles and 50-70 Myr geometric means ({counts['A2048']} snapshots for A-2048, "
+                    f"{counts['C2048']} for C-2048, as in the SXratio keys): {text} (all fainter). C-1024 "
+                    f"({counts['C1024']} snapshots): {old}.",
+        runs=["A-2048", "C-2048", "C-1024"], data=sources,
     )  # fmt: skip
     heights = {}
-    for tag, key in (("A2048", "ScaleHeightA"), ("C1024", "ScaleHeightCTenTwentyFour")):
+    for tag, key in (("A2048", "ScaleHeightA"), ("C2048", "ScaleHeightC"), ("C1024", "ScaleHeightCTenTwentyFour")):
         cache = photon[tag][0]
         heights[key] = (scale_height_profile(cache, a09), scale_height_profile(cache, lopez))
-    largest_h = max((h[1] / h[0] - 1.0 for h in heights.values()), key=abs)
+    main_h = {k: h for k, h in heights.items() if not k.endswith("TenTwentyFour")}
+    largest_h = max((h[1] / h[0] - 1.0 for h in main_h.values()), key=abs)
+    fmt = lambda k, h: f"{k} {h[0]:.3f} -> {h[1]:.3f} kpc ({100 * (h[1] / h[0] - 1):+.1f} %)"
     yield "ScaleHeightAbundanceChange", dict(
         value=100.0 * abs(largest_h), unit="percent", status="provisional", convergence=None,
-        description="Largest relative change of ScaleHeightA (A-2048) and ScaleHeightCTenTwentyFour (C-1024) when the "
+        description="Largest relative change of ScaleHeightA (A-2048) and ScaleHeightC (C-2048) when the "
                     "Lopez et al. (2020) abundances replace A09, same fit (log S_X over 0.5-5 kpc, 60 Myr): "
-                    + ", ".join(f"{k} {h[0]:.3f} -> {h[1]:.3f} kpc ({100 * (h[1] / h[0] - 1):+.1f} %)"
-                                for k, h in heights.items()) + ".",
-        runs=["A-2048", "C-1024"], data=sources,
+                    + ", ".join(fmt(k, h) for k, h in main_h.items()) + ". C-1024: "
+                    + fmt("ScaleHeightCTenTwentyFour", heights["ScaleHeightCTenTwentyFour"]) + ".",
+        runs=["A-2048", "C-2048", "C-1024"], data=sources,
     )  # fmt: skip
     log_t, tables = photon_emissivity_tables()
     total, metals = tables["A09"]
-    shares = {t: halo_metal_share(t, log_t, total, metals) for t in ("A2048", "C1024")}
+    shares = {t: halo_metal_share(t, log_t, total, metals) for t in tags}
     share_text = "; ".join(
         f"{name}: " + ", ".join(f"log T {t:g} {np.interp(t, log_t, m / tot):.2f}" for t in METAL_SHARE_TEMPERATURES)
         for name, (tot, m) in tables.items())
-    a, c = shares["A2048"], shares["C1024"]
+    a = shares["A2048"]
+    other = lambda name, c: (f"{name}: {100 * c[0]:.0f} %, log T {c[1][1]:.2f} ({c[1][0]:.2f}-{c[1][2]:.2f}; "
+                             f"{c[2]} frames)")  # fmt: skip
     yield "SXmetalShareHalo", dict(
         value=100.0 * a[0], unit="percent", status="provisional", convergence=None,
         description="Share of the 0.3-1.0 keV absorbed photon emission (AtomDB, N_H = 4e20 cm^-2, A09, Z = 1) of the "
                     "halo gas that comes from metals: mid-plane slices of the frames, |z| > 1 kpc, weighted by "
                     f"n^2 epsilon(T), 50-70 Myr ({a[2]} frames), A-2048. The emission-weighted log T is "
-                    f"{a[1][1]:.2f} (10-90 %: {a[1][0]:.2f}-{a[1][2]:.2f}). C-1024: {100 * c[0]:.0f} %, log T "
-                    f"{c[1][1]:.2f} ({c[1][0]:.2f}-{c[1][2]:.2f}). In this band H and He give only continuum, so the "
+                    f"{a[1][1]:.2f} (10-90 %: {a[1][0]:.2f}-{a[1][2]:.2f}). {other('C-2048', shares['C2048'])}; "
+                    f"{other('C-1024', shares['C1024'])}. In this band H and He give only continuum, so the "
                     "metal part is the line-dominated part (it also holds the metals' small continuum), and S_X "
                     f"scales about as (1 - f) + f Z. Metal share of the emissivity by temperature: {share_text}.",
-        runs=["A-2048", "C-1024"], data=[frames_dir("A2048"), frames_dir("C1024")],
+        runs=["A-2048", "C-2048", "C-1024"], data=[frames_dir(t) for t in tags],
     )  # fmt: skip
-
 
 # --------------------------------------------------------------------------- numbers, v13 (asgard-papers #2, C-2048)
 C_LADDER = ("C256", "C512", "C1024", "C2048")
