@@ -23,6 +23,7 @@ Env knobs (besides the cgols ones, e.g. CGOLS_DIM, CGOLS_X64, CGOLS_IC_TAG):
     CGOLS_SENS_AVG_MYR  averaging window W [Myr] (default 1)
     CGOLS_SENS_AVG_N    number of samples K in the window (default 8)
     CGOLS_SENS_WENO_Z   1 = WENO-Z, the production scheme (default); 0 = Jiang-Shu as in cgols_sensitivity.py
+    CGOLS_SENS_NO_FOFC  1 = FV without the first-order flux correction (asgard-papers #16 test; tag _nofofc)
     CGOLS_SENS_FD_EPS   comma-separated steps of the fd mode (default 0.01,0.002,0.001)
     CGOLS_SENS_FROZEN   1 = weno_ad_frozen_weights: the tangent of the linear scheme each step used (default 0)
     CGOLS_SOLVER        fd (default) or fv, as for cgols.py; the fv runs ignore the WENO knobs
@@ -69,6 +70,7 @@ AVG_MYR = float(os.environ.get("CGOLS_SENS_AVG_MYR", "1"))
 AVG_N = int(os.environ.get("CGOLS_SENS_AVG_N", "8"))
 WENO_Z = os.environ.get("CGOLS_SENS_WENO_Z", "1") == "1"
 MODE = os.environ.get("CGOLS_SENS_MODE", "jvp")
+NO_FOFC = os.environ.get("CGOLS_SENS_NO_FOFC", "0") == "1"
 FD_EPS = tuple(float(e) for e in os.environ.get("CGOLS_SENS_FD_EPS", "0.01,0.002,0.001").split(","))
 FROZEN = os.environ.get("CGOLS_SENS_FROZEN", "0") == "1"
 GROWTH_DIR = os.environ.get("CGOLS_SENS_GROWTH_DIR", "E")
@@ -76,6 +78,7 @@ WIND_ONSET_MYR = 5.0
 RES = int(os.environ["CGOLS_DIM"])
 SCHEME = ("_wenoz" if WENO_Z else "_wenojs") if SOLVER == "fd" else "_fv"
 TAG = (f"_d{RES}_t{T_END_MYR:g}myr_w{AVG_MYR:g}n{AVG_N}" + SCHEME + ("_frozen" if FROZEN else "")
+       + ("_nofofc" if NO_FOFC else "")
        + ("_x64" if os.environ.get("CGOLS_X64", "0") == "1" else ""))  # fmt: skip
 XRAY_BAND, XRAY_NH_CM2, XRAY_METALLICITY = "0.3-1", 4e20, 1.0  # as cgols_sensitivity.py
 
@@ -93,7 +96,9 @@ def build():
     config = config._replace(
         donate_state=False, progress_bar=False, monitor_diagnostics=False, activate_snapshot_callback=False,
         memory_analysis=False, snapshot_storage_mode=ON_DEVICE, weno_z=WENO_Z, weno_ad_frozen_weights=FROZEN,
-    )  # fmt: skip
+    )
+    if NO_FOFC:
+        config = config._replace(first_order_flux_correction=False)  # fmt: skip
     myr = (1 * u.Myr).to(code_units.code_time).value
     times = [T_END_MYR - AVG_MYR + k * AVG_MYR / AVG_N for k in range(AVG_N + 1)]  # times[0] = window start
     ny = config.num_cells.y
