@@ -261,6 +261,25 @@ upstream tests from the port and everything else (figures, cost data, analysis s
 A merge, never a rewrite of main's history: the tags `paper1-results-v*` are pinned by the paper repository and
 must stay reachable. Tell session ASGARD before the switch (its export scripts need a check against the new API).
 
+Merge procedure (from the G2 review, trial merge of origin/main 16ee5301 and the port: 61 conflicts). A plain merge
+does not implement the rule above by itself:
+- Library: after the merge, check out the port's `astronomix/` wholesale and require `git diff <port head> --
+  astronomix` to be empty. A plain merge would keep main-only library files (`_finite_volume/_sharding.py`, the old
+  chemistry modules, main's `setup_helpers/__init__.py`).
+- Conflicting tests (3 add/add), `cgols.py` and the G2-adapted scripts: the port's version.
+- Remove with `git rm` in the merge commit: `pytests/cooling/cie_cooling.py` and
+  `pytests/hydrodynamics/diagnostics_interval.py` (fork-added standalone scripts, replaced by pytest files on the
+  port; the first imports `RK4_LSRK`). The other 34 superseded scripts are deleted by the merge itself.
+- `.gitignore`: the port's file (it holds main's cgols block); decide on main's global `*.npy` line
+  (`cgols_render.py` writes `*_hdr.npy` into the tracked figures folder).
+- `README.md` auto-merges to upstream's text plus the fork's chemistry section, which describes FV chemistry the
+  port lacks: read and correct it. `CLAUDE.md`: apply `port/CLAUDE_MD_CHANGES.md`.
+- 398 upstream example/test figures that main still tracks are deleted by the merge (nothing of ours references
+  them). The 924 cgols figures and the cost data stay.
+- Untracked scripts in the main checkout that use the registry or `load_loop_checkpoint` (`cgols_mock_ifu.py`,
+  `cgols_setup_render.py`, `cgols_setup_rotate.py`) need the same API check if they are committed before the switch.
+- Re-run the trial merge against the then-current origin/main first: main may have moved.
+
 ## 7. Questions and answers (Benedict, 12-13)
 
 - Push `port-upstream` to origin: not answered; nothing is pushed.
