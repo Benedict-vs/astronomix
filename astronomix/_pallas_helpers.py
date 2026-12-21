@@ -1088,6 +1088,7 @@ def _pallas_call_sharded(
     output_halo=None,
     local_output: bool = False,
     separate_halos: bool = False,
+    pass_shard_layout: bool = False,  # fork: F15
 ):
     """
     Optionally wrap a Pallas kernel build-and-call in ``shard_map``.
@@ -1149,15 +1150,26 @@ def _pallas_call_sharded(
             shard, and the cells received from the neighbours along each split
             axis come as separate arrays (``_shard_halos``), from the unpadded
             shards, so a kernel may read along one split axis at a time only.
+        pass_shard_layout:
+            (fork) With ``local_output``: also call ``kernel_build_fn`` with
+            the keyword ``shard_layout``, which tells a kernel on a
+            non-periodic (ghost-cell) array where the cells it writes lie in
+            the global array: per spatial axis ``None`` (not split) or
+            ``(origin, global_extent)``, with ``origin`` the traced global
+            index of the shard's first cell and ``global_extent`` the static
+            global extent. Without a split axis the build gets
+            ``shard_layout=None``. Needs one mesh axis per split array axis.
 
     Returns:
         Either ``kernel_build_fn(*state_inputs, *other_args)`` directly
         (single-device path) or the equivalent ``shard_map``-wrapped
         result with the halo stripped from each state-shape output.
     """
+    # fork: F15, the layout keyword of a build that locates its shard in the global array.
+    layout_keywords = {"shard_layout": None} if pass_shard_layout else {}
     mesh = _current_pallas_mesh()
     if mesh is None or mesh.size <= 1:
-        return kernel_build_fn(*state_inputs, *other_args)
+        return kernel_build_fn(*state_inputs, *other_args, **layout_keywords)  # fork: F15
 
     first_state_input = state_inputs[0]
     ndim = first_state_input.ndim - 1
@@ -1165,7 +1177,12 @@ def _pallas_call_sharded(
 
     sharded_axes = _spatial_sharded_axes(mesh, pspec, ndim)
     if not sharded_axes:
-        return kernel_build_fn(*state_inputs, *other_args)
+        return kernel_build_fn(*state_inputs, *other_args, **layout_keywords)  # fork: F15
+    # fork: F15, a shard's origin is defined for the written cells of one mesh axis per array axis only.
+    if pass_shard_layout and (
+        not local_output or len({axis for axis, _, _ in sharded_axes}) != len(sharded_axes)
+    ):
+        raise NotImplementedError("pass_shard_layout needs local_output and one mesh axis per split array axis.")
 
     # The pairwise exchange needs an even device count along every split axis
     # and string axis names; the shard_map then runs on the same devices under
@@ -1214,6 +1231,16 @@ def _pallas_call_sharded(
         replicated_args = all_args[len(state_inputs):]
         shard_shape = tuple(int(extent) for extent in state_arrays[0].shape[1:])
         halos = [[None] * ndim for _ in state_arrays]
+
+        # fork: F15, where the shard's first cell lies in the global array, from its position along each split axis.
+        body_keywords = {}
+        if pass_shard_layout:
+            shard_layout = [None] * ndim
+            for array_axis, mesh_axis_name, num_devices in sharded_axes:
+                extent = shard_shape[array_axis - 1]
+                origin = jax.lax.axis_index(mesh_axis_name) * extent
+                shard_layout[array_axis - 1] = (origin.astype(jnp.int32), extent * int(num_devices))
+            body_keywords["shard_layout"] = tuple(shard_layout)
 
         # Cells appended to the split axes so that the kernel blocks tile the
         # shard (``_shard_alignment``); none where they already do. With
@@ -1266,7 +1293,7 @@ def _pallas_call_sharded(
         # this, a kernel that calls ``_pallas_call_sharded`` from its body
         # would wrap itself forever.
         with pallas_mesh_context(None), _shard_context(shard):
-            out = kernel_build_fn(*state_arrays, *replicated_args)
+            out = kernel_build_fn(*state_arrays, *replicated_args, **body_keywords)  # fork: F15
 
         def strip_halo(output, kept_halo):
             """Remove all but ``kept_halo`` of the padding (and the aligning cells) from one output."""

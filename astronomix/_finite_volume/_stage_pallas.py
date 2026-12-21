@@ -32,6 +32,14 @@ barotropic gas (isothermal, polytropic) takes the parameters of its law as
 three more scalar inputs, from which the kernel builds the same
 ``BarotropicLaw`` as the native stage.
 
+(fork: F15) On a device mesh with ghost cells every shard runs the kernel on
+its cells, its inputs padded by the halo of its neighbours: along a split axis
+the kernel updates every cell of the shard, locates it in the global array from
+the shard's origin (``_pallas_call_sharded(pass_shard_layout=True)``), passes
+the global ghost cells through with their stage values and never flags them in
+the failure codes, as on one device; along an axis that is not split it updates
+the interior, as on one device.
+
 A derivative of the stage takes the tangent of the native stage
 (``_native_stage_from_primitive_base``), except the reverse mode with
 ``BackendConfig.pallas_adjoint``: there the stage is a ``jax.custom_vjp`` whose
@@ -39,6 +47,9 @@ reverse rule is the adjoint kernels of ``_stage_adjoint_pallas.py``
 (``_fv_stage_adjoint_kernels_selected``). The pieces of the kernel body that
 those kernels share are the kernel building blocks below.
 """
+
+# general
+import warnings  # fork: F15
 
 # jax
 import jax
@@ -88,8 +99,11 @@ from astronomix._pallas_helpers import (
     _mesh_split_axes,
     _pallas_call_sharded,
     _pallas_compiler_params,
+    _resolve_state_pspec,  # fork: F15
+    _shard_alignment,  # fork: F15
     _shard_cells,
     _shifted_index,
+    _spatial_sharded_axes,  # fork: F15
     _tiling_grid,
     KERNEL_PARAMETER_FIELDS,
     diffable_pallas_call_n,
@@ -147,17 +161,69 @@ def _fv_stage_pallas_supported(state, config: SimulationConfig) -> bool:
         return False
     if config.boundary_handling not in (GHOST_CELLS, PERIODIC_ROLL):
         return False
-    if config.boundary_handling == GHOST_CELLS:
-        # The halo exchange of the multi-device wrapper is periodic, which only
-        # matches the periodic-roll layout.
-        mesh = _current_pallas_mesh()
-        if mesh is not None and mesh.size > 1:
-            return False
+    # fork: F15, with ghost cells on a device mesh the kernel locates its shard in the global array
+    # (``_ghost_cell_shards_supported``); upstream refused the mesh, as its halo exchange is periodic.
+    mesh = _current_pallas_mesh()
+    ghost_cells_on_mesh = config.boundary_handling == GHOST_CELLS and mesh is not None and mesh.size > 1
     block_shape = _fv_stage_block_shape(state, config)
     for extent, block in zip(_interior_spatial_shape(state, config), block_shape[:ndim], strict=True):
         if extent % block != 0:
             return False
+    if ghost_cells_on_mesh:  # fork: F15
+        return _ghost_cell_shards_supported(state, config)
     return _shards_tiled_by_block(state, config)
+
+
+# fork: F15
+def _ghost_cell_shards_supported(state, config: SimulationConfig) -> bool:
+    """
+    Whether the kernel runs on the shards of a state with ghost cells on the
+    active device mesh: the mesh splits at least one spatial axis, with one
+    mesh axis per array axis (the shard's origin is its position along that
+    mesh axis); every split axis, ghost cells included, divides into its shards
+    (``shard_map``); and the kernel's block tiles the cells it updates on a
+    shard: along split axes the whole shard, extended by the wrapper where the
+    block does not tile it (``_shard_alignment``), along the others the
+    interior. Otherwise the stages run natively, with a warning where the
+    split is the reason.
+
+    Args:
+        state: The ghost-padded primitive state.
+        config: The simulation configuration.
+
+    Returns:
+        True if the kernel can run on the shards.
+    """
+    mesh = _current_pallas_mesh()
+    ndim = int(config.dimensionality)
+    sharded_axes = _spatial_sharded_axes(mesh, _resolve_state_pspec(state, mesh), ndim)
+    split_axes = [array_axis - 1 for array_axis, _, _ in sharded_axes]
+    if not split_axes or len(set(split_axes)) != len(split_axes):
+        return False
+    shard_extents = [int(extent) for extent in state.shape[1:]]
+    for axis, (_, _, num_devices) in zip(split_axes, sharded_axes):
+        if shard_extents[axis] % num_devices != 0:
+            warnings.warn(
+                f"Finite-volume Pallas stage: the ghost-padded extent {shard_extents[axis]} of spatial axis {axis} "
+                f"does not split into {num_devices} shards; the stages run on the native backend.",
+                stacklevel=2,
+            )
+            return False
+        shard_extents[axis] //= num_devices
+    alignment = _shard_alignment(tuple(shard_extents), _fv_stage_block_shape(state, config)[:ndim], set(split_axes))
+    updated_extents = tuple(
+        extent + cells if axis in split_axes else extent - 2 * config.num_ghost_cells
+        for axis, (extent, cells) in enumerate(zip(shard_extents, alignment))
+    )
+    block_shape = _as_3tuple_block_shape(config.backend_config.pallas_block_shape, ndim, spatial_shape=updated_extents)
+    if all(extent % block == 0 for extent, block in zip(updated_extents, block_shape[:ndim])):
+        return True
+    warnings.warn(
+        f"Finite-volume Pallas stage: the block {block_shape[:ndim]} does not tile the cells {updated_extents} the "
+        "kernel updates on a shard; the stages run on the native backend.",
+        stacklevel=2,
+    )
+    return False
 
 
 def _shards_tiled_by_block(state, config: SimulationConfig) -> bool:
@@ -208,17 +274,19 @@ def _shards_tiled_by_block(state, config: SimulationConfig) -> bool:
 # They are called inside a kernel body, on register tiles.
 
 
-def _block_cell_indices(block_extents, ndim: int, cell_offset: int):
+def _block_cell_indices(block_extents, ndim: int, cell_offset):
     """
     The indices of the cells of the running program along every axis, each
-    broadcastable to the block (``cell_offset``: the first updated cell).
+    broadcastable to the block (``cell_offset``: the first updated cell, or
+    (fork: F15) a tuple of it per axis).
     """
+    cell_offsets = cell_offset if isinstance(cell_offset, tuple) else (cell_offset,) * ndim  # fork: F15
     cell_indices = []
     for axis in range(ndim):
         shape = [1] * ndim
         shape[axis] = block_extents[axis]
         local = jnp.arange(block_extents[axis]).reshape(shape)
-        cell_indices.append(cell_offset + pl.program_id(axis) * block_extents[axis] + local)
+        cell_indices.append(cell_offsets[axis] + pl.program_id(axis) * block_extents[axis] + local)
     return cell_indices
 
 
@@ -458,12 +526,17 @@ def _fv_stage_pallas_local(
     report_failures: bool,
     config: SimulationConfig,
     registered_variables: RegisteredVariables,
+    shard_layout=None,  # fork: F15
 ):
     """
     Build and run the fused stage kernel on one (possibly halo-padded) shard.
 
     Every shape-dependent quantity is read from ``stage_primitive_state`` so the
     same build serves the global array and halo-padded local shards.
+    (fork: F15) With ghost cells on a device mesh (``shard_layout``) the kernel
+    updates every cell of the shard along a split axis and the interior along
+    the others; it passes the global ghost cells through with their stage
+    values and reports them as positive.
 
     Args:
         stage_primitive_state: The primitive state the fluxes are computed from.
@@ -486,6 +559,9 @@ def _fv_stage_pallas_local(
             cell's update (for the first-order flux correction).
         config: The simulation configuration.
         registered_variables: The registered variables.
+        shard_layout: (fork: F15) ``None``, or per spatial axis ``None`` (not
+            split) or ``(origin, global_extent)`` of the shard's cells (see
+            ``_pallas_call_sharded``).
 
     Returns:
         The primitive state after the stage (ghost cells not updated), and with
@@ -509,6 +585,14 @@ def _fv_stage_pallas_local(
     else:
         interior_extents = _shard_cells(spatial_shape)[1]
     output_extents = spatial_shape if ghost_cells else interior_extents
+    # fork: F15, with ghost cells on a device mesh: along a split axis the kernel writes the shard's cells (all of
+    # them, global ghost cells included, from the first), along the others the whole extent (its interior updated).
+    split_axes = ()
+    if shard_layout is not None:
+        split_axes = tuple(axis for axis in range(ndim) if shard_layout[axis] is not None)
+        output_extents = _shard_cells(spatial_shape)[1]
+        cell_offset = tuple(0 if axis in split_axes else cell_offset for axis in range(ndim))
+        interior_extents = tuple(output_extents[axis] - 2 * cell_offset[axis] for axis in range(ndim))
     block_extents = _as_3tuple_block_shape(
         config.backend_config.pallas_block_shape, ndim, spatial_shape=interior_extents
     )
@@ -542,7 +626,7 @@ def _fv_stage_pallas_local(
             # multiple of the block, so the kernel stores with explicit indices
             # into the whole array; the ghost cells are filled afterwards.
             return pl.BlockSpec(
-                (leading_extent,) + spatial_shape,
+                (leading_extent,) + output_extents,  # fork: F15 (the shard's cells on a mesh)
                 lambda *program_ids: (0,) * (ndim + 1),
             )
         return pl.BlockSpec(
@@ -580,6 +664,7 @@ def _fv_stage_pallas_local(
         density_floor_ref = refs.pop(0)
         pressure_floor_ref = refs.pop(0)
         law_parameter_refs = [refs.pop(0) for _ in law_parameters]
+        origin_refs = [refs.pop(0) for _ in split_axes]  # fork: F15
         output_ref = refs.pop(0)
         codes_ref = refs.pop(0) if report_failures else None
 
@@ -598,6 +683,15 @@ def _fv_stage_pallas_local(
 
         cell_indices = _block_cell_indices(block_extents, ndim, cell_offset)
         load = _stencil_reader(cell_indices, output_extents, periodic=not ghost_cells)
+
+        # fork: F15, whether the program's cells are interior cells of the global array (on a device mesh, where a
+        # split axis carries global ghost cells).
+        is_global_interior = None
+        for axis, origin_ref in zip(split_axes, origin_refs):
+            global_index = origin_ref[()] + cell_indices[axis]
+            last_interior_index = shard_layout[axis][1] - config.num_ghost_cells - 1
+            is_inside = (global_index >= config.num_ghost_cells) & (global_index <= last_interior_index)
+            is_global_interior = is_inside if is_global_interior is None else is_global_interior & is_inside
 
         def store(ref, variable_index, value):
             """Write ``value`` of ``variable_index`` to the block's cells."""
@@ -657,6 +751,8 @@ def _fv_stage_pallas_local(
 
         if report_failures:
             codes = _positivity_failure_code(conserved, config, registered_variables)
+            if is_global_interior is not None:  # fork: F15, global ghost cells are never flagged, as on one device
+                codes = jnp.where(is_global_interior, codes, jnp.zeros_like(codes))
             store(codes_ref, 0, codes.astype(dtype))
 
         if mhd:
@@ -710,7 +806,12 @@ def _fv_stage_pallas_local(
         # --------------- ↓ Output ↓ ----------------
 
         for variable in range(num_vars):
-            store(output_ref, variable, primitive[variable])
+            value = primitive[variable]
+            if is_global_interior is not None:
+                # fork: F15, global ghost cells keep their stage values; the boundary handler fills them after the
+                # stage.
+                value = jnp.where(is_global_interior, value, stencil_per_axis[0][0][variable])
+            store(output_ref, variable, value)
 
         # --------------- ↑ Output ↑ ----------------
 
@@ -733,7 +834,7 @@ def _fv_stage_pallas_local(
     if report_failures and ghost_cells:
         # Zero-initialise the codes so that the ghost cells, which the kernel
         # never writes, read as POSITIVE.
-        state_arguments.append(jnp.zeros((1,) + spatial_shape, dtype=dtype))
+        state_arguments.append(jnp.zeros((1,) + output_extents, dtype=dtype))  # fork: F15 (the shard's cells)
         in_specs.append(whole_array_spec(state_arguments[-1]))
 
     scalar_arguments = [
@@ -748,6 +849,7 @@ def _fv_stage_pallas_local(
         )
         + tuple(law_parameters)
     ]
+    scalar_arguments += [shard_layout[axis][0] for axis in split_axes]  # fork: F15, the shards' origins
     in_specs += [scalar_spec] * len(scalar_arguments)
 
     out_shape = [jax.ShapeDtypeStruct((num_vars,) + output_extents, dtype)]
@@ -887,7 +989,7 @@ def _fv_stage_pallas_once(
                 simulation_params.polytropic_exponent,
             )
 
-        def local_build(*local_states):
+        def local_build(*local_states, shard_layout=None):  # fork: F15
             """The kernel on one halo-padded shard."""
             local_states = list(local_states)
             local_stage = local_states.pop(0)
@@ -908,6 +1010,7 @@ def _fv_stage_pallas_once(
                 report_failures=report_failures,
                 config=config,
                 registered_variables=registered_variables,
+                shard_layout=shard_layout,  # fork: F15
             )
 
         # The kernel reads the base state U^n only in the cell it updates, so
@@ -927,6 +1030,8 @@ def _fv_stage_pallas_once(
             num_state_outputs=2 if report_failures else 1,
             input_halos=tuple(input_halos),
             local_output=True,
+            # fork: F15, with ghost cells the kernel locates its shard in the global array.
+            pass_shard_layout=config.boundary_handling == GHOST_CELLS,
         )
 
     def native_branch(
@@ -1133,6 +1238,9 @@ def _fv_stage_adjoint_kernels_selected(
         and config.backend_config.pallas_adjoint
         and _fv_stage_pallas_supported(state, config)
         and _fv_stage_adjoint_supported(state, config, registered_variables)
+        # fork: F15, the adjoint kernels hold no shard layout: with ghost cells on a device mesh the reverse mode
+        # takes the tangent of the native stage, as before.
+        and not (config.boundary_handling == GHOST_CELLS and _mesh_split_axes(state))
     )
 
 
