@@ -2,7 +2,7 @@
 Run cgols.py with a probe that reports which VL2 stage path was traced.
 
 The VL2 Pallas stage falls back to the native path silently when
-_vl2_pallas_supported() rejects the config (e.g. GHOST_CELLS on a mesh before
+_fv_stage_pallas_supported() rejects the config (e.g. GHOST_CELLS on a mesh before
 the sharded fix), which only shows up as ~2x memory. This prints the trace-time
 counts at exit; a sharded run on the Pallas path has pallas_local_builds_on_shard > 0.
 
@@ -20,15 +20,18 @@ import importlib.util
 import runpy
 import sys
 
-TARGET = "astronomix._finite_volume._state_evolution._van_leer_integrator"
+# Upstream API: the VL2 integrators live in astronomix._finite_volume._integrators,
+# which imports the fused stage _fv_stage_pallas by name; the per-shard kernel
+# build is _stage_pallas._fv_stage_pallas_local (looked up as a module global).
+TARGET = "astronomix._finite_volume._integrators"
 counts = {"pallas_local_builds_on_shard": 0, "pallas_local_builds_unsharded": 0, "pallas_stage_calls": 0}
 
 
 def patch(vi):
     """Wrap the VL2 Pallas stage entry points with counters."""
-    import astronomix._finite_volume._state_evolution._van_leer_pallas as vlp
+    import astronomix._finite_volume._stage_pallas as vlp
 
-    _local, _stage = vlp._vl2_stage_pallas_local, vlp._vl2_stage_pallas
+    _local, _stage = vlp._fv_stage_pallas_local, vi._fv_stage_pallas
 
     def local(*args, **kwargs):
         layout = kwargs.get("shard_layout")
@@ -40,8 +43,8 @@ def patch(vi):
         counts["pallas_stage_calls"] += 1
         return _stage(*args, **kwargs)
 
-    vlp._vl2_stage_pallas_local = local
-    vi._vl2_stage_pallas = stage
+    vlp._fv_stage_pallas_local = local
+    vi._fv_stage_pallas = stage
 
 
 class PatchOnImport(importlib.abc.MetaPathFinder):

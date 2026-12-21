@@ -56,7 +56,7 @@ from scipy import ndimage
 
 # astronomix
 from astronomix import SimulationConfig, get_registered_variables
-from astronomix.option_classes.simulation_config import FINITE_DIFFERENCE
+from astronomix.option_classes.simulation_config import FINITE_DIFFERENCE, FDSolverConfig
 
 import cgols_convergence_3d as c3
 
@@ -138,7 +138,11 @@ def measure_checkpoint(step_directory):
     time_myr = float(_open(step_directory, "time").read().result()) * c3.CODE_TIME_MYR
     num_vars, nx, ny, nz = state.shape
     variables = get_registered_variables(
-        SimulationConfig(dimensionality=3, solver_mode=FINITE_DIFFERENCE, dual_energy=(num_vars == 6))
+        SimulationConfig(
+            dimensionality=3,
+            solver_mode=FINITE_DIFFERENCE,
+            solver_config=FDSolverConfig(dual_energy=(num_vars == 6)),
+        )
     )
     dx = c3.BOX_SIZE_KPC[0] / nx
     x = (np.arange(nx) + 0.5) * dx - c3.BOX_SIZE_KPC[0] / 2

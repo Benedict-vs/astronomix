@@ -180,7 +180,11 @@ def checkpoint_blocks(step_directory, slab, threads):
     time_code = float(ce._open_checkpoint_array(step_directory, "time", context).read().result())
     num_vars, nx, ny, nz = state.shape
     registered = ce.get_registered_variables(
-        ce.SimulationConfig(dimensionality=3, solver_mode=ce.FINITE_DIFFERENCE, dual_energy=(num_vars == 6))
+        ce.SimulationConfig(
+            dimensionality=3,
+            solver_mode=ce.FINITE_DIFFERENCE,
+            solver_config=ce.FDSolverConfig(dual_energy=(num_vars == 6)),
+        )
     )
 
     def blocks():

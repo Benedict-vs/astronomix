@@ -76,7 +76,7 @@ from astropy import units as u
 from astronomix import SimulationConfig, SimulationParams, get_registered_variables
 from astronomix._modules._cooling import _cooling as cooling
 from astronomix.analysis_helpers.emission import _interpolate_uniform_grid, ki02_ionisation_table
-from astronomix.option_classes.simulation_config import FINITE_DIFFERENCE
+from astronomix.option_classes.simulation_config import FINITE_DIFFERENCE, FDSolverConfig
 
 assert cg.KI02, "needs the ki02gf12 cooling of model B"
 
@@ -209,7 +209,11 @@ def process_checkpoint(step_directory, keep_maps):
     time_code = float(_open(step_directory, "time", context).read().result())
     num_vars, nx, ny, nz = state.shape
     rv = get_registered_variables(
-        SimulationConfig(dimensionality=3, solver_mode=FINITE_DIFFERENCE, dual_energy=(num_vars == 6))
+        SimulationConfig(
+            dimensionality=3,
+            solver_mode=FINITE_DIFFERENCE,
+            solver_config=FDSolverConfig(dual_energy=(num_vars == 6)),
+        )
     )
     dx = BOX_KPC[0] / nx
     centers = [(np.arange(n) + 0.5) * dx for n in (nx, ny, nz)]

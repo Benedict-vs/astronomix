@@ -21,6 +21,10 @@
 #   GPU=2 setsid nohup bash gpuq.sh > /dev/null 2>&1 < /dev/null &
 #   cp myjob.sh $GPUQ_DIR/pending/010_myjob.sh      # before or while it runs
 #
+# To wait for a card: GPU=$(free_gpus.sh --wait) polls every 30 s like autocvd
+# and returns the first fully free card at once (no second check minutes later,
+# which loses every handover on the busy node); start gpuq.sh right after it.
+#
 #   GPU          index of the (fully free) GPU to hold          (required)
 #   GPUQ_DIR     queue state dir, default $HOME/.gpuq/gpu$GPU  (NOT in the repo)
 #   HOLD=1       keep the GPU while pending/ is empty (discouraged; pair it with

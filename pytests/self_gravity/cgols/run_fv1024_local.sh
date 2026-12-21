@@ -15,6 +15,7 @@
 # (tags _A<dim>s<k> = FD, _A<dim>fvs<k> = FV); move them to the diagnostics
 # layout once done. More fillers (e.g. FV-PPM) = more scripts in $GDIR/pending.
 C=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+R=$(cd "$C/../../.." && pwd)   # the repo: its astronomix, not the editable install's
 GDIR=${GDIR:-$HOME/.gpuq/gather_fv1024}
 HKJOB=106337
 SEEDS="1 2 3"
@@ -24,7 +25,7 @@ job(){   # $1 = queue name, $2 = solver (fd|fv), $3 = dim, $4 = seed
   cat > "$GDIR/pending/$1.sh" <<EOF
 #!/bin/bash
 cd "$C" || exit 1
-PYTHONPATH=$C/gpuq/autocvd_shim XLA_PYTHON_CLIENT_PREALLOCATE=false \\
+PYTHONPATH=$C/gpuq/autocvd_shim:$R XLA_PYTHON_CLIENT_PREALLOCATE=false \\
 CGOLS_SOLVER=$2 CGOLS_DIM=$3 CGOLS_IC_SEED=$4 CGOLS_RUN_TAG=$tag \\
 CGOLS_IC_MODE=insitu CGOLS_CHECKPOINT_EVERY=0 CGOLS_SHARD_SPLIT="(1, 1, 1, 1)" \\
   python cgols.py > cgols_logs/run${tag}_console.log 2>&1
@@ -58,7 +59,7 @@ final)
   [ $rc -eq 255 ] && echo "$(date -Is) HoreKa unreachable before launch - launching anyway"
   cd "$C" || exit 1
   CONSOLE=cgols_logs/run_A1024fv_console.log
-  PYTHONPATH=$C/gpuq/autocvd_shim \
+  PYTHONPATH=$C/gpuq/autocvd_shim:$R \
   XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_PYTHON_CLIENT_ALLOCATOR=cuda_async XLA_PYTHON_CLIENT_MEM_FRACTION=0.98 \
   JAX_USE_SHARDY_PARTITIONER=false XLA_FLAGS=--xla_gpu_shard_autotuning=false PYTHONUNBUFFERED=1 \
   CGOLS_SOLVER=fv CGOLS_RIEMANN=hllc CGOLS_DIM=1024 CGOLS_RUN_TAG=_A1024fv CGOLS_IC_MODE=insitu \

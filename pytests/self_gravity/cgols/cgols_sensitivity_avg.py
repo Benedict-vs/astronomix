@@ -92,8 +92,14 @@ def build():
         initial_state = initial_state[: rv.num_vars]
     config = config._replace(
         donate_state=False, progress_bar=False, monitor_diagnostics=False, activate_snapshot_callback=False,
-        memory_analysis=False, snapshot_storage_mode=ON_DEVICE, weno_z=WENO_Z, weno_ad_frozen_weights=FROZEN,
+        memory_analysis=False, snapshot_storage_mode=ON_DEVICE,
     )  # fmt: skip
+    if SOLVER == "fd":
+        # Upstream API: the WENO switches live in config.solver_config (FDSolverConfig); the FV solver
+        # (FVSolverConfig) has none, so the fv runs keep their scheme as cgols.build_config() set it.
+        config = config._replace(
+            solver_config=config.solver_config._replace(weno_z=WENO_Z, weno_ad_frozen_weights=FROZEN)
+        )
     myr = (1 * u.Myr).to(code_units.code_time).value
     times = [T_END_MYR - AVG_MYR + k * AVG_MYR / AVG_N for k in range(AVG_N + 1)]  # times[0] = window start
     ny = config.num_cells.y

@@ -11,6 +11,8 @@
 #                   -- bash ckpt1024_test.sh
 set -uo pipefail
 cd "$(dirname "$0")"
+# The astronomix of this checkout, not the one the env's editable install points at.
+export PYTHONPATH="$(cd ../../.. && pwd)${PYTHONPATH:+:$PYTHONPATH}"
 
 export XLA_PYTHON_CLIENT_ALLOCATOR=cuda_async
 export XLA_PYTHON_CLIENT_MEM_FRACTION=0.98

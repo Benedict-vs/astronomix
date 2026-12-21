@@ -56,6 +56,8 @@ if [ ! -f "$HERE/_site_env.sh" ]; then
     exit 1
 fi
 source "$HERE/_site_env.sh" || exit 1
+# The astronomix of this checkout, not the one the env's editable install points at.
+export PYTHONPATH="$REPO${PYTHONPATH:+:$PYTHONPATH}"
 
 cgols_preflight
 

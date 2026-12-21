@@ -53,9 +53,13 @@ from astronomix import restart_from_latest_checkpoint, time_integration
 from astronomix.option_classes.simulation_config import (
     NATIVE_JAX,
     ON_DEVICE,
-    finalize_config,
 )
-import astronomix._finite_volume._state_evolution._van_leer_integrator as vl2
+# Upstream API: the VL2 stage is astronomix._finite_volume._stage; it calls the
+# FOFC of _flux_correction through the name it imported, so the counter
+# replaces that binding in _stage (the native stage; the Pallas stage has its
+# own fused correction, hence NATIVE_JAX below).
+import astronomix._finite_volume._flux_correction as fofc
+import astronomix._finite_volume._stage as vl2_stage
 
 # -------------------------------------------------------------
 # ================= ↓ Counting FOFC wrapper ↓ =================
@@ -64,7 +68,7 @@ import astronomix._finite_volume._state_evolution._van_leer_integrator as vl2
 #: Per-stage (density failures, pressure failures) of the current census.
 STAGE_FAILURES = []
 
-_original_correction = vl2._first_order_flux_correction
+_original_correction = vl2_stage._first_order_flux_correction
 
 
 def _record_failures(density_failures, pressure_failures):
@@ -74,47 +78,44 @@ def _record_failures(density_failures, pressure_failures):
 
 def _counting_correction(
     fluxes_per_axis,
-    stage_primitive_state,
+    first_order_fluxes,
+    correctable_cells,
     base_conserved_state,
     stage_time_step,
-    gamma,
-    cleaning_speed,
+    axes,
     config,
     registered_variables,
 ):
     """The FOFC, after counting the failures of the uncorrected update."""
-    uncorrected = base_conserved_state - stage_time_step * vl2._flux_divergence(
+    uncorrected = base_conserved_state - stage_time_step * fofc._flux_divergence(
         fluxes_per_axis,
+        axes,
         config,
     )
-    failure_codes = vl2._positivity_failure_code(
+    failure_codes = fofc._positivity_failure_code(
         list(uncorrected),
         config,
         registered_variables,
     )
-    failure_codes = jnp.where(
-        vl2._interior_mask(stage_primitive_state, config),
-        failure_codes,
-        vl2.POSITIVE,
-    )
+    failure_codes = jnp.where(correctable_cells, failure_codes, fofc.POSITIVE)
     jax.debug.callback(
         _record_failures,
-        jnp.sum(failure_codes == vl2.DENSITY_FAILURE),
-        jnp.sum(failure_codes == vl2.PRESSURE_FAILURE),
+        jnp.sum(failure_codes == fofc.DENSITY_FAILURE),
+        jnp.sum(failure_codes == fofc.PRESSURE_FAILURE),
     )
     return _original_correction(
         fluxes_per_axis,
-        stage_primitive_state,
+        first_order_fluxes,
+        correctable_cells,
         base_conserved_state,
         stage_time_step,
-        gamma,
-        cleaning_speed,
+        axes,
         config,
         registered_variables,
     )
 
 
-vl2._first_order_flux_correction = _counting_correction
+vl2_stage._first_order_flux_correction = _counting_correction
 
 # -------------------------------------------------------------
 # ================= ↑ Counting FOFC wrapper ↑ =================
@@ -151,7 +152,9 @@ def main():
         donate_state=False,
     )
     resolution = cgols.RESOLUTION
-    config = finalize_config(
+    # The driver's finalize (finalize_config plus its checks: no field the
+    # driver set may change, the fork's FV ghost layer is kept).
+    config = cgols.finalize_cgols_config(
         config,
         (registered_variables.num_vars, resolution, resolution, 2 * resolution),
     )

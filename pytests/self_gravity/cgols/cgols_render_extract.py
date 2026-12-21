@@ -32,7 +32,7 @@ from astropy import units as u
 
 from astronomix import CodeUnits, SimulationConfig, get_registered_variables
 from astronomix.analysis_helpers.emission import emission_conversions
-from astronomix.option_classes.simulation_config import FINITE_DIFFERENCE
+from astronomix.option_classes.simulation_config import FINITE_DIFFERENCE, FDSolverConfig
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 CODE_UNITS = CodeUnits(1 * u.kiloparsec, 1e6 * u.M_sun, 100 * u.km / u.s)
@@ -65,7 +65,11 @@ def reduce_tile(step_directory, xs, ys, factor, fields=FIELDS):
     state = _open(step_directory, "primitive_state")
     num_vars, nx, ny, nz = state.shape
     variables = get_registered_variables(
-        SimulationConfig(dimensionality=3, solver_mode=FINITE_DIFFERENCE, dual_energy=(num_vars == 6))
+        SimulationConfig(
+            dimensionality=3,
+            solver_mode=FINITE_DIFFERENCE,
+            solver_config=FDSolverConfig(dual_energy=(num_vars == 6)),
+        )
     )
     block = state[:, xs, ys, :].read().result()
     rho = block[variables.density_index]

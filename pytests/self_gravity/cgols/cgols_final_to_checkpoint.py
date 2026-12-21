@@ -10,9 +10,21 @@ folders can go. The new step holds
   time              the run's end time in code units (dtype of the run's checkpoints)
   num_iterations    -1: unknown (the .npy does not store it)
 
-and no PRNG key: analysis scripts read only ``primitive_state`` and ``time``;
-a restart from such a step is not supported. ``<step>`` is the index of the
-run's last frame (60 for a 75 Myr run), the time is that frame's ``time_myr``.
+and no PRNG key: analysis scripts read only ``primitive_state`` and ``time``.
+``<step>`` is the index of the run's last frame (60 for a 75 Myr run), the
+time is that frame's ``time_myr``.
+
+Format: this tree is the loop checkpoint of the upstream-API astronomix (the
+port, 2026-12): ``time``, ``primitive_state``, ``num_iterations`` and, for
+turbulence-driven runs only, ``turbulence_driving`` (CGOLS runs have none), with
+the dtypes the port writes (float32 / int32, float64 / int64 for x64 states).
+So the port's ``load_loop_checkpoint`` / ``restart_from_latest_checkpoint`` and
+cgols.py's restart read such a step (port/g2/final_to_checkpoint_roundtrip.py:
+bit for bit, and a resumed run equals one resumed from the run's own
+checkpoint). The fork's old astronomix (before the port) wanted a ``key_data``
+leaf and cannot restore it; its own checkpoints (``key_data`` / ``forcing``)
+are still read by every tensorstore-based analysis script, but cgols.py on the
+port refuses to resume from them.
 
 After writing, the step is read back through tensorstore (the path every
 analysis script uses) and compared with the .npy (np.array_equal, and the
@@ -159,7 +171,7 @@ def convert(run, log_path, dry_run=False):
         note.write(
             f"step {step} written {time.strftime('%Y-%m-%d %H:%M')} from {os.path.basename(source)} "
             f"(md5 {source_md5}) by cgols_final_to_checkpoint.py; t = {time_myr:g} Myr; "
-            f"num_iterations -1 = unknown, no PRNG key (not restartable); read-back "
+            f"num_iterations -1 = unknown, no PRNG key (upstream-API checkpoint format); read-back "
             f"{'bit-identical' if identical else 'MISMATCH'}\n"
         )
     print(f"  {'IDENTICAL' if identical else 'MISMATCH'}: {written_bytes / 1e9:.2f} GB written", flush=True)

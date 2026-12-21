@@ -42,7 +42,7 @@ from astropy import units as u
 # astronomix
 from astronomix import CodeUnits, SimulationConfig, get_registered_variables
 from astronomix.analysis_helpers.emission import emission_conversions
-from astronomix.option_classes.simulation_config import FINITE_DIFFERENCE
+from astronomix.option_classes.simulation_config import FINITE_DIFFERENCE, FDSolverConfig
 
 CODE_UNITS = CodeUnits(1 * u.kiloparsec, 1e6 * u.M_sun, 100 * u.km / u.s)
 BOX_KPC = 10.0
@@ -80,7 +80,11 @@ def main():
     )
     num_vars, nx, ny, nz = state.shape
     variables = get_registered_variables(
-        SimulationConfig(dimensionality=3, solver_mode=FINITE_DIFFERENCE, dual_energy=(num_vars == 6))
+        SimulationConfig(
+            dimensionality=3,
+            solver_mode=FINITE_DIFFERENCE,
+            solver_config=FDSolverConfig(dual_energy=(num_vars == 6)),
+        )
     )
     conversions = emission_conversions(CODE_UNITS)
     cell_volume_cm3 = (BOX_KPC / nx * u.kpc).to(u.cm).value ** 3

@@ -172,7 +172,7 @@ from astronomix.analysis_helpers.emission import (
     MAP_UNITS,
     SOLAR_ABUNDANCE_SET,
 )
-from astronomix.option_classes.simulation_config import FINITE_DIFFERENCE
+from astronomix.option_classes.simulation_config import FINITE_DIFFERENCE, FDSolverConfig
 
 # astronomix containers
 from astronomix import CodeUnits, SimulationConfig
@@ -347,7 +347,7 @@ def checkpoint_snapshot(step_directory, step, table, settings, threads, ionisati
         SimulationConfig(
             dimensionality=3,
             solver_mode=FINITE_DIFFERENCE,
-            dual_energy=(num_vars == 6),
+            solver_config=FDSolverConfig(dual_energy=(num_vars == 6)),
         )
     )
     if registered_variables.num_vars != num_vars:

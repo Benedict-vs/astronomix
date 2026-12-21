@@ -73,7 +73,7 @@ from astropy import units as u
 # astronomix
 from astronomix import CodeUnits, SimulationConfig, get_registered_variables
 from astronomix.analysis_helpers.emission import emission_conversions
-from astronomix.option_classes.simulation_config import FINITE_DIFFERENCE
+from astronomix.option_classes.simulation_config import FINITE_DIFFERENCE, FDSolverConfig
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -131,7 +131,11 @@ def measure_checkpoint(step_directory, part=0, parts=1):
     time_myr = float(_open(step_directory, "time").read().result()) * CODE_TIME_MYR
     num_vars, nx, ny, nz = state.shape
     variables = get_registered_variables(
-        SimulationConfig(dimensionality=3, solver_mode=FINITE_DIFFERENCE, dual_energy=(num_vars == 6))
+        SimulationConfig(
+            dimensionality=3,
+            solver_mode=FINITE_DIFFERENCE,
+            solver_config=FDSolverConfig(dual_energy=(num_vars == 6)),
+        )
     )
     dx = BOX_SIZE_KPC[0] / nx  # kpc = code length
     x = (np.arange(nx) + 0.5) * dx - BOX_SIZE_KPC[0] / 2

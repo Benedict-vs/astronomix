@@ -1,14 +1,14 @@
 #!/bin/bash
 #SBATCH --job-name=cgols_dev
 #SBATCH --account=hk-project-pai00101
-#SBATCH --partition=dev_accelerated-h100
+#SBATCH --partition=dev-gpu-h100
 #SBATCH --time=00:30:00
 
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --gres=gpu:4
 #SBATCH --cpus-per-task=32
-#SBATCH --mem=200gb
+#SBATCH --mem=0
 
 #SBATCH --output=cgols_dev_%j.out
 #SBATCH --error=cgols_dev_%j.err
@@ -21,31 +21,25 @@
 # - run with: sbatch run_dev.sh   (from pytests/self_gravity/cgols/)
 # - success: per-device memory analysis + elapsed-time printout, exit 0
 #   (bench steps are fixed-dt, physically meaningless; no state is saved)
+#
+# Upstream port (task G2): HoreKa 2 (the legacy dev_accelerated-h100 queue and
+# its CUDA module are gone with the old HoreKa): the environment comes from
+# _site_env.sh (CGOLS_SITE, default horeka2) like every other runner, and
+# PYTHONPATH=$REPO makes the job import the astronomix of THIS checkout, not the
+# one the env's editable install points at.
 
 export CGOLS_DIM=512
 BENCH_SPLIT="(1, 2, 2, 1)"   # same shard layout as production, product = #GPUs
 
-# Load system CUDA
-module purge
-module load devel/cuda/12.9
-
-# activate env
-source ~/.bashrc
-micromamba activate astro
-
-# linker fixes: every pip-installed nvidia lib (incl. nccl, needed for
-# multi-GPU), independent of the env's python version
-PYSITE=$(python -c 'import site; print(site.getsitepackages()[0])')
-for d in "$PYSITE"/nvidia/*/lib; do export LD_LIBRARY_PATH="$d:${LD_LIBRARY_PATH:-}"; done
-
-# jax-specific
-export XLA_PYTHON_CLIENT_PREALLOCATE=false
-export XLA_PYTHON_CLIENT_MEM_FRACTION=0.95
+export CGOLS_SITE="${CGOLS_SITE:-horeka2}"
+source "$SLURM_SUBMIT_DIR/_site_env.sh" || exit 1
+export PYTHONPATH="$REPO${PYTHONPATH:+:$PYTHONPATH}"
+cgols_preflight
 
 # ICs go to the workspace, same as production:
 #   ws_allocate cgols 60 && ln -s "$(ws_find cgols)" data
-cd "$SLURM_SUBMIT_DIR"
-[ -L data ] && [ -d data ] || { echo "ERROR: link ./data to a workspace first" >&2; exit 1; }
+cd "$CGOLS_DIR" || exit 1
+cgols_check_workspace || exit 1
 
 # debugging
 echo "Running on node: $SLURM_JOB_NODELIST"

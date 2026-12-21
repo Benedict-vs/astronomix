@@ -80,12 +80,14 @@ state = jax.jit(
 )(jax.random.key(0))
 state.block_until_ready()
 # The loop carry's scalars, made inside a jit as the driver's are (a host
-# device_put onto a multi-process sharding is not allowed).
-_time, _key, _iterations = jax.jit(
-    lambda: (jnp.asarray(1.0, jnp.float32), jax.random.key(1), jnp.asarray(0, jnp.int32)),
+# device_put onto a multi-process sharding is not allowed). Upstream API: the
+# checkpoint holds time, primitive_state, num_iterations (and the turbulence
+# driving state, None for CGOLS); no PRNG key.
+_time, _iterations = jax.jit(
+    lambda: (jnp.asarray(1.0, jnp.float32), jnp.asarray(0, jnp.int32)),
     out_shardings=NamedSharding(mesh, P()),
 )()
-scalars = dict(time=_time, key=_key, num_iterations=_iterations)
+scalars = dict(time=_time, num_iterations=_iterations)
 
 if RANK0:
     os.makedirs(OUT, exist_ok=True)
@@ -95,7 +97,7 @@ with loop_checkpointer(OUT) as writer:
     for step in range(1, SAVES + 1):
         barrier(f"ckpt-io:pre-save-{step}")
         t0 = time.perf_counter()
-        save_loop_checkpoint(writer, step, primitive_state=state, forcing=None, **scalars)
+        save_loop_checkpoint(writer, step, primitive_state=state, driving_state=None, **scalars)
         barrier(f"ckpt-io:post-save-{step}")
         dt = time.perf_counter() - t0
         say(f"[ckpt-io] save {step}: {dt:.1f} s = {nbytes / 1e9 / dt:.2f} GB/s aggregate, "

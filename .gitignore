@@ -232,3 +232,22 @@ examples/scripts/differentiability/field_level_inference/*.png
 core.*
 
 *.swp
+
+# fork (port task G2, from main 16ee5301): cgols run artifacts (streamed frames, per-step diag logs, and the
+# data/ -> /export/scratch symlink holding the multi-GB states)
+field_level_inference/_archive
+pytests/self_gravity/cgols/cgols_snapshots*
+pytests/self_gravity/cgols/cgols_logs
+pytests/self_gravity/cgols/data
+# HoreKa / Slurm job artifacts dropped next to the scripts
+pytests/self_gravity/cgols/cgols_*.out
+pytests/self_gravity/cgols/cgols_*.err
+pytests/self_gravity/cgols/distsanity_*.out
+pytests/self_gravity/cgols/distsanity_*.err
+pytests/self_gravity/cgols/probe_*.out
+pytests/self_gravity/cgols/probe_*.err
+pytests/self_gravity/cgols/gpu_usage_*.csv
+# The cgols figures are tracked (main commits them), unlike the other test figures above; the figures of
+# diagnostic-only variants (pp/pp2/ppz validation runs, Oct 2026) are not.
+!pytests/self_gravity/cgols/figures/*
+pytests/self_gravity/cgols/figures/cgols/diagnostics/

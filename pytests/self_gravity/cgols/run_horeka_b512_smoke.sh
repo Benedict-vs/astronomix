@@ -34,14 +34,22 @@
 #
 # Output: cgols_logs/b512smoke_<jobid>/ (summary.txt; rate_<step>.tsv =
 # "unix time, diag lines", one diag line per step).
+#
+# Upstream port (task G2): cgols.py resumes only from checkpoints of the
+# upstream-API astronomix and refuses the fork's old ones (key_data leaf), such
+# as job 127150's. SOURCE_CKPT (and SOURCE_STEP) must therefore name a checkpoint
+# written by the port; there is no default any more.
+#
+#   sbatch --export=ALL,SOURCE_CKPT=<port checkpoint dir>,SOURCE_STEP=<k> run_horeka_b512_smoke.sh
 
 export CGOLS_SOLVER=fd CGOLS_DIM=512 CGOLS_COOLING=1 CGOLS_COOLING_DT_LIMIT=0 \
        CGOLS_COOLING_SUBCYCLES=32 CGOLS_IC_MODE=insitu \
        CGOLS_CHECKPOINT_KEEP=0 CGOLS_CHECKPOINT_ARCHIVE_EVERY=0
 export CGOLS_SHARD_SPLIT="(1, 2, 1, 1)"
 export CGOLS_SITE="${CGOLS_SITE:-horeka2}"
-SOURCE_CKPT="${SOURCE_CKPT:-/hfs2/work/workspace/scratch/hd_ah321-cgols/cgols_checkpoints_B512}"
-SOURCE_STEP="${SOURCE_STEP:-43}"
+# (before the port: /hfs2/work/workspace/scratch/hd_ah321-cgols/cgols_checkpoints_B512, step 43)
+SOURCE_CKPT="${SOURCE_CKPT:?set SOURCE_CKPT to a checkpoint directory written by the port}"
+SOURCE_STEP="${SOURCE_STEP:?set SOURCE_STEP}"
 LIMIT_DEFAULT="${LIMIT_DEFAULT:-34m}"
 LIMIT_PALLAS="${LIMIT_PALLAS:-16m}"
 

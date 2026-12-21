@@ -88,9 +88,10 @@ fi
 if ! (cd / && python -c 'import astronomix, os, sys
 sys.exit(not os.path.realpath(astronomix.__file__).startswith(os.path.realpath(sys.argv[1])))' "$REPO") 2>/dev/null; then
     say "installing astronomix editable from $REPO"
-    # --no-deps: pyproject still pins orbax <0.11.11 for upstream's jax 0.6.2,
-    # and resolving it would drag orbax back below what jax 0.10 can restore.
-    # The real dependencies were installed explicitly above.
+    # --no-deps: the dependencies were installed explicitly above, at the exact
+    # versions production runs on. (Since the upstream port pyproject pins
+    # jax >=0.9.2,<0.11 and orbax-checkpoint >=0.12,<0.13, which these satisfy;
+    # before it, it pinned orbax <0.11.11, which jax 0.10 cannot restore with.)
     python -m pip install -q --no-deps -e "$REPO" || exit 1
 fi
 

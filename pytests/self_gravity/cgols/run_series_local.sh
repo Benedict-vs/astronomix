@@ -28,13 +28,20 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p cgols_logs
+# The astronomix of this checkout (pytests/self_gravity/cgols -> repo root), not
+# the one the env's editable install points at (a code copy or worktree would
+# otherwise run another checkout's library).
+export PYTHONPATH="$(cd ../../.. && pwd)${PYTHONPATH:+:$PYTHONPATH}"
 
 SERIES="${CGOLS_SERIES:-A}"
 case "$SERIES" in
     A) ;;
     B) export CGOLS_COOLING=1 CGOLS_COOLING_DT_LIMIT=0 CGOLS_COOLING_SUBCYCLES=32 ;;
     C) export CGOLS_FEEDBACK=clusters CGOLS_COOLING=0 ;;
-    Ccool) export CGOLS_FEEDBACK=clusters \
+    # Ccool: the ki02gf12 model B needs a stated FUV source for clusters (cgols.py
+    # stops otherwise, on main since 11-07): the central starburst, as the Ccool
+    # production runs of run_horeka_ccool.sh.
+    Ccool) export CGOLS_FEEDBACK=clusters CGOLS_FUV_CLUSTERS=central \
            CGOLS_COOLING=1 CGOLS_COOLING_DT_LIMIT=0 CGOLS_COOLING_SUBCYCLES=32 ;;
     *) echo "CGOLS_SERIES must be A, B, C or Ccool, got '$SERIES'" >&2; exit 1 ;;
 esac
