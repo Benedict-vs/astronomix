@@ -7,6 +7,11 @@ negated), fixed (Dirichlet, optionally open in the normal momentum) and the
 specialised 2D MHD jet-injection boundary. The top-level ``_boundary_handler``
 dispatches per spatial axis; everything below it is a single traced branch on
 static configuration values, so no Python loops survive into the trace.
+
+Every ghost cell is written by an elementwise select against an index mask
+(``_ghost_cells.write_along_axis``), not by a scatter: on an axis sharded across
+devices GSPMD lowers a scatter to an all-gather of the whole state along that
+axis per fill, i.e. per Runge-Kutta stage.
 """
 
 # general
@@ -42,6 +47,7 @@ from astronomix.variable_registry.registered_variables import RegisteredVariable
 # astronomix functions
 from astronomix._fluid_equations._equation_of_state import is_barotropic
 from astronomix._fluid_equations._equations import conserved_state_from_primitive
+from astronomix._geometry._ghost_cells import axis_range_mask, write_along_axis
 
  
 # -----------------------------------------------------------------------------
@@ -59,27 +65,10 @@ def _axis_slice(axis: int, start, stop, ndim: int) -> tuple:
     )
  
  
-# fork: index-range mask for the masked-select ghost fills below.
-def _axis_range_mask(shape: tuple, axis: int, start: int, stop: int) -> jax.Array:
-    """Boolean mask, broadcastable against ``shape``, that is True for indices
-    ``start <= i < stop`` along ``axis`` (length ``shape[axis]`` on that axis,
-    1 elsewhere)."""
-    idx = jax.lax.broadcasted_iota(
-        jnp.int32, tuple(n if d == axis else 1 for d, n in enumerate(shape)), axis
-    )
-    return (idx >= start) & (idx < stop)
-
-
 # -----------------------------------------------------------------------------
 # Open boundaries — broadcast the first/last interior cell into all ghost cells
 # -----------------------------------------------------------------------------
  
-# fork: the open (and diode) ghost fills are elementwise selects against an
-# index mask instead of ``.at[ghosts].set(...)``. On an axis that is sharded
-# across devices, GSPMD lowers that scatter to an all-gather of the whole state
-# along the axis (in every RK stage), while the select only needs the
-# one-cell-thick edge slab on the other shards. The values are bit-identical.
-
 @partial(jax.jit, static_argnames=["axis", "num_ghost_cells"])
 def _open_left_boundary(
     primitive_state: STATE_TYPE, num_ghost_cells: int, axis: int
@@ -87,8 +76,7 @@ def _open_left_boundary(
     """All left ghost cells ← first interior cell (via length-1 broadcast)."""
     ndim = primitive_state.ndim
     src = _axis_slice(axis, num_ghost_cells, num_ghost_cells + 1, ndim)
-    mask = _axis_range_mask(primitive_state.shape, axis, 0, num_ghost_cells)  # fork
-    return jnp.where(mask, primitive_state[src], primitive_state)  # fork
+    return write_along_axis(primitive_state, axis, 0, num_ghost_cells, primitive_state[src])
  
  
 @partial(jax.jit, static_argnames=["axis", "num_ghost_cells"])
@@ -97,10 +85,9 @@ def _open_right_boundary(
 ) -> STATE_TYPE:
     """All right ghost cells ← last interior cell (via length-1 broadcast)."""
     ndim = primitive_state.ndim
-    n = primitive_state.shape[axis]  # fork
+    n = primitive_state.shape[axis]
     src = _axis_slice(axis, n - num_ghost_cells - 1, n - num_ghost_cells, ndim)
-    mask = _axis_range_mask(primitive_state.shape, axis, n - num_ghost_cells, n)  # fork
-    return jnp.where(mask, primitive_state[src], primitive_state)  # fork
+    return write_along_axis(primitive_state, axis, n - num_ghost_cells, n, primitive_state[src])
 
 
 # -----------------------------------------------------------------------------
@@ -129,8 +116,8 @@ def _diode_clamp(primitive_state, start, stop, axis, normal_index, clamp):
     is."""
     if normal_index is None or not 0 <= normal_index < primitive_state.shape[0]:
         return primitive_state
-    mask = _axis_range_mask(primitive_state.shape, axis, start, stop)
-    mask = mask & _axis_range_mask(
+    mask = axis_range_mask(primitive_state.shape, axis, start, stop)
+    mask = mask & axis_range_mask(
         primitive_state.shape, 0, normal_index, normal_index + 1
     )
     return jnp.where(mask, clamp(primitive_state, 0.0), primitive_state)
@@ -162,7 +149,7 @@ def _diode_right_boundary(
         primitive_state, n - num_ghost_cells, n, axis, normal_index, jnp.maximum
     )
 
-
+ 
  
 # -----------------------------------------------------------------------------
 # Periodic boundaries — wrap interior cells to the opposite ghost region
@@ -172,19 +159,18 @@ def _diode_right_boundary(
 def _periodic_boundaries(
     primitive_state: STATE_TYPE, num_ghost_cells: int, axis: int
 ) -> STATE_TYPE:
-    """Wrap both ghost regions with a single scatter per side."""
+    """Wrap both ghost regions with one masked select per side."""
     ndim = primitive_state.ndim
     ng = num_ghost_cells
+    n = primitive_state.shape[axis]
  
     # Left ghosts ← last ``ng`` interior cells  (state[..., :ng] = state[..., -2*ng:-ng])
-    left_dst = _axis_slice(axis, 0, ng, ndim)
-    left_src = _axis_slice(axis, -2 * ng, -ng, ndim)
-    primitive_state = primitive_state.at[left_dst].set(primitive_state[left_src])
+    left_src = _axis_slice(axis, n - 2 * ng, n - ng, ndim)
+    primitive_state = write_along_axis(primitive_state, axis, 0, ng, primitive_state[left_src])
  
     # Right ghosts ← first ``ng`` interior cells  (state[..., -ng:] = state[..., ng:2*ng])
-    right_dst = _axis_slice(axis, -ng, None, ndim)
     right_src = _axis_slice(axis, ng, 2 * ng, ndim)
-    primitive_state = primitive_state.at[right_dst].set(primitive_state[right_src])
+    primitive_state = write_along_axis(primitive_state, axis, n - ng, n, primitive_state[right_src])
  
     return primitive_state
  
@@ -208,11 +194,10 @@ def _reflective_left_boundary(
     block = jnp.flip(primitive_state[src], axis=axis)
  
     # Negate the normal-velocity component on the (small) mirrored block before
-    # scattering — cheaper than a second scatter on the full array.
-    block = block.at[axis].multiply(-1.0)
+    # writing it — cheaper than a second pass over the full array.
+    block = jnp.where(axis_range_mask(block.shape, 0, axis, axis + 1), -block, block)
  
-    dst = _axis_slice(axis, 0, ng, ndim)
-    return primitive_state.at[dst].set(block)
+    return write_along_axis(primitive_state, axis, 0, ng, block)
  
  
 @partial(jax.jit, static_argnames=["axis", "num_ghost_cells"])
@@ -223,12 +208,12 @@ def _reflective_right_boundary(
     ndim = primitive_state.ndim
     ng = num_ghost_cells
  
-    src = _axis_slice(axis, -2 * ng, -ng, ndim)
+    n = primitive_state.shape[axis]
+    src = _axis_slice(axis, n - 2 * ng, n - ng, ndim)
     block = jnp.flip(primitive_state[src], axis=axis)
-    block = block.at[axis].multiply(-1.0)
+    block = jnp.where(axis_range_mask(block.shape, 0, axis, axis + 1), -block, block)
  
-    dst = _axis_slice(axis, -ng, None, ndim)
-    return primitive_state.at[dst].set(block)
+    return write_along_axis(primitive_state, axis, n - ng, n, block)
  
  
 # -----------------------------------------------------------------------------
@@ -286,18 +271,21 @@ def _jet_left_boundary(
     jet_lo = num_cells // 2 - half_inj_cell_num
     jet_hi = num_cells // 2 + half_inj_cell_num
  
-    if type_handled == PRIMITIVE_GAS_STATE:
-        primitive_state = primitive_state.at[
-            :, 0:num_ghost_cells, jet_lo:jet_hi
-        ].set(to_set_gas_state[:, None, None])
-    elif type_handled == VELOCITY_ONLY:
-        primitive_state = primitive_state.at[
-            :, 0:num_ghost_cells, jet_lo:jet_hi
-        ].set(to_set_velocity[:, None, None])
-    elif type_handled == MAGNETIC_FIELD_ONLY:
-        primitive_state = primitive_state.at[
-            :, 0:num_ghost_cells, jet_lo:jet_hi
-        ].set(to_set_magnetic_field[:, None, None])
+    # The patch: ghost cells 0 <= i < num_ghost_cells along axis 1 and the
+    # injection band along axis 2.
+    patch = axis_range_mask(primitive_state.shape, 1, 0, num_ghost_cells) & axis_range_mask(
+        primitive_state.shape, 2, jet_lo, jet_hi
+    )
+    to_set = {
+        PRIMITIVE_GAS_STATE: to_set_gas_state,
+        VELOCITY_ONLY: to_set_velocity,
+        MAGNETIC_FIELD_ONLY: to_set_magnetic_field,
+    }.get(type_handled)
+    if to_set is not None:
+        to_set = jnp.broadcast_to(to_set, (primitive_state.shape[0],))
+        primitive_state = jnp.where(
+            patch, to_set.astype(primitive_state.dtype)[:, None, None], primitive_state
+        )
  
     return primitive_state
  
@@ -339,7 +327,6 @@ def _apply_axis_bcs(
     if (
         bs.left_boundary == FIXED_BOUNDARY or bs.left_boundary == FIXED_BOUNDARY_OPEN_MOMENTUM
     ):
-        dst = _axis_slice(axis, 0, num_ghost_cells, primitive_state.ndim) # destination slice
         left_state = (
             params.fixed_boundary_state.x.left_state if axis == XAXIS
             else params.fixed_boundary_state.y.left_state if axis == YAXIS
@@ -361,19 +348,20 @@ def _apply_axis_bcs(
             left_state = conserved_state_from_primitive(left_state, params.gamma, config, registered_variables)
 
         left_state = left_state.reshape((left_state.shape[0],) + (1,) * (primitive_state.ndim - 1))
-        primitive_state = primitive_state.at[dst].set(left_state)
+        primitive_state = write_along_axis(primitive_state, axis, 0, num_ghost_cells, left_state)
 
         if bs.left_boundary == FIXED_BOUNDARY_OPEN_MOMENTUM:
             normal_vel_idx = axis
             src = _axis_slice(axis, num_ghost_cells, num_ghost_cells + 1, primitive_state.ndim)
-            primitive_state = primitive_state.at[(normal_vel_idx,) + dst[1:]].set(
-                primitive_state[(normal_vel_idx,) + src[1:]]
+            primitive_state = write_along_axis(
+                primitive_state, axis, 0, num_ghost_cells, primitive_state[src],
+                rows=(normal_vel_idx, normal_vel_idx + 1),
             )
 
     if (
         bs.right_boundary == FIXED_BOUNDARY or bs.right_boundary == FIXED_BOUNDARY_OPEN_MOMENTUM 
     ):
-        dst = _axis_slice(axis, -num_ghost_cells, None, primitive_state.ndim) # destination slice
+        n = primitive_state.shape[axis]
         right_state = (
             params.fixed_boundary_state.x.right_state if axis == XAXIS
             else params.fixed_boundary_state.y.right_state if axis == YAXIS
@@ -393,14 +381,15 @@ def _apply_axis_bcs(
             right_state = conserved_state_from_primitive(right_state, params.gamma, config, registered_variables)
 
         right_state = right_state.reshape((right_state.shape[0],) + (1,) * (primitive_state.ndim - 1))
-        primitive_state = primitive_state.at[dst].set(right_state)
+        primitive_state = write_along_axis(primitive_state, axis, n - num_ghost_cells, n, right_state)
  
         if bs.right_boundary == FIXED_BOUNDARY_OPEN_MOMENTUM:
             normal_vel_idx = axis
-            src = _axis_slice(axis, -num_ghost_cells - 1, -num_ghost_cells, primitive_state.ndim)
+            src = _axis_slice(axis, n - num_ghost_cells - 1, n - num_ghost_cells, primitive_state.ndim)
             # Broadcast the last-interior-cell's normal velocity into all right ghost cells
-            primitive_state = primitive_state.at[(normal_vel_idx,) + dst[1:]].set(
-                primitive_state[(normal_vel_idx,) + src[1:]]
+            primitive_state = write_along_axis(
+                primitive_state, axis, n - num_ghost_cells, n, primitive_state[src],
+                rows=(normal_vel_idx, normal_vel_idx + 1),
             )
 
     return primitive_state
@@ -442,10 +431,9 @@ def _apply_axis_bcs_1d(
     if (
         bs.left_boundary == FIXED_BOUNDARY or bs.left_boundary == FIXED_BOUNDARY_OPEN_MOMENTUM
     ):
-        dst = _axis_slice(1, 0, num_ghost_cells, primitive_state.ndim) # destination slice
         left_state = params.fixed_boundary_state.x.left_state
         left_state = left_state.reshape((left_state.shape[0],) + (1,) * (primitive_state.ndim - 1))
-        primitive_state = primitive_state.at[dst].set(left_state)
+        primitive_state = write_along_axis(primitive_state, 1, 0, num_ghost_cells, left_state)
 
         if bs.left_boundary == FIXED_BOUNDARY_OPEN_MOMENTUM:
             raise NotImplementedError("FIXED_BOUNDARY_OPEN_MOMENTUM is not implemented for 1D yet")
@@ -453,10 +441,10 @@ def _apply_axis_bcs_1d(
     if (
         bs.right_boundary == FIXED_BOUNDARY
     ):
-        dst = _axis_slice(1, -num_ghost_cells, None, primitive_state.ndim) # destination slice
+        n = primitive_state.shape[1]
         right_state = params.fixed_boundary_state.x.right_state
         right_state = right_state.reshape((right_state.shape[0],) + (1,) * (primitive_state.ndim - 1))
-        primitive_state = primitive_state.at[dst].set(right_state)
+        primitive_state = write_along_axis(primitive_state, 1, n - num_ghost_cells, n, right_state)
 
         if bs.right_boundary == FIXED_BOUNDARY_OPEN_MOMENTUM:
             raise NotImplementedError("FIXED_BOUNDARY_OPEN_MOMENTUM is not implemented for 1D yet")
