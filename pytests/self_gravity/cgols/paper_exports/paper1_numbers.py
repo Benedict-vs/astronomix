@@ -468,6 +468,7 @@ def numbers():
     yield from numbers_v12()
     yield from numbers_v13()
     yield from numbers_v14_wide()
+    yield from numbers_v15_sensitivity()
 
 
 # --------------------------------------------------------------------------- numbers, v14 (asgard-papers #1)
@@ -1560,6 +1561,7 @@ def figures():
     for key, path, script, caption, runs in entries:
         yield key, path, dict(caption_hint=caption, runs=runs, script=CGOLS / script)
     yield from figures_v13()
+    yield from figures_v15_sensitivity()
 
 
 # --------------------------------------------------------------------------- numbers, v12 (asgard-papers #9, abundances)
@@ -2177,6 +2179,237 @@ def figures_v13():
     )  # fmt: skip
 
 
+# --------------------------------------------------------------------------- numbers and figures, v15 (asgard-papers #16)
+SENS_RUNS_256 = ["A-256 FD sensitivity (averaged)", "A-256 FV sensitivity (averaged)"]
+SENS_RUNS_128 = ["A-128 FV sensitivity (averaged)", "A-128 FD sensitivity (averaged)"]
+SENS_RUN_NOFOFC = "A-256 FV sensitivity (averaged, no flux correction)"
+SENS_GROWTH_RUNS = {"fv256": "A-256 FV tangent growth", "fv256_nofofc": "A-256 FV tangent growth (no flux correction)",
+                    "fv128": "A-128 FV tangent growth", "wenoz128": "A-128 WENO-Z tangent growth"}  # fmt: skip
+SENS_FD_EPS = 0.002  # step of the WENO-Z maps (0.01 is their linearity check); cgols_sensitivity_fv.FD_MAP_EPS
+
+
+def _sensitivity_v15():
+    """(module cgols_sensitivity_fv, metrics 256^3, 256^3 without the flux correction, 128^3), or None."""
+    import cgols_sensitivity_fv as sens
+
+    files = [*sens.paths(256), *sens.paths(256, "nofofc"), *sens.paths(128)]
+    files += [sens.growth_path(name) for name in SENS_GROWTH_RUNS]
+    missing = [p for p in files if not os.path.isfile(p)]
+    if missing:
+        print(f"skipped the v15 sensitivity keys and figures: missing {missing}")
+        return None
+    return sens, sens.metrics(256), sens.metrics(256, "nofofc"), sens.metrics(128)
+
+
+def numbers_v15_sensitivity():
+    """Yield (key, kwargs for export_number) for the sensitivity keys of asgard-papers #16, plan (a) of 21 Dec.
+
+    WENO-Z (production FD) time-averaged central differences at 256^3 for the maps and the statistics; the FV
+    forward-mode tangent checked against its central differences at 128^3, where it passes (it fails at 256^3,
+    with and without the first-order flux correction). Definitions in cgols_sensitivity_fv.py: halo = pixels
+    brighter than the median emitting pixel of the unperturbed averaged map at |z| > 1 kpc; errors over the
+    absolute maps, statistics over dS / S. The older WENO-JS keys (SXTangentFDCheck, SXsensEdotPositiveFraction,
+    LxSensMdot, LxSensEdot, ...) keep their values and meanings.
+    """
+    loaded = _sensitivity_v15()
+    if loaded is None:
+        return
+    sens, a, nf, b = loaded
+    script = CGOLS / "cgols_sensitivity_fv.py"
+    data_256 = [Path(p) for p in sens.paths(256)]
+    data_128 = [Path(p) for p in sens.paths(128)]
+    data_nofofc = [Path(p) for p in sens.paths(256, "nofofc")[:2]]
+    data_growth = [Path(sens.growth_path(name)) for name in SENS_GROWTH_RUNS]
+    common = ("model A, float64, 30 Myr, edge-on maps averaged over the 1 Myr before 30 Myr (16 samples at 256^3, "
+              "8 at 128^3; cgols_sensitivity_avg.py); FD = WENO-Z (production), FV = VL2 + PLM + HLLC; S_X = AtomDB "
+              "0.3-1.0 keV photons after N_H = 4e20 cm^-2 (Z = Z_sun A09); central difference [S(1 + eps) - "
+              "S(1 - eps)] / 2 eps of the averaged map; halo = pixels brighter than the median emitting pixel of the "
+              "unperturbed averaged map at |z| > 1 kpc (no |z| cut)")  # fmt: skip
+    pct = lambda v: f"{100 * v:.0f} %"
+    l2 = lambda r, name, k, eps: r[f"l2__{name}__{k}__{eps:g}"]
+    fv_eps = (0.01, 0.002, 0.001)
+    ladder = lambda r, name, k: " / ".join(pct(l2(r, name, k, e)) for e in fv_eps)
+    top = lambda r, name, k: " / ".join(pct(r[f"top__{name}__{k}__{e:g}"]) for e in fv_eps)
+    both = lambda r, name, k: f"{ladder(r, name, k)} (top-300 {top(r, name, k)})"
+    box = lambda r, src, k: f"{r[f'box__{src}__sx_atomdb__{k}']:+.2f}"
+    fv_box = lambda r, k: " / ".join(box(r, f"fv{e:g}", k) for e in fv_eps)
+    span = lambda vals: f"{100 * min(vals):.0f}-{100 * max(vals):.0f} %"
+
+    # --- SXTangentFDCheckFV: 128^3 (passes); the 256^3 failure, the no-correction run, the growth logs
+    value = max(l2(b, "sx_atomdb", k, 0.001) for k in "ME")
+    g = {name: sens.growth(name) for name in SENS_GROWTH_RUNS}
+    gtxt = lambda name, ts: ", ".join(f"{g[name][t][0]:.2g} / {g[name][t][1]:.2g} at {t:g} Myr" for t in ts)
+    late_128 = [g["fv128"][t] for t in g["fv128"] if t >= 22]
+    wenoz_nan = min(t for t, (mx, _) in g["wenoz128"].items() if not np.isfinite(mx))
+    wenoz_jump = min(t for t, (mx, _) in g["wenoz128"].items() if not np.isfinite(mx) or mx > 1e6)
+    yield "SXTangentFDCheckFV", dict(
+        value=100.0 * value, unit="percent", status="provisional", convergence=None, digits=2,
+        description=f"Error of the forward-mode FV tangent of the time-averaged S_X map against the FV central "
+                    f"difference at the smallest step, eps = 1e-3, at 128^3: relative L2 ||t - fd|| / ||fd|| over all "
+                    f"halo pixels, the larger of the two directions (dS_X/dln Edot; dS_X/dln Mdot "
+                    f"{pct(l2(b, 'sx_atomdb', 'M', 0.001))}); {common}. The tangent passes at 128^3. Relative L2 at "
+                    f"eps = 0.01 / 0.002 / 0.001 and the median relative error |t - fd| / max(|t|, |fd|) over the 300 "
+                    f"halo pixels with the largest |t|, 128^3: S_X, d/dln Edot {both(b, 'sx_atomdb', 'E')}, d/dln Mdot "
+                    f"{both(b, 'sx_atomdb', 'M')}; Sigma, d/dln Edot {both(b, 'sigma', 'E')}, d/dln Mdot "
+                    f"{both(b, 'sigma', 'M')}; box d ln S_X/d ln Mdot and /d ln Edot: tangent {box(b, 'tangent', 'M')} "
+                    f"and {box(b, 'tangent', 'E')}, central differences {fv_box(b, 'M')} and {fv_box(b, 'E')}. "
+                    f"At 256^3 the tangent FAILS the same check: S_X, d/dln Edot {both(a, 'sx_atomdb', 'E')}, d/dln "
+                    f"Mdot {both(a, 'sx_atomdb', 'M')}; Sigma, d/dln Edot {ladder(a, 'sigma', 'E')}, d/dln Mdot "
+                    f"{ladder(a, 'sigma', 'M')}; box d ln S_X/d ln Edot: tangent {box(a, 'tangent', 'E')} against "
+                    f"{fv_box(a, 'E')} from the central differences, d ln Mdot: {box(a, 'tangent', 'M')} against "
+                    f"{fv_box(a, 'M')}. In the smooth wind the 256^3 tangent is right (mid-plane d ln n/d ln Mdot "
+                    f"{a['point_wind__0_3__M__tangent']:+.2f} and d ln n/d ln Edot {a['point_wind__0_3__E__tangent']:+.2f} "
+                    f"at x = 0, z = 3 kpc, the CC85 values); the errors come from the cavity walls and the entrained "
+                    f"disc gas. The FV central differences themselves scatter with eps at 256^3 (secants at 0.002 and "
+                    f"0.001 differ by {span([a[f'fvlin__{n}__{k}__0.002'] for n in ('sx_atomdb', 'sigma') for k in 'ME'])}"
+                    f" over the halo). Without the first-order flux correction (side branch sens-nofofc, otherwise the "
+                    f"same run) the check is worse: S_X, d/dln Edot {ladder(nf, 'sx_atomdb', 'E')}, d/dln Mdot "
+                    f"{ladder(nf, 'sx_atomdb', 'M')}; box d ln S_X/d ln Edot: tangent {box(nf, 'tangent', 'E')} against "
+                    f"{fv_box(nf, 'E')}. Growth logs of the FV tangent (max / rms of |d ln rho/d ln Edot| over the 3D "
+                    f"state, direction Edot): 256^3 {gtxt('fv256', (20, 24, 25, 30))}, an abrupt jump between 24 and "
+                    f"25 Myr, then growth; the same without the flux correction ({gtxt('fv256_nofofc', (24, 25, 30))}), "
+                    f"so the correction is not the cause; 128^3 stays bounded (max <= "
+                    f"{max(v[0] for v in g['fv128'].values()):.0f}, rms {min(v[1] for v in late_128):.1f}-"
+                    f"{max(v[1] for v in late_128):.1f} from 22 Myr). For comparison the exact WENO-Z tangent at 128^3 "
+                    f"grows by tens of orders of magnitude per Myr from {wenoz_jump:g} Myr and is NaN at "
+                    f"{wenoz_nan:g} Myr.",
+        runs=SENS_RUNS_128 + SENS_RUNS_256 + [SENS_RUN_NOFOFC] + list(SENS_GROWTH_RUNS.values()),
+        data=data_128 + data_256 + data_nofofc + data_growth, script=script,
+    )  # fmt: skip
+
+    # --- SXLinearRangeFD: WENO-Z 256^3, the secants at eps = 0.01 and 0.002 agree
+    lin = {(n, k): a[f"fdlin__{n}__{k}__0.01"] for n in ("sx_atomdb", "sigma") for k in "ME"}
+    passing = max(lin[("sx_atomdb", k)] for k in "ME") < 0.1
+    yield "SXLinearRangeFD", dict(
+        value=1.0 if passing else None, unit="percent", status="provisional", convergence=None, digits=2,
+        description=f"Largest tested change of the loading (eps, in per cent) up to which the time-averaged WENO-Z S_X "
+                    f"response at 256^3 is linear. Criterion: the central difference at eps agrees with the one at "
+                    f"eps = 0.002 to better than 10 % (relative L2 over the halo pixels) in both directions; tested eps "
+                    f"= 0.01 and 0.002 only, so the value is a lower bound; {common}. Agreement of eps = 0.01 with "
+                    f"0.002 at 256^3: S_X {pct(lin[('sx_atomdb', 'E')])} (d/dln Edot) and "
+                    f"{pct(lin[('sx_atomdb', 'M')])} (d/dln Mdot); Sigma {pct(lin[('sigma', 'E')])} and "
+                    f"{pct(lin[('sigma', 'M')])}. The halo statistics move by at most one percentage point between the "
+                    f"two steps (S_X brightens with Edot in {pct(a['pos__fd0.01__sx_atomdb__E'])} / "
+                    f"{pct(a['pos__fd0.002__sx_atomdb__E'])} of the halo pixels). 128^3, WENO-Z, eps = 0.01 and 0.002 "
+                    f"against 0.001: S_X {pct(b['fdlin__sx_atomdb__E__0.01'])} / {pct(b['fdlin__sx_atomdb__E__0.002'])} "
+                    f"(Edot), {pct(b['fdlin__sx_atomdb__M__0.01'])} / {pct(b['fdlin__sx_atomdb__M__0.002'])} (Mdot). "
+                    f"The FV central differences at 256^3 are not linear in this sense (SXTangentFDCheckFV).",
+        runs=SENS_RUNS_256[:1] + SENS_RUNS_128[1:], data=data_256[2:] + data_128[2:], script=script,
+    )  # fmt: skip
+
+    # --- SXsensEdotPositiveFractionFD
+    stat = lambda r, src, name, k, band="": (f"{pct(r[f'pos{band}__{src}__{name}__{k}'])} (median "
+                                             f"{r[f'median{band}__{src}__{name}__{k}']:+.2f})")  # fmt: skip
+    fv3 = lambda r, name, k, band="": " / ".join(pct(r[f"pos{band}__fv{e:g}__{name}__{k}"]) for e in fv_eps)
+    yield "SXsensEdotPositiveFractionFD", dict(
+        value=100.0 * a["pos__fd0.002__sx_atomdb__E"], unit="percent", status="provisional", convergence=None,
+        description=f"Fraction of the halo pixels in which S_X brightens with the energy loading, d ln S_X/d ln Edot > "
+                    f"0, in the time-averaged WENO-Z central-difference map at eps = 0.002, 256^3; {common}. Median "
+                    f"{a['median__fd0.002__sx_atomdb__E']:+.2f}; {pct(a['pos__fd0.01__sx_atomdb__E'])} at eps = 0.01. "
+                    f"FV central differences at 256^3: {fv3(a, 'sx_atomdb', 'E')} at eps = 0.01 / 0.002 / 0.001. "
+                    f"128^3: WENO-Z {stat(b, 'fd0.002', 'sx_atomdb', 'E')}, FV tangent "
+                    f"{stat(b, 'tangent', 'sx_atomdb', 'E')}, FV central difference "
+                    f"{stat(b, 'fv0.002', 'sx_atomdb', 'E')} (eps = 0.002). Sigma at 256^3 (WENO-Z, eps = 0.002): "
+                    f"d ln Sigma/d ln Mdot > 0 in {stat(a, 'fd0.002', 'sigma', 'M')}, d ln Sigma/d ln Edot > 0 in "
+                    f"{stat(a, 'fd0.002', 'sigma', 'E')} of the halo pixels. The WENO-JS tangent of "
+                    f"SXsensEdotPositiveFraction is a different quantity (instantaneous map).",
+        runs=SENS_RUNS_256 + SENS_RUNS_128, data=data_256 + data_128, script=script,
+    )  # fmt: skip
+
+    # --- SXsensMdotPositiveFraction{OneTwo,TwoFour,FourTen}Kpc
+    words = {(1.0, 2.0): ("OneTwo", "1-2"), (2.0, 4.0): ("TwoFour", "2-4"), (4.0, 10.0): ("FourTen", "4-10")}
+    whole = (f"whole halo {stat(a, 'fd0.002', 'sx_atomdb', 'M')} at 256^3 and {stat(b, 'fd0.002', 'sx_atomdb', 'M')} at "
+             "128^3")  # fmt: skip
+    for (lo, hi), (word, label) in words.items():
+        band = f"_band{lo:g}-{hi:g}"
+        yield f"SXsensMdotPositiveFraction{word}Kpc", dict(
+            value=100.0 * a[f"pos{band}__fd0.002__sx_atomdb__M"], unit="percent", status="provisional",
+            convergence=None,
+            description=f"Fraction of the halo pixels at {lo:g} < |z| <= {hi:g} kpc in which S_X brightens with the "
+                        f"mass loading, d ln S_X/d ln Mdot > 0, in the time-averaged WENO-Z central-difference map at "
+                        f"eps = 0.002, 256^3 ({a[f'npix{band}__fd0.002__sx_atomdb__M']} pixels, the halo pixels of the "
+                        f"other keys in this band); {common}. Median {a[f'median{band}__fd0.002__sx_atomdb__M']:+.2f}; "
+                        f"{stat(a, 'fd0.01', 'sx_atomdb', 'M', band)} at eps = 0.01. 128^3, WENO-Z, eps = 0.002: "
+                        f"{stat(b, 'fd0.002', 'sx_atomdb', 'M', band)}. FV, same band: 128^3 tangent "
+                        f"{stat(b, 'tangent', 'sx_atomdb', 'M', band)}, central difference "
+                        f"{stat(b, 'fv0.002', 'sx_atomdb', 'M', band)} (eps = 0.002); 256^3 central differences "
+                        f"{fv3(a, 'sx_atomdb', 'M', band)} at eps = 0.01 / 0.002 / 0.001 (they scatter with eps). "
+                        f"Bands 1-2 / 2-4 / 4-10 kpc (WENO-Z, 256^3): "
+                        + " / ".join(pct(a[f"pos_band{x:g}-{y:g}__fd0.002__sx_atomdb__M"]) for x, y in words)
+                        + f"; {whole}.",
+            runs=SENS_RUNS_256 + SENS_RUNS_128, data=data_256 + data_128, script=script,
+        )  # fmt: skip
+
+    # --- LxSensMdotFD, LxSensEdotFD
+    for k, word, name in (("M", "Mdot", "mass"), ("E", "Edot", "energy")):
+        yield f"LxSens{word}FD", dict(
+            value=a[f"box__fd0.002__sx_atomdb__{k}"], unit="", status="provisional", convergence=None, digits=2,
+            description=f"d ln L_X / d ln {word}: response of the soft X-ray photon luminosity of the whole box (AtomDB "
+                        f"0.3-1.0 keV, absorbed; the sum of the edge-on S_X map) to the {name} loading, sum(dS_X) / "
+                        f"sum(S_X) from the time-averaged WENO-Z central difference at eps = 0.002, 256^3; {common}. "
+                        f"eps = 0.01: {box(a, 'fd0.01', k)}. FV at 256^3: central differences {fv_box(a, k)} at eps = "
+                        f"0.01 / 0.002 / 0.001; the FV tangent gives {box(a, 'tangent', k)}, but fails its check there "
+                        f"(SXTangentFDCheckFV; without the flux correction {box(nf, 'tangent', k)}). 128^3: WENO-Z "
+                        f"{box(b, 'fd0.002', k)} (eps = 0.002), FV tangent {box(b, 'tangent', k)}, FV central "
+                        f"differences {fv_box(b, k)}. The WENO-JS tangent of LxSens{word} is a different quantity "
+                        f"(instantaneous map).",
+            runs=SENS_RUNS_256 + SENS_RUNS_128 + [SENS_RUN_NOFOFC], data=data_256 + data_128 + data_nofofc[:1],
+            script=script,
+        )  # fmt: skip
+
+    # --- SensMapDiffFVFD: like for like, both central differences at eps = 0.002, 256^3
+    diffs = {(n, k): a[f"diff_fdfd__{n}__{k}"] for n in ("sx_atomdb", "sigma") for k in "ME"}
+    yield "SensMapDiffFVFD", dict(
+        value=100.0 * diffs[("sx_atomdb", "E")], unit="percent", status="provisional", convergence=None, digits=2,
+        description=f"Relative L2 difference ||d_FV - d_FD|| / ||d_FD|| of the time-averaged sensitivity maps of the "
+                    f"two schemes, both central differences at eps = 0.002 (like for like), over the FV halo pixels, "
+                    f"dS_X/dln Edot at 256^3; {common}. dS_X/dln Mdot {pct(diffs[('sx_atomdb', 'M')])}, dSigma/dln "
+                    f"Edot {pct(diffs[('sigma', 'E')])}, dSigma/dln Mdot {pct(diffs[('sigma', 'M')])}. The signs and "
+                    f"halo statistics agree (S_X brightens with Edot in {pct(a['pos__fv0.002__sx_atomdb__E'])} (FV) and "
+                    f"{pct(a['pos__fd0.002__sx_atomdb__E'])} (WENO-Z) of the halo pixels; Sigma rises with Mdot in "
+                    f"{pct(a['pos__fv0.002__sigma__M'])} and {pct(a['pos__fd0.002__sigma__M'])}). Part of the "
+                    f"difference is the scatter of the FV central differences with eps at 256^3 (SXTangentFDCheckFV). "
+                    f"128^3, same metric: {span([b[f'diff_fdfd__{n}__{k}'] for n, k in diffs])} (dS_X/dln Edot "
+                    f"{pct(b['diff_fdfd__sx_atomdb__E'])}).",
+        runs=SENS_RUNS_256 + SENS_RUNS_128, data=data_256 + data_128, script=script,
+    )  # fmt: skip
+
+
+def figures_v15_sensitivity():
+    """Draw the sensitivity figures of asgard-papers #16, plan (a), and yield them for export_figure."""
+    loaded = _sensitivity_v15()
+    if loaded is None:
+        return
+    sens, a, _, b = loaded
+    script = CGOLS / "cgols_sensitivity_fv.py"
+    out = {"sensitivity_FD_A256": PAPER1_FIGURES / "sensitivity_FD_A256.png",
+           "sensitivity_FV_check_A128": PAPER1_FIGURES / "sensitivity_FV_check_A128.png"}  # fmt: skip
+    common = ("model A, float64, 30 Myr, edge-on maps averaged over the 1 Myr before 30 Myr; S_X in AtomDB 0.3-1.0 "
+              "keV photons after N_H = 4e20 cm^-2 (Z = Z_sun A09); pixels fainter than the median emitting pixel of "
+              "the unperturbed averaged map blanked (the pixels of the sensitivity keys); |z| < 7 kpc shown")  # fmt: skip
+    sens.draw_fd_maps(out["sensitivity_FD_A256"], res=256, eps=SENS_FD_EPS)
+    yield "sensitivity_FD_A256", out["sensitivity_FD_A256"], dict(
+        caption_hint="Sensitivity of the production FD solver (WENO-Z) to the loading, from time-averaged central "
+                     f"differences at eps = {SENS_FD_EPS:g}, 256^3 (16 samples): top, d ln Sigma/d ln Mdot and d ln "
+                     f"Sigma/d ln Edot; bottom, d ln S_X/d ln Mdot and d ln S_X/d ln Edot; {common}; one symmetric "
+                     f"colour scale per row. Linear: eps = 0.01 gives the same maps to "
+                     f"{100 * max(a[f'fdlin__{n}__{k}__0.01'] for n in ('sx_atomdb', 'sigma') for k in 'ME'):.0f} % "
+                     "(SXLinearRangeFD)",
+        runs=SENS_RUNS_256[:1], script=script,
+    )  # fmt: skip
+    sens.draw_check(out["sensitivity_FV_check_A128"], res=128, fv_eps=0.001)
+    yield "sensitivity_FV_check_A128", out["sensitivity_FV_check_A128"], dict(
+        caption_hint="Validation of the forward-mode tangent of the FV solver (VL2 + PLM + HLLC) at 128^3 (8 "
+                     "samples): log-derivative maps d ln Sigma/d ln Mdot, d ln Sigma/d ln Edot, d ln S_X/d ln Mdot, "
+                     "d ln S_X/d ln Edot (columns) from the tangent (top) and from the FV central difference at eps = "
+                     f"1e-3 (bottom); {common}; one symmetric colour scale per column, set by the central difference. "
+                     f"Relative L2 over the halo {100 * b['l2__sx_atomdb__E__0.001']:.0f} % (S_X, Edot) and "
+                     f"{100 * b['l2__sx_atomdb__M__0.001']:.0f} % (S_X, Mdot) (SXTangentFDCheckFV); at 256^3 the "
+                     f"tangent fails the same check ({100 * a['l2__sx_atomdb__E__0.001']:.0f} %)",
+        runs=SENS_RUNS_128[:1], script=script,
+    )  # fmt: skip
+
+
 # --------------------------------------------------------------------------- software versions (asgard-papers #19)
 
 SOFTWARE_FILE = HERE / "paper1_software.yaml"
@@ -2232,7 +2465,8 @@ def main():
     for key, entry in numbers():
         keys["numbers"].add(key)
         used_runs.update(entry.get("runs") or [])
-        print(f"{key:32s} {entry['value']:11.4g} {entry['unit']:8s} {entry['status']:15s} {entry['convergence']}")
+        value = "None" if entry["value"] is None else f"{entry['value']:11.4g}"
+        print(f"{key:32s} {value:>11s} {entry['unit']:8s} {entry['status']:15s} {entry['convergence']}")
         if not args.dry_run:
             export_number(PAPER, key, **entry)
     for key, path, entry in figures():

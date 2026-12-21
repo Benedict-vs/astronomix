@@ -9,7 +9,8 @@
 # confidence: certain = commit logged at launch or checkout state at launch read back;
 # likely = reported second-hand (JUPITER) or inferred from timestamps.
 #
-# All commits are on main of the fork. Between them the finite-difference hydro solver used by
+# All commits are on main of the fork, except 2c6a5589 (side branch sens-nofofc, the #16 no-flux-correction
+# test runs; see their records). Between them the finite-difference hydro solver used by
 # models A and C is unchanged; the commits differ by opt-in additions (model C cluster options,
 # FV reconstruction and sharding, cooling, MHD, in-situ emission maps, float64 mode).
 
@@ -102,4 +103,68 @@ runs:
     commits: {"Sigma, float64": 943b21c, "Sigma, float32": b2a54b9, "X-ray, float64": 335c234}
     machine: local
     evidence: "run_issue4_{d,e,g}.sh launch times against the worktree reflogs"
+    confidence: certain
+  A-128 FD sensitivity (averaged):
+    commit: 49d07ad
+    machine: local
+    evidence: >-
+      asgard_issue16/run_avg.log 11-24 11:11 start (49d07ad, worktree sens32_wt); WENO-Z central differences of
+      the 1 Myr averaged maps (8 samples), cgols_sensitivity_avg.py
+    confidence: certain
+  A-128 FV sensitivity (averaged):
+    commit: 44cc4f3
+    machine: local
+    evidence: >-
+      asgard_issue16/run_tobias.log 11-25 09:16 "B3" start (44cc4f3, worktree sens32_wt); FV jvp and central
+      differences of the 1 Myr averaged maps (8 samples), cgols_sensitivity_avg.py
+    confidence: certain
+  A-256 FV sensitivity (averaged):
+    commit: 44cc4f3
+    machine: local
+    evidence: >-
+      asgard_issue16/run_d256.log 12-16 05:57 "fv start" (44cc4f3, worktree sens32_wt); FV jvp and central
+      differences of the 1 Myr averaged maps (16 samples), cgols_sensitivity_avg.py
+    confidence: certain
+  A-256 FD sensitivity (averaged):
+    commit: 44cc4f3
+    machine: local
+    evidence: >-
+      asgard_issue16/run_d256.log 12-16 07:10 "wenoz start" (44cc4f3, worktree sens32_wt); WENO-Z central
+      differences of the 1 Myr averaged maps (16 samples) at eps = 0.01 and 0.002, cgols_sensitivity_avg.py
+    confidence: certain
+  A-256 FV sensitivity (averaged, no flux correction):
+    commit: 2c6a5589
+    machine: local
+    evidence: >-
+      asgard_issue16/run_d256.log 12-21 05:25 "nofofc jvp 256" and 05:46 "nofofc fd 256" starts (2c6a5589,
+      worktree sens_wt); NOT on main: side branch sens-nofofc (44cc4f3 plus the CGOLS_SENS_NO_FOFC=1 switch that
+      turns off the first-order flux correction); FV jvp and central differences, 16 samples
+    confidence: certain
+  A-256 FV tangent growth:
+    commit: 44cc4f3
+    machine: local
+    evidence: >-
+      asgard_issue16/run_d256.log 12-20 07:49 "fv growth start" (44cc4f36); max / rms of the FV tangent
+      (direction Edot) per 1 Myr segment, CGOLS_SENS_MODE=growth of cgols_sensitivity_avg.py
+    confidence: certain
+  A-256 FV tangent growth (no flux correction):
+    commit: 2c6a5589
+    machine: local
+    evidence: >-
+      asgard_issue16/run_d256.log 12-21 02:51 "nofofc growth 256" (2c6a5589, branch sens-nofofc, not on main),
+      CGOLS_SENS_NO_FOFC=1
+    confidence: certain
+  A-128 FV tangent growth:
+    commit: 2c6a5589
+    machine: local
+    evidence: >-
+      asgard_issue16/run_d256.log 12-21 05:22 "fv growth 128" (2c6a5589, branch sens-nofofc, not on main) with
+      the flux correction on (CGOLS_SENS_NO_FOFC unset), i.e. the FV step of 44cc4f3
+    confidence: certain
+  A-128 WENO-Z tangent growth:
+    commit: 839fb09
+    machine: local
+    evidence: >-
+      asgard_issue16/run_tobias.log 11-25 04:16 "A start" (839fb09), growth rc=0 at 05:02; exact WENO-Z
+      tangent (CGOLS_SENS_WENO_Z=1, CGOLS_SENS_FROZEN=0), direction Edot
     confidence: certain
