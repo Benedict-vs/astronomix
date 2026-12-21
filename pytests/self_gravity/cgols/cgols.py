@@ -53,7 +53,7 @@ Four deliberate deviations remain:
      equivalents.
 
 Structurally different numerics (equivalent physics, never bit-identical):
-WENO5 finite-difference + RK4_LSRK at CFL 0.9 in float32 (CGOLS_X64=1: float64)
+WENO5 finite-difference + LSRK4 at CFL 0.9 in float32 (CGOLS_X64=1: float64)
 on the PALLAS backend
 vs Cholla's VL + PLMC + HLLC finite-volume (2nd order) at CFL 0.3 in double.
 CGOLS_CFL=0.3 gives the closer CFL match at ~3x cost. At this resolution the
@@ -334,11 +334,12 @@ from astronomix.option_classes.simulation_config import (
     FINITE_VOLUME,
     HLL,
     HLLC,
+    LSRK4,
     OPEN_BOUNDARY_DIODE,
     PALLAS,
+    PIECEWISE_LINEAR,
     POSITIVITY_HARD_FLOOR,
-    PPM,
-    RK4_LSRK,
+    VAN_LEER,
     VL2,
     SIMPLE_SOURCE,
     TO_DISK,
@@ -349,6 +350,8 @@ from astronomix.option_classes.simulation_config import (
     BackendConfig,
     BoundarySettings,
     BoundarySettings1D,
+    FDSolverConfig,
+    FVSolverConfig,
     GravityConfig,
     PositivityConfig,
     StaticFloatVector,
@@ -411,13 +414,28 @@ from astronomix._modules._cooling._cooling import (
     tabulated_cooling_from_curve,
 )
 from astronomix.parallel import barrier
+from astronomix.setup_helpers.restart import latest_checkpoint_step
 from astronomix._spatial_operators._differencing import _interface_field_divergence
-from astronomix.analysis_helpers.emission import (
-    EmissionMapSettings,
-    emission_conversions,
-    emission_maps,
-    load_xray_emissivity_table,
-)
+
+# The emission maps of the frames (CGOLS_EMISSION_FRAMES) need
+# astronomix/analysis_helpers/emission.py, which a library without it (the
+# upstream port before its task M4) does not have. Its absence is reported where
+# CGOLS_EMISSION_FRAMES is parsed, so a run that asks for the maps stops at
+# startup instead of writing frames without them; CGOLS_EMISSION_FRAMES=0 runs
+# without the module.
+try:
+    from astronomix.analysis_helpers.emission import (
+        EmissionMapSettings,
+        emission_conversions,
+        emission_maps,
+        load_xray_emissivity_table,
+    )
+
+    _EMISSION_IMPORT_ERROR = None
+except ModuleNotFoundError as _error:
+    if _error.name not in ("astronomix.analysis_helpers.emission", "astronomix.analysis_helpers"):
+        raise
+    _EMISSION_IMPORT_ERROR = _error
 
 jax.config.update("jax_enable_x64", X64)
 
@@ -1257,6 +1275,17 @@ if CHEMISTRY:
         raise SystemExit(f"CGOLS_CHEM_SOLVER must be 'kernel' or 'kvaerno5', got {CHEM_SOLVER!r}")
     if jax.process_count() > 1:
         raise SystemExit("CGOLS_CHEMISTRY=1 is not wired for multi-process runs yet")
+    # The chemistry setup lives in cgols_chemistry.py next to this script
+    # (imported lazily below). On the upstream port it is not there until its
+    # own task (G1b); stop here rather than at the first lazy import.
+    import importlib.util
+
+    if importlib.util.find_spec("cgols_chemistry") is None:
+        raise SystemExit(
+            "CGOLS_CHEMISTRY=1 needs cgols_chemistry.py next to cgols.py (and on "
+            "sys.path); it is not part of this checkout (on the upstream port it "
+            "comes with task G1b)."
+        )
     if "CGOLS_IC_TAG" not in os.environ:
         IC_TAG += f"_chem{CHEM_DISK_T_OVER_MU:g}"  # the IC file holds the species too
 
@@ -1420,6 +1449,13 @@ if EMISSION_FRAMES not in ("0", "y", "xy"):
     raise SystemExit(
         f"CGOLS_EMISSION_FRAMES must be '0', 'y' or 'xy', got {EMISSION_FRAMES!r}"
     )
+if EMISSION_FRAMES != "0" and _EMISSION_IMPORT_ERROR is not None:
+    raise SystemExit(
+        f"CGOLS_EMISSION_FRAMES={EMISSION_FRAMES} needs the emission maps of "
+        "astronomix/analysis_helpers/emission.py, which this astronomix does not have "
+        f"({_EMISSION_IMPORT_ERROR}; on the upstream port it comes with task M4). "
+        "Set CGOLS_EMISSION_FRAMES=0 to write frames without the maps."
+    )
 
 RESTART_FROM = os.environ.get("CGOLS_RESTART_FROM", "")
 RESTART_STEP = os.environ.get("CGOLS_RESTART_STEP", "")
@@ -1456,8 +1492,25 @@ CFL = float(os.environ.get("CGOLS_CFL", "0.9" if SOLVER == "fd" else "0.4"))
 # or hlle (VL2's HLL: diffuses contacts like the fd Lax-Friedrichs splitting).
 # The VL2 scheme accepts no other solver for hydro (LLF needs donor cell).
 RIEMANN = os.environ.get("CGOLS_RIEMANN", "hllc")
+# HLLC with Einfeldt's wave speeds (branch fv-cooling-hllce) was never on main
+# and is not ported; upstream's own opt-in HLLC_EINFELDT is a different
+# implementation that no CGOLS run has used, so it is not offered here either.
+if RIEMANN.lower() in ("hllce", "hllc_einfeldt", "einfeldt"):
+    raise ValueError(
+        f"CGOLS_RIEMANN={RIEMANN}: the HLLC-Einfeldt solver of branch fv-cooling-hllce "
+        "is not ported (port/PORT_SPEC.md, section 3), and upstream's HLLC_EINFELDT is "
+        "not wired into this driver. Use hllc or hlle."
+    )
 if RIEMANN not in ("hllc", "hlle"):
     raise ValueError(f"CGOLS_RIEMANN must be 'hllc' or 'hlle', got {RIEMANN!r}")
+# CGOLS_FV_FOFC=stepstart (the step-start first-order flux correction of the
+# same branch) is not ported either; only AthenaPK's correction exists here.
+if os.environ.get("CGOLS_FV_FOFC", "athenapk") != "athenapk":
+    raise ValueError(
+        f"CGOLS_FV_FOFC={os.environ['CGOLS_FV_FOFC']}: the step-start flux correction of "
+        "branch fv-cooling-hllce is not ported (port/PORT_SPEC.md, section 3); this "
+        "driver runs AthenaPK's first-order flux correction only (unset CGOLS_FV_FOFC)."
+    )
 # CGOLS_IC_SEED (seed-scatter runs): multiply the t = 0 density and pressure by
 # the same factor 1 + CGOLS_IC_NOISE * N(0, 1) per cell (temperature unchanged),
 # seeded, so repeated runs differ only in a tiny perturbation and their spread
@@ -1474,6 +1527,15 @@ if FV_RECON not in ("plm", "ppm"):
     raise ValueError(f"CGOLS_FV_RECON must be 'plm' or 'ppm', got {FV_RECON!r}")
 if FV_RECON != "plm" and SOLVER != "fv":
     raise ValueError("CGOLS_FV_RECON=ppm requires CGOLS_SOLVER=fv")
+# The PPM corrector of the VL2 scheme is not ported yet (port task FV3): the
+# library has no PPM reconstruction, so the run stops here instead of running
+# PLM under a ppm tag.
+if FV_RECON == "ppm":
+    raise SystemExit(
+        "CGOLS_FV_RECON=ppm: the PPM reconstruction of the VL2 corrector is not "
+        "available in this astronomix (upstream port; it comes with task FV3). "
+        "Use CGOLS_FV_RECON=plm."
+    )
 
 
 def _fv_num_ghost_cells(split, num_cells, recon, requested="auto"):
@@ -2431,23 +2493,34 @@ def _magnetic_field_ics(config, x1, y1, P_total, disk_fraction):
 # Initial-condition build
 # ---------------------------------------------------------------------------
 def _solver_config_kwargs():
-    """The SimulationConfig entries of the hydro solver (CGOLS_SOLVER)."""
+    """The SimulationConfig entries of the hydro solver (CGOLS_SOLVER).
+
+    The scheme settings go into the solver container of the mode
+    (``FDSolverConfig`` / ``FVSolverConfig``); the mode, the positivity config
+    and the ghost layer stay top-level SimulationConfig fields.
+    """
     if SOLVER == "fd":
         return dict(
             solver_mode=FINITE_DIFFERENCE,
-            # SSPRK4 (RK4_SSP) would be more robust to the strong wind-driven
-            # shocks, but it carries one more full-state register and OOMs at
-            # 512x512x1024. Staying on the memory-lean 2N-storage RK4_LSRK;
-            # stability at the sharp wind/disk contacts is handled by the
-            # positivity backstops below.
-            time_integrator=RK4_LSRK,
-            # Positivity: positivity-preserving WENO + dual energy (see PP_WENO
-            # / DUAL_ENERGY above). PositivityConfig keeps upstream's defaults:
-            # no per-step floor, clamped density/pressure in the wave-speed and
-            # time-step estimates only.
-            weno_positivity_preserving=PP_WENO,
-            dual_energy=DUAL_ENERGY,
-            weno_z=WENO_Z,
+            solver_config=FDSolverConfig(
+                # SSPRK4 would be more robust to the strong wind-driven shocks,
+                # but it carries one more full-state register and OOMs at
+                # 512x512x1024. Staying on the memory-lean 2N-storage LSRK4
+                # (formerly RK4_LSRK; the container's default is SSPRK54, so it
+                # must be set); stability at the sharp wind/disk contacts is
+                # handled by the positivity backstops below.
+                time_integrator=LSRK4,
+                # Positivity: positivity-preserving WENO + dual energy (see
+                # PP_WENO / DUAL_ENERGY above).
+                weno_positivity_preserving=PP_WENO,
+                dual_energy=DUAL_ENERGY,
+                weno_z=WENO_Z,
+                # Ideal MHD (CGOLS_MHD=1) only: conditional, so the hydro
+                # config keeps the container's default.
+                **(dict(ct_upwind_dissipation=CT_UPWIND) if MHD else {}),
+            ),
+            # PositivityConfig keeps the defaults: no per-step floor, clamped
+            # density/pressure in the wave-speed and time-step estimates only.
             positivity_config=PositivityConfig(
                 step_retry=STEP_RETRY and not BENCH_STEPS,
             ),
@@ -2461,18 +2534,23 @@ def _solver_config_kwargs():
     # config below (also the fd coupling), which keeps the Pallas stages.
     fv_kwargs = dict(
         solver_mode=FINITE_VOLUME,
-        time_integrator=VL2,
-        riemann_solver=HLLC if RIEMANN == "hllc" else HLL,
-        first_order_flux_correction=True,
+        solver_config=FVSolverConfig(
+            time_integrator=VL2,
+            # AthenaPK's van Leer PLM corrector (CGOLS_FV_RECON=plm, the only
+            # reconstruction available here, see FV_RECON). Explicit: the
+            # container's default limiter is MINMOD, which finalize_config
+            # would replace for VL2.
+            reconstruction=PIECEWISE_LINEAR,
+            limiter=VAN_LEER,
+            riemann_solver=HLLC if RIEMANN == "hllc" else HLL,
+            first_order_flux_correction=True,
+        ),
         positivity_config=PositivityConfig(
             per_step_mode=POSITIVITY_HARD_FLOOR,
             step_retry=STEP_RETRY and not BENCH_STEPS,
         ),
     )
-    # Only set for ppm, so that the plm config stays byte-identical.
-    if FV_RECON == "ppm":
-        fv_kwargs["limiter"] = PPM
-    # Likewise only a ghost layer above the scheme's minimum (a split whose
+    # Only a ghost layer above the scheme's minimum (a split whose
     # ghost-padded extent the minimum does not divide, see _fv_num_ghost_cells).
     if FV_NUM_GHOST_CELLS != FV_MIN_GHOST_CELLS:
         fv_kwargs["num_ghost_cells"] = FV_NUM_GHOST_CELLS
@@ -2562,21 +2640,12 @@ def build_config():
 
     config = SimulationConfig(
         memory_analysis=True,
-        # Build the padded helper data (here: only `r`, the cell-to-box-center
-        # distance the CGOLS wind needs) in host RAM and transfer it sharded.
-        # Built eagerly on GPU 0 instead, the (3, 1032, 1032, 2056) meshgrid +
-        # its moveaxis copy were 2 x 24.5 GiB on ONE device before the solver
-        # even started - that OOM'd the 1024 production run on a 141 GB H200
-        # (job 4635570).
-        #
-        # In the insitu regime this flips to False: `r` is then built inside a
-        # jit with out_shardings, so each PROCESS only materialises its own
-        # shard. At 2048 the host path would put a full 69 GB `r` in every
-        # rank's host RAM (~276 GB per 4-GPU node) - and the meshgrid blow-up
-        # is gone anyway, since get_helper_data now derives `r` from broadcast
-        # 1D axes. Left True below 2048 so every validated run keeps its exact
-        # (eagerly built, bit-identical) geometry.
-        host_helper_data=not INSITU_IC,
+        # The fork's host_helper_data switch (padded helper data built in host
+        # RAM for the file-IC runs) is gone with the upstream API: without a
+        # sharding the helper data is built eagerly on the device, with one
+        # inside a jit with out_shardings (each process only its own shard),
+        # and only the fields the active modules need, `r` from broadcast 1D
+        # axes (no (3, N, N, 2N) meshgrid).
         geometry=CARTESIAN,
         backend_config=BackendConfig(
             backend=PALLAS,
@@ -2592,7 +2661,9 @@ def build_config():
         **_solver_config_kwargs(),
         # Ideal MHD (CGOLS_MHD=1). Conditional kwargs, so the hydro config
         # stays byte-identical (a static argument: any change recompiles).
-        **(dict(mhd=True, ct_upwind_dissipation=CT_UPWIND) if MHD else {}),
+        # (ct_upwind_dissipation is a field of the FDSolverConfig, see
+        # _solver_config_kwargs.)
+        **(dict(mhd=True) if MHD else {}),
         # Benchmark mode: run exactly BENCH_STEPS equal-sized steps and print the
         # elapsed (post-compile) time so cgols_scaling.py can derive sec/step.
         # progress_bar / monitor add per-step host syncs, so drop them when timing.
@@ -2747,6 +2818,145 @@ def build_config():
 
     registered_variables = get_registered_variables(config)
     return config, registered_variables
+
+
+#: SimulationConfig fields that finalize_config derives (from the state shape
+#: and the scheme). Every other field this driver sets must come out of
+#: finalize_config unchanged: see finalize_cgols_config.
+_FINALIZE_DERIVED_FIELDS = (
+    "num_cells",
+    "box_size",
+    "grid_spacing",
+    "num_ghost_cells",
+    "boundary_handling",
+)
+
+
+def _expected_num_ghost_cells():
+    """The ghost layer of the fork's main for this run (None: not pinned).
+
+    FD hydrodynamics: 4 (the fork's finalize_config set 4 for 3D ghost cells;
+    upstream's _required_ghost_cells gives 3, or 4 with the dual energy, and
+    rounds it up to a multiple of 4 in 3D: also 4). FV VL2: the count of
+    _fv_num_ghost_cells (2 unless a split needs more; upstream: max(2, the
+    configured count)). FD MHD is not pinned: the upstream count (12 with the
+    positivity-preserving flux) is larger than the fork's 4, which upstream
+    found too few for the face-field stencils, and cannot be lowered.
+    """
+    if SOLVER == "fv":
+        return FV_NUM_GHOST_CELLS
+    if MHD:
+        return None
+    return 4
+
+
+def finalize_cgols_config(config, state_shape):
+    """``finalize_config`` plus the checks this driver relies on.
+
+    1. finalize_config must not change any field the driver set (it prints and
+       replaces some settings, e.g. the VL2 limiter, Riemann solver or gravity
+       coupling, the boundary handling); only the derived fields
+       (``_FINALIZE_DERIVED_FIELDS``, and the master switch
+       ``gravity_config.gravity``) may change. A silent change of the numerics
+       would otherwise only show up in the results.
+    2. The ghost layer must be the fork's (``_expected_num_ghost_cells``): the
+       frame callable slices the padded state with it, and the padded shard
+       layout (and the results) depend on it.
+    3. On a device mesh the ghost-padded extent ``cells + 2 g`` must divide by
+       the shard count of every split axis (the padded helper data and the
+       sharded Pallas stages are split along it).
+    """
+    finalized = finalize_config(config, state_shape)
+    # The state must carry every registered variable, the dual-energy row g
+    # included: the library would insert a missing g row by concatenation,
+    # i.e. into a new buffer, and donate_state could not consume the input.
+    num_vars = get_registered_variables(finalized).num_vars
+    if state_shape[0] != num_vars:
+        raise SystemExit(
+            f"The initial state has {state_shape[0]} variables, the registry of this "
+            f"config {num_vars} (with the dual-energy row g where it is on)."
+        )
+    changed = []
+    for name in SimulationConfig._fields:
+        if name in _FINALIZE_DERIVED_FIELDS:
+            continue
+        before, after = getattr(config, name), getattr(finalized, name)
+        if name == "gravity_config":
+            before = before._replace(gravity=after.gravity)
+        if before is not after and before != after:
+            changed.append(f"  {name}: {before!r}\n    -> {after!r}")
+    if changed:
+        raise SystemExit(
+            "finalize_config changed settings this driver sets (the run would not be "
+            "the configured one):\n" + "\n".join(changed)
+        )
+    g = finalized.num_ghost_cells
+    expected = _expected_num_ghost_cells()
+    if expected is not None and g != expected:
+        raise SystemExit(
+            f"finalize_config set {g} ghost cells; this run expects {expected} "
+            "(the fork's layout, see _expected_num_ghost_cells). The frames, the shard "
+            "layout and the results depend on it: check the change of the library."
+        )
+    if expected is None:
+        rprint(f"[config] {g} ghost cells (finalize_config)")
+    for axis, name in enumerate("xyz"):
+        shards = SHARD_SPLIT[axis + 1]
+        cells = (finalized.num_cells.x, finalized.num_cells.y, finalized.num_cells.z)[axis]
+        if shards > 1 and (cells + 2 * g) % shards:
+            raise SystemExit(
+                f"CGOLS_SHARD_SPLIT={SHARD_SPLIT}: the ghost-padded {name} extent "
+                f"{cells} + 2 x {g} = {cells + 2 * g} does not split into {shards} shards "
+                "(the padded helper data and the sharded Pallas stages need it)."
+            )
+    return finalized
+
+
+def _checkpoint_tree_keys(step_dir):
+    """The top-level names of the Orbax checkpoint tree in ``step_dir``."""
+    import orbax.checkpoint as ocp
+
+    checkpointer = ocp.Checkpointer(ocp.StandardCheckpointHandler())
+    try:
+        metadata = checkpointer.metadata(step_dir)
+    finally:
+        checkpointer.close()
+    tree = metadata.tree if hasattr(metadata, "tree") else metadata.item_metadata.tree
+    return set(tree.keys())
+
+
+def _restart_step(ckpt_dir):
+    """The checkpoint step a restart resumes from, after checking its format.
+
+    ``CGOLS_RESTART_STEP`` or the newest step (``latest_checkpoint_step`` is a
+    collective: every rank calls this). Refuses, with a message, a directory
+    without checkpoints and a checkpoint of the fork's old loop-carry format
+    (``key_data`` / ``key`` / ``forcing`` leaves): the upstream library writes
+    ``time``, ``primitive_state``, ``num_iterations`` and, with turbulence
+    driving only, ``turbulence_driving``, and its state layout and numerics are
+    not the fork's, so an old checkpoint is not a valid start of a port run.
+    """
+    step = int(RESTART_STEP) if RESTART_STEP else latest_checkpoint_step(ckpt_dir)
+    if step is None:
+        raise SystemExit(f"CGOLS_RESTART_FROM={RESTART_FROM}: no checkpoint in {ckpt_dir}")
+    step_dir = os.path.join(ckpt_dir, str(step))
+    if not os.path.isdir(step_dir):
+        raise SystemExit(f"CGOLS_RESTART_STEP={step}: no checkpoint directory {step_dir}")
+    keys = _checkpoint_tree_keys(step_dir)
+    old_format = keys & {"key_data", "key", "forcing"}
+    if old_format or not {"time", "primitive_state", "num_iterations"} <= keys:
+        raise SystemExit(
+            f"Checkpoint {step_dir} has the loop-carry tree {sorted(keys)}: "
+            + (
+                "the format of the fork's old astronomix (leaves "
+                f"{sorted(old_format)}). "
+                if old_format
+                else "not the format of this astronomix. "
+            )
+            + "This astronomix (upstream API) does not restart from it: resume the run "
+            "with the code that wrote it, or start a new run (new CGOLS_RUN_TAG)."
+        )
+    return step
 
 
 def _replicate(x, sharding):
@@ -3372,7 +3582,7 @@ def build_initial_conditions(sharding=None, save_potential=None):
         jnp.save(_ic_potential_path(), Phi_total)
     del Phi_total
 
-    config = finalize_config(config, initial_state.shape)
+    config = finalize_cgols_config(config, initial_state.shape)
 
     return initial_state, config, params, registered_variables
 
@@ -3403,7 +3613,7 @@ def load_initial_conditions():
         )
         initial_state = initial_state.astype(jnp.float64)
         Phi_total = Phi_total.astype(jnp.float64)
-    config = finalize_config(config, initial_state.shape)
+    config = finalize_cgols_config(config, initial_state.shape)
     return initial_state, config, build_simulation_params(Phi_total), registered_variables
 
 
@@ -4560,7 +4770,7 @@ if __name__ == "__main__":
                 RESOLUTION,
                 2 * RESOLUTION,
             )
-            config = finalize_config(config, _expected_shape)
+            config = finalize_cgols_config(config, _expected_shape)
             initial_state = None
             rprint(
                 "In-situ IC skipped on a restart leg: only the external "
@@ -4586,10 +4796,13 @@ if __name__ == "__main__":
                 if RESTART_FROM == "latest"
                 else (RESTART_FROM if os.path.isabs(RESTART_FROM) else _here(RESTART_FROM))
             )
+            # The sharding is passed on every path: with several processes an
+            # unsharded restore raises (it would target a device only process
+            # 0 can address).
             _restored, params, restart_state = restart_from_latest_checkpoint(
                 _ckpt_dir,
                 params,
-                step=(int(RESTART_STEP) if RESTART_STEP else None),
+                step=_restart_step(_ckpt_dir),
                 sharding=sharding,
             )
             _want_shape = (
