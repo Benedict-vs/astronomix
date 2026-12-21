@@ -109,10 +109,18 @@ def _num_vars(state_type, registered_variables):
     return registered_variables.num_vars
 
 
-def _random_state(num_vars, dimensionality, num_ghost_cells, seed=0):
-    """Random values of both signs on the padded grid."""
+def _random_state(num_vars, dimensionality, num_ghost_cells, specials=False, seed=0):
+    """Random values of both signs on the padded grid; with ``specials`` also a NaN, an infinity and a negative zero
+    in edge cells (their bits must be copied as they are)."""
     shape = (num_vars,) + tuple(n + 2 * num_ghost_cells for n in INTERIOR[:dimensionality])
-    return np.random.default_rng(seed).normal(size=shape).astype(np.float32)
+    state = np.random.default_rng(seed).normal(size=shape).astype(np.float32)
+    if not specials:
+        return state
+    g = num_ghost_cells
+    state[(0,) + (g,) * dimensionality] = np.nan
+    state[(num_vars - 1,) + (-g - 1,) * dimensionality] = np.inf
+    state[(min(1, num_vars - 1), g) + (-g - 1,) * (dimensionality - 1)] = -0.0
+    return state
 
 
 def _bits(array):
@@ -175,6 +183,24 @@ DIODE_CASES = {
         ],
     ),
 }
+
+
+@pytest.mark.parametrize("dimensionality", [1, 2, 3])
+@pytest.mark.parametrize("num_ghost_cells", [1, 2, 4])
+@pytest.mark.parametrize("state_type", STATE_TYPES)
+def test_open_fill_copies_the_bits_of_special_values(dimensionality, num_ghost_cells, state_type):
+    """The open fill copies the edge cells bit for bit, also a NaN, an infinity and a negative zero (a fill by
+    arithmetic instead of a copy or a select would change them)."""
+    per_axis = [OPEN] * dimensionality
+    config = _config(dimensionality, num_ghost_cells, per_axis)
+    registered_variables = get_registered_variables(config)
+    num_vars = _num_vars(state_type, registered_variables)
+    state = _random_state(num_vars, dimensionality, num_ghost_cells, specials=True)
+    filled = np.asarray(
+        _boundary_handler(jnp.asarray(state), config, registered_variables, SimulationParams(), state_type)
+    )
+    np.testing.assert_array_equal(_bits(filled), _bits(_reference_fill(state, num_ghost_cells, per_axis, state_type)))
+    assert np.isnan(filled).sum() > 1 and np.isinf(filled).sum() > 1
 
 
 @pytest.mark.parametrize("case", list(DIODE_CASES))

@@ -18,7 +18,8 @@ Lead: session "upstream-port". Written 2026-12-13; v3 the same day after Benedic
    only at small, marked insertion points (comment `# fork:` on each). The later move to Leonard's final main must
    stay a small step.
 2. **Default configurations are unchanged.** With none of our options set, the port traces the same program as
-   upstream. The upstream pytest suite must keep passing after every task (483 passed, 46 skipped on CPU at the base).
+   upstream. The upstream pytest suite must keep passing after every task (483 passed, 46 skipped on CPU at the first base
+   4e18d3a; the base is f5639bd4 since task UP1).
 3. **Our production numerics are kept** where a CGOLS production run depends on them (section 2). Where upstream
    changed numerics of code we do not own (float32 clock, SSPRK difference form, ghost-layer counts, FV wave
    speeds), we take upstream's and record the effect in the comparison runs.
@@ -187,6 +188,7 @@ Phase 2, core. Tasks in one batch touch disjoint files.
 | C4b | D8 F7, F19; D3 `prepare_step_params` with F5 | `time_integration.py`, new `_step_params.py` | potential keeps its sharding (no replicated copy); TO_DISK calls the callable once per segment + once at a cold start, in the order save -> callable; C0 still bit-identical; donated state not reused |
 | C4c | D8 F8, F9 structure | `simulation_helper_data.py` | sharded build equals the eager build to 8 ulp; no `(N,N,N,3)` meshgrid when only `r` is needed |
 | C5 | D10 monitor | `_time_loop.py`, new `_diagnostics_monitor.py`, `time_integration.py` (pass-through) | `pytests/hydrodynamics/diagnostics_interval.py` ported and passing; line format equals ours on a Sod run; no `argmax` in the HLO |
+| UP1 | Merge of upstream f5639bd4 (12-21): upstream's masked ghost fills and TO_DISK driver replace the port's F11 and F19; HLLC_EINFELDT comes with it | `boundaries.py`, `_passive_scalars.py`, `time_integration.py` | port bit-identical to f5639bd4 on the golden default runs (CPU); the port's TO_DISK and diode tests pass on upstream's code |
 | FV1 | D6 | `_integrators.py`, `_gravity_coupling.py`, `finalize_config` | one VL2 step with `SIMPLE_SOURCE` equals ours to rounding (golden state from main); Pallas stage is used (interpret mode) |
 | FV2 | F15: fused VL2 Pallas stage on a device mesh with ghost cells (upstream falls back to native there). In scope by Benedict's decision of 12-13: no run may fall back to the slow native stages. Kernel changes go through the `pallasify` workflow, not hand edits | `_stage_pallas.py`, `_pallas_helpers.py` | interpret mode on 4 CPU devices: sharded equals one device to rounding for splits (1,2,2,1) and (1,4,1,1), also with `first_order_flux_correction`; global ghost cells never flagged; then `run_horeka_fv_validate.sh` and the FV two-node smoke on HoreKa |
 | FV3 | F12: PPM reconstruction for the VL2 corrector (after FV2; small) | `_reconstruction.py`, `_stage.py`, `_stage_pallas.py`, `finalize_config` | PPM face values equal ours on a fixed state; native equals Pallas interpret; 3 ghost cells enforced |
