@@ -1871,6 +1871,11 @@ def finalize_config(config: SimulationConfig, state_shape) -> SimulationConfig:
                 "(solver_mode=FINITE_VOLUME, geometry=SPHERICAL): use one of them."
             )
 
+    # fork: the CGOLS wind (PORT_SPEC D5) is a source of the stages of every scheme; its spheres, clusters and disk
+    # are volumes of a 3D Cartesian grid.
+    if config.cgols_wind_config.cgols_wind and (config.dimensionality != 3 or config.geometry != CARTESIAN):
+        raise ValueError("cgols_wind_config.cgols_wind requires dimensionality=3 and geometry=CARTESIAN.")
+
     # fork: the port carries the chemistry (species transport and reactions) in the finite-difference scheme
     # only; the finite-volume path of the fork was not ported (port/PORT_SPEC.md, section 3).
     if config.chemistry_config.chemistry and finite_volume:

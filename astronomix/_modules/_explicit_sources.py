@@ -7,6 +7,9 @@ VL2, which keeps the coupling of Athena++), viscosity, thermal conduction and th
 finite-difference Runge-Kutta stages add it to their right-hand side; the finite-volume stages add it to the
 conserved state after the flux update (``_finite_volume/_integrators.py``), also after a fused kernel, which does
 not know the modules. Its counterpart, once per step, is ``_per_step_updates.py``.
+
+fork: the CGOLS wind (``_modules/_cgols_wind/``, PORT_SPEC D5) follows the stellar wind; its schedule is read at the
+time at the start of the step, ``params.step_start_time``, in every stage.
 """
 
 # general
@@ -54,6 +57,7 @@ from astronomix._modules._resistivity._resistivity import (
     resistive_source_active,
 )
 from astronomix._modules._stellar_wind.stellar_wind import _wind_ei3D_source
+from astronomix._modules._cgols_wind._cgols_wind import _cgols_wind_source  # fork: the CGOLS wind (D5)
 from astronomix._modules._viscosity._viscosity import viscosity_source
 
 
@@ -74,6 +78,7 @@ def has_explicit_sources(config: SimulationConfig) -> bool:
     """Whether any module adds to ``explicit_sources`` (a static property of the configuration)."""
     return (
         wind_source_active(config)
+        or config.cgols_wind_config.cgols_wind  # fork: the CGOLS wind (D5)
         or config.cooling_config.cooling
         or gravity_source_active(config)
         or config.diffusion_config.viscosity
@@ -160,6 +165,19 @@ def explicit_sources(
             config,
             helper_data,
             config.wind_config.num_injection_cells,
+            registered_variables,
+        )
+
+    # fork: the CGOLS wind (PORT_SPEC D5): mass and thermal energy at the rates of its schedule at the start of the
+    # step, into the central sphere, the star clusters or the smooth disk.
+    if config.cgols_wind_config.cgols_wind:
+        source_term += _cgols_wind_source(
+            params.cgols_wind_params,
+            conserved_state,
+            dt,
+            params.step_start_time,
+            config,
+            helper_data,
             registered_variables,
         )
 

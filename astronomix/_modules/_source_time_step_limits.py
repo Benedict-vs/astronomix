@@ -11,8 +11,9 @@ of the turbulence driving, as ``dt = min(dt, limit)``; it is not applied with
 The time loop calls it only where ``has_source_time_step_limit(config)`` is
 True, so a configuration without such a limit traces nothing extra.
 
-Port skeleton (task C1): no limit is active yet; the wind and the cooling
-tasks fill in the gate and the body.
+The CGOLS wind limit (``CGOLSWindConfig.timestep_limit``, PORT_SPEC D5) is
+``cgols_wind_time_step_limit`` with the time at the start of the step; the
+cooling task fills in the cooling-time limit.
 """
 
 # typing
@@ -31,6 +32,14 @@ from astronomix.option_classes.simulation_config import SimulationConfig
 from astronomix.option_classes.simulation_params import SimulationParams
 from astronomix.variable_registry.registered_variables import RegisteredVariables
 
+# astronomix functions
+from astronomix._modules._cgols_wind._cgols_wind import cgols_wind_time_step_limit
+
+
+def _cgols_wind_limit_active(config: SimulationConfig) -> bool:
+    """Whether the CGOLS wind limits the time step (its onset)."""
+    return config.cgols_wind_config.cgols_wind and config.cgols_wind_config.timestep_limit
+
 
 def has_source_time_step_limit(config: SimulationConfig) -> bool:
     """
@@ -42,7 +51,7 @@ def has_source_time_step_limit(config: SimulationConfig) -> bool:
     Returns:
         True if :func:`source_time_step_limit` can return a finite limit.
     """
-    return False
+    return _cgols_wind_limit_active(config)
 
 
 def source_time_step_limit(
@@ -66,6 +75,25 @@ def source_time_step_limit(
         registered_variables: The registered variables.
 
     Returns:
-        The limit on the time step (``inf`` for now).
+        The limit on the time step (``inf`` where no source limits it).
     """
-    return jnp.inf
+    limit = jnp.inf
+
+    # The CGOLS wind: the heating of the injection region must not by itself
+    # break the CFL condition in the step it switches on.
+    if _cgols_wind_limit_active(config):
+        limit = jnp.minimum(
+            limit,
+            cgols_wind_time_step_limit(
+                params.cgols_wind_params,
+                primitive_state,
+                time,
+                params.C_cfl,
+                params.gamma,
+                config,
+                helper_data,
+                registered_variables,
+            ),
+        )
+
+    return limit

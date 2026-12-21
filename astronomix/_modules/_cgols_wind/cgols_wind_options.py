@@ -92,7 +92,8 @@ class CGOLSWindConfig(NamedTuple):
     Chevalier & Clegg (1985) model as implemented in the CGOLS suite
     (Schneider & Robertson 2018, arXiv:1803.01008), or into a set of
     star-cluster spheres (model C of the suite, Schneider, Robertson &
-    Thompson 2018, arXiv:1803.01005). Finite-difference solver mode only.
+    Thompson 2018, arXiv:1803.01005). 3D Cartesian grids, every scheme (a
+    source of the stages, ``_modules/_explicit_sources.py``).
     """
 
     cgols_wind: bool = False
