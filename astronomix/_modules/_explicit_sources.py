@@ -29,7 +29,10 @@ from astronomix.option_classes.simulation_config import (
     STATE_TYPE,
     VL2,
 )
-from astronomix._modules._cooling.cooling_options import SIMPLE_MIXING_LAYER_COOLING
+from astronomix._modules._cooling.cooling_options import (
+    COOLING_IN_RK_STAGES,  # fork: the placement of the cooling (PORT_SPEC D4)
+    SIMPLE_MIXING_LAYER_COOLING,
+)
 
 # astronomix containers
 from astronomix.data_classes.simulation_helper_data import HelperData
@@ -74,12 +77,20 @@ def gravity_source_active(config: SimulationConfig) -> bool:
     return config.gravity_config.gravity and not uses_vl2
 
 
+# fork: the cooling runs in the stages only with COOLING_IN_RK_STAGES; with COOLING_OPERATOR_SPLIT it runs once per
+# step after the evolve (``_post_step_updates.py``, PORT_SPEC D4).
+def cooling_source_active(config: SimulationConfig) -> bool:
+    """Whether the cooling enters as a source of the stages (``CoolingConfig.cooling_placement``)."""
+    cooling_config = config.cooling_config
+    return cooling_config.cooling and cooling_config.cooling_placement == COOLING_IN_RK_STAGES
+
+
 def has_explicit_sources(config: SimulationConfig) -> bool:
     """Whether any module adds to ``explicit_sources`` (a static property of the configuration)."""
     return (
         wind_source_active(config)
         or config.cgols_wind_config.cgols_wind  # fork: the CGOLS wind (D5)
-        or config.cooling_config.cooling
+        or cooling_source_active(config)  # fork
         or gravity_source_active(config)
         or config.diffusion_config.viscosity
         or config.diffusion_config.thermal_conduction
@@ -151,7 +162,7 @@ def explicit_sources(
     reference_conserved_state = conserved_state
     if primitive_state is None:
         primitive_state = _primitive_from_conserved(conserved_state, gamma, config, params, registered_variables)
-    elif config.cooling_config.cooling:
+    elif cooling_source_active(config):  # fork
         # The cooling increment is a difference of two conversions: both from primitives, so that a cell the
         # cooling leaves alone receives exactly nothing.
         reference_conserved_state = _conserved_from_primitive(primitive_state, gamma, config, registered_variables)
@@ -183,7 +194,7 @@ def explicit_sources(
 
     # Cooling: the change of the conserved state when the pressure is cooled over dt. The grid spacing enables
     # the cooling-resolution limiter.
-    if config.cooling_config.cooling:
+    if cooling_source_active(config):  # fork
         if config.cooling_config.cooling_curve_config.cooling_curve_type != SIMPLE_MIXING_LAYER_COOLING:
             cooled_primitive_state = update_pressure_by_cooling(
                 primitive_state,
@@ -192,6 +203,11 @@ def explicit_sources(
                 params,
                 dt,
                 grid_spacing=config.grid_spacing,
+                # fork: the FUV heating reads the cell centres and the time at the start of the step (PORT_SPEC D2,
+                # D4); the backend selects the fused kernel of CoolingConfig.pallas_subcycling.
+                helper_data=helper_data,
+                time=params.step_start_time,
+                backend_config=config.backend_config,
             )
         else:
             cooled_primitive_state = update_pressure_by_cooling_mixing(

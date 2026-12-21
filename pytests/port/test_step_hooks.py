@@ -333,7 +333,7 @@ def test_gates_false_for_default_configs(solver):
 
 
 def test_skeleton_bodies_are_identities():
-    """Until the physics tasks fill them in, the hooks change nothing."""
+    """In a default configuration (no update, no limit active) the hooks change nothing."""
     state = jnp.arange(6.0).reshape(3, 2)
     config = SimulationConfig()
     params = SimulationParams()

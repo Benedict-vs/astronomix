@@ -11,9 +11,9 @@ of the turbulence driving, as ``dt = min(dt, limit)``; it is not applied with
 The time loop calls it only where ``has_source_time_step_limit(config)`` is
 True, so a configuration without such a limit traces nothing extra.
 
-The CGOLS wind limit (``CGOLSWindConfig.timestep_limit``, PORT_SPEC D5) is
-``cgols_wind_time_step_limit`` with the time at the start of the step; the
-cooling task fills in the cooling-time limit.
+Each limit is one block of ``source_time_step_limit`` behind its own static
+gate (a ``*_limit_active(config)`` function, also part of
+``has_source_time_step_limit``).
 """
 
 # typing
@@ -34,11 +34,18 @@ from astronomix.variable_registry.registered_variables import RegisteredVariable
 
 # astronomix functions
 from astronomix._modules._cgols_wind._cgols_wind import cgols_wind_time_step_limit
+from astronomix._modules._cooling._cooling import cooling_time_step_limit
 
 
 def _cgols_wind_limit_active(config: SimulationConfig) -> bool:
     """Whether the CGOLS wind limits the time step (its onset)."""
     return config.cgols_wind_config.cgols_wind and config.cgols_wind_config.timestep_limit
+
+
+def cooling_time_step_limit_active(config: SimulationConfig) -> bool:
+    """Whether the cooling time limits the step (``CoolingConfig.cooling_timestep_limit``)."""
+    cooling_config = config.cooling_config
+    return cooling_config.cooling and cooling_config.cooling_timestep_limit
 
 
 def has_source_time_step_limit(config: SimulationConfig) -> bool:
@@ -51,7 +58,7 @@ def has_source_time_step_limit(config: SimulationConfig) -> bool:
     Returns:
         True if :func:`source_time_step_limit` can return a finite limit.
     """
-    return _cgols_wind_limit_active(config)
+    return _cgols_wind_limit_active(config) or cooling_time_step_limit_active(config)
 
 
 def source_time_step_limit(
@@ -94,6 +101,15 @@ def source_time_step_limit(
                 helper_data,
                 registered_variables,
             ),
+        )
+
+    # The cooling time: no cell may lose more than ``CoolingParams.max_thermal_energy_fraction`` of its thermal
+    # energy in one step (Schneider & Robertson 2018). Applied here, outside the estimators, so that the native and
+    # the Pallas estimators see the same limit.
+    if cooling_time_step_limit_active(config):
+        limit = jnp.minimum(
+            limit,
+            cooling_time_step_limit(primitive_state, config, params, registered_variables),
         )
 
     return limit

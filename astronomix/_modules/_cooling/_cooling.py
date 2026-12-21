@@ -16,12 +16,12 @@ https://iopscience.iop.org/article/10.1088/0067-0049/181/2/391.
 NOTE: All temperatures and cooling rates use the rescaled units
 ``\\tilde{T} = T * k_B / u`` and ``\\tilde{\\Lambda} = \\lambda / u^2``.
 
-WARNING: The temperature is advanced either explicitly (forward Euler) or
-implicitly (backward Euler, solved by a safeguarded Newton iteration). The
-helpers of the Townsend (2009) exact-integration scheme (the temporal evolution
-function Y and its inverse) are provided but not wired into the update. Grackle
-could be used for proper cooling, but here we are interested in the simplest
-cooling model.
+The temperature is advanced explicitly (forward Euler), implicitly (backward
+Euler, solved by a safeguarded Newton iteration), with sub-cycled forward Euler
+steps of at most a given fractional change (Cholla's scheme, also as a fused
+Pallas kernel in ``_cooling_pallas.py``) or exactly on precomputed tables
+(``_cooling_tabulated.py``). Grackle could be used for proper cooling, but here
+we are interested in the simplest cooling model.
 """
 
 # general
@@ -29,33 +29,50 @@ from functools import partial
 
 # typing
 from typing import Tuple
+from jaxtyping import Array, Float
 
 # jax
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 # neural networks
 import equinox as eqx
 
 # astronomix constants
 from astronomix._modules._cooling.cooling_options import (
+    CIE_PARABOLIC,
     COOLING_CURVE_TYPE,
+    COOLING_FLOOR_CLIP,
     EXPLICIT_COOLING,
     IMPLICIT_COOLING,
     NEURAL_NET_COOLING,
     NEURAL_NET_COOLING_WITH_DENSITY,
     PIECEWISE_POWER_LAW,
     SIMPLE_POWER_LAW,
+    SUBCYCLED_EXPLICIT_COOLING,
+    TABULATED_EXACT_COOLING,
+    TOTAL_NUMBER_DENSITY,
+)
+from astronomix._modules._cooling._cooling_tabulated import (
+    build_tabulated_cooling,
+    update_temperature_tabulated,
 )
 from astronomix.option_classes.simulation_config import (
     FIELD_TYPE,
     STATE_TYPE,
+    SimulationConfig,
 )
 
 # astronomix containers
 from astronomix._modules._cooling.cooling_options import (
     CoolingConfig,
     CoolingCurveConfig,
+    FUV_ATTENUATION_LINE_OF_SIGHT,
+    FUV_ATTENUATION_LOCAL_JEANS,
+    FUV_ATTENUATION_NONE,
+    FUV_ATTENUATION_SLAB,
+    FUVSourceParams,
 )
 from astronomix.option_classes.simulation_params import SimulationParams
 from astronomix.variable_registry.registered_variables import RegisteredVariables
@@ -69,6 +86,7 @@ from astronomix.variable_registry.registered_variables import RegisteredVariable
 def get_effective_molecular_weights(
     hydrogen_mass_fraction: float,  # X
     metal_mass_fraction: float,  # Z
+    mean_molecular_weight: float = 0.0,
 ) -> Tuple[float, float, float]:
     """
     Calculate the mean molecular weight and the effective molecular weights of
@@ -77,6 +95,9 @@ def get_effective_molecular_weights(
     Args:
         hydrogen_mass_fraction: The hydrogen mass fraction X.
         metal_mass_fraction: The metal mass fraction Z.
+        mean_molecular_weight: If > 0, overrides the mu derived from X and Z
+            (CGOLS prescribes mu = 0.6 while X = 0.76, Z = 0.02 give 0.590);
+            mu_e and mu_H are always the composition-derived ones.
 
     Returns:
         The mean molecular weight mu, the electron molecular weight mu_e and
@@ -89,6 +110,8 @@ def get_effective_molecular_weights(
         + 3 * (1 - hydrogen_mass_fraction - metal_mass_fraction) / 4
         + metal_mass_fraction / 2
     )
+    # An explicitly prescribed mu wins (a traced runtime value, hence where).
+    mu = jnp.where(mean_molecular_weight > 0.0, mean_molecular_weight, mu)
 
     # effective molecular weight for electrons
     mu_e = 2 * 1.0 / (1 + hydrogen_mass_fraction)
@@ -112,6 +135,7 @@ def get_pressure_from_temperature(
     temperature: FIELD_TYPE,
     hydrogen_mass_fraction: float,
     metal_mass_fraction: float,
+    mean_molecular_weight: float = 0.0,
 ) -> FIELD_TYPE:
     r"""
     Pressure from the rescaled temperature, ``P = n * \tilde{T}``.
@@ -130,6 +154,7 @@ def get_pressure_from_temperature(
     mu, _, _ = get_effective_molecular_weights(
         hydrogen_mass_fraction,
         metal_mass_fraction,
+        mean_molecular_weight,
     )
 
     # calculate the particle number density
@@ -144,6 +169,7 @@ def get_temperature_from_pressure(
     pressure: FIELD_TYPE,
     hydrogen_mass_fraction: float,
     metal_mass_fraction: float,
+    mean_molecular_weight: float = 0.0,
 ) -> FIELD_TYPE:
     r"""
     Rescaled temperature from the pressure, ``\tilde{T} = P / n``.
@@ -162,6 +188,7 @@ def get_temperature_from_pressure(
     mu, _, _ = get_effective_molecular_weights(
         hydrogen_mass_fraction,
         metal_mass_fraction,
+        mean_molecular_weight,
     )
 
     # calculate the particle number density
@@ -191,11 +218,148 @@ def cooling_rate_power_law(
     return factor * (temperature / reference_temperature) ** exponent
 
 
+def cooling_rate_cie_parabolic(
+    temperature: FIELD_TYPE,
+    params,
+) -> FIELD_TYPE:
+    """Piecewise-parabolic CIE cooling curve (CGOLS Eq. A4 / Cholla ``CIE_cool``).
+
+    ``temperature`` is the module's rescaled temperature; the fit coefficients
+    are the published Kelvin/cgs ones and the unit conversion enters as the two
+    additive log10 shifts carried in ``params`` (see
+    :class:`CIEParabolicParams`). Both shifts are applied inside the exponent,
+    so no 1e-22-scale intermediate is ever formed and the curve is safe in
+    float32.
+
+    The fit is genuinely discontinuous at log10 T = 5.9 (by ~1.6 %); that is a
+    property of the published curve, not of this implementation.
+    """
+
+    log_T = (
+        jnp.log10(jnp.maximum(temperature, 1e-30))
+        + params.log10_temperature_to_kelvin
+    )
+
+    low = params.a_low * (log_T - params.t_low) ** 2 + params.c_low
+    mid = params.a_mid * (log_T - params.t_mid) ** 2 + params.c_mid
+    high = params.s_high * log_T + params.c_high
+
+    # All three branches are finite everywhere, so this where-chain is safe to
+    # differentiate through in reverse mode.
+    log_lambda = jnp.where(
+        log_T < params.log10_T_break_1,
+        low,
+        jnp.where(log_T < params.log10_T_break_2, mid, high),
+    )
+
+    return jnp.where(
+        log_T < params.log10_T_floor,
+        0.0,
+        10.0 ** (log_lambda + params.log10_lambda_cgs_to_code),
+    )
+
+
+def _volumetric_cooling_prefactor(
+    cooling_curve_config: CoolingCurveConfig,
+    mu: float,
+    mu_e: float,
+    mu_H: float,
+):
+    """Return the prefactor turning ``rho^2 Lambda(T)`` into the volumetric rate.
+
+    The volumetric cooling rate is ``n_a n_b Lambda(T)`` for some pair of number
+    densities. In the module's rescaled units (rho carries the mass units), that
+    is ``rho^2 Lambda~ * prefactor`` with
+
+      * ``ELECTRON_HYDROGEN_DENSITY``: ``n_e n_H``, prefactor ``mu / (mu_e mu_H)``
+        after the ``(gamma - 1) / mu`` that converts an energy rate into a
+        temperature rate — i.e. the historical behaviour of this module;
+      * ``TOTAL_NUMBER_DENSITY``: ``n^2`` with ``n = rho / (mu m_p)``, prefactor
+        ``1 / mu``, which is what Cholla / CGOLS use.
+
+    The two differ by ``mu_e mu_H / mu^2`` (~4.30 for X = 0.76, Z = 0.02), so
+    picking the wrong one cools 4.3x too slowly. Keeping it here — rather than
+    folding it into the curve's unit scaling — leaves the stored Lambda equal to
+    the published one and lets :func:`cooling_time` pick up the same convention.
+    """
+    if cooling_curve_config.density_convention == TOTAL_NUMBER_DENSITY:
+        return 1.0 / mu
+    else:
+        return mu / (mu_e * mu_H)
+
+
+# t_cool
+@partial(jax.jit, static_argnames=("cooling_curve_config",))
+def cooling_time(
+    density: FIELD_TYPE,
+    temperature: FIELD_TYPE,
+    hydrogen_mass_fraction: float,
+    metal_mass_fraction: float,
+    gamma: float,
+    cooling_curve_config: CoolingCurveConfig,
+    cooling_curve_params: COOLING_CURVE_TYPE,
+    mean_molecular_weight: float = 0.0,
+) -> FIELD_TYPE:
+    """
+    t_cool = T / |dT/dt| = T / ((gamma - 1) * rho * Lambda(T) * prefactor)
+
+    with the prefactor set by the configured density convention (see
+    :func:`_volumetric_cooling_prefactor`). Cells that do not cool (Lambda = 0,
+    which the CIE curve returns exactly below its floor) get ``inf``.
+    """
+
+    # calculate the effective molecular weights
+    mu, mu_e, mu_H = get_effective_molecular_weights(
+        hydrogen_mass_fraction,
+        metal_mass_fraction,
+        mean_molecular_weight,
+    )
+
+    # calculate the cooling rate
+    cooling_rate = _cooling_rate(
+        temperature,
+        density,
+        cooling_curve_config,
+        cooling_curve_params,
+    )
+
+    prefactor = _volumetric_cooling_prefactor(cooling_curve_config, mu, mu_e, mu_H)
+
+    # Non-cooling cells have an infinite cooling time. The denominator inside
+    # the where is kept safe so neither the value nor its tangent goes NaN.
+    denominator = jnp.where(
+        cooling_rate > 0.0,
+        (gamma - 1) * density * cooling_rate * prefactor,
+        1.0,
+    )
+
+    return jnp.where(cooling_rate > 0.0, temperature / denominator, jnp.inf)
+
+
+def _uniform_log_bin(log_x, log_table, x=None, table=None):
+    """``searchsorted(table, x) - 1`` for a table evenly spaced in ``log_table``.
+
+    O(1) instead of a binary search: the bin follows from the spacing of
+    ``log_table``, then one comparison each way against ``table`` (default:
+    ``log_table`` itself) absorbs the rounding at bin edges, so the result is
+    the search's bin, table[k] < x <= table[k + 1].
+    """
+    if table is None:
+        x, table = log_x, log_table
+    last = log_table.shape[0] - 2
+    k = jnp.floor((log_x - log_table[0]) / (log_table[1] - log_table[0]))
+    k = jnp.clip(k.astype(jnp.int32), 0, last)
+    k = k - (x <= jnp.take(table, k)).astype(jnp.int32)
+    k = k + (x > jnp.take(table, jnp.clip(k + 1, 0, last + 1))).astype(jnp.int32)
+    return k
+
+
 def _evaluate_piecewise_power_law(
     T_in,
     T_table,
     Lambda_table,
     alpha_table,
+    log10_T_table=None,
 ):
     """
     Lambda(T) on a piecewise power-law table, ``Lambda_k (T / T_k)^alpha_k``.
@@ -211,13 +375,23 @@ def _evaluate_piecewise_power_law(
         T_table: The tabulated bin-edge temperatures T_k (ascending).
         Lambda_table: The tabulated cooling rates Lambda_k at the bin edges.
         alpha_table: The power-law slope alpha_k of each bin.
+        log10_T_table: The log10 bin edges, if evenly spaced; then the bin is
+            found by direct indexing (see ``CoolingCurveConfig.uniform_log_tables``).
 
     Returns:
         The cooling rate, zero outside the tabulated temperature range.
     """
     table_minimum_temperature = T_table[0]
     table_maximum_temperature = T_table[-1]
-    bin_index = jnp.searchsorted(T_table, T_in) - 1
+    if log10_T_table is None:
+        bin_index = jnp.searchsorted(T_table, T_in) - 1
+    else:
+        bin_index = _uniform_log_bin(
+            jnp.log10(jnp.maximum(T_in, jnp.finfo(T_table.dtype).tiny)),
+            log10_T_table,
+            T_in,
+            T_table,
+        )
     bin_index = jnp.clip(bin_index, 0, T_table.shape[0] - 2)
     alpha_k = jnp.take(alpha_table, bin_index)
     T_k = jnp.take(T_table, bin_index)
@@ -266,7 +440,14 @@ def _cooling_rate(
             10**cooling_curve_params.log10_T_table,
             10**cooling_curve_params.log10_Lambda_table,
             cooling_curve_params.alpha_table,
+            log10_T_table=(
+                cooling_curve_params.log10_T_table
+                if cooling_curve_config.uniform_log_tables
+                else None
+            ),
         )
+    elif cooling_curve_config.cooling_curve_type == CIE_PARABOLIC:
+        return cooling_rate_cie_parabolic(temperature, cooling_curve_params)
     elif cooling_curve_config.cooling_curve_type == NEURAL_NET_COOLING:
         neural_net_params = cooling_curve_params.network_params
         neural_net_static = cooling_curve_config.cooling_net_config.network_static
@@ -311,6 +492,9 @@ def dtemperature_dt(
     cooling_curve_config: CoolingCurveConfig,
     cooling_curve_params: COOLING_CURVE_TYPE,
     heating_rate: float = 0.0,
+    mean_molecular_weight: float = 0.0,
+    heating_log10_T_table: jnp.ndarray = None,
+    heating_factor_table: jnp.ndarray = None,
 ) -> FIELD_TYPE:
     r"""
     Net rate of change of the rescaled temperature,
@@ -347,11 +531,34 @@ def dtemperature_dt(
     mu, mu_e, mu_H = get_effective_molecular_weights(
         hydrogen_mass_fraction,
         metal_mass_fraction,
+        mean_molecular_weight,
     )
+    # The density convention of the curve (n_e n_H or n^2) sets the prefactor.
+    prefactor = _volumetric_cooling_prefactor(cooling_curve_config, mu, mu_e, mu_H)
+
+    # Optional temperature-dependent heating factor f(T~) (see
+    # CoolingParams.heating_factor_table); table shapes are static, so this is
+    # a trace-time branch.
+    heating = heating_rate
+    if heating_factor_table is not None and heating_factor_table.shape[0] > 0:
+        log_T = jnp.log10(jnp.maximum(temperature, jnp.finfo(temperature.dtype).tiny))
+        if cooling_curve_config.uniform_log_tables:
+            # jnp.interp by direct indexing (clamped to the end values).
+            k = jnp.clip(_uniform_log_bin(log_T, heating_log10_T_table), 0,
+                         heating_log10_T_table.shape[0] - 2)
+            x0 = jnp.take(heating_log10_T_table, k)
+            x1 = jnp.take(heating_log10_T_table, k + 1)
+            f0 = jnp.take(heating_factor_table, k)
+            f1 = jnp.take(heating_factor_table, k + 1)
+            x = jnp.clip(log_T, heating_log10_T_table[0], heating_log10_T_table[-1])
+            factor = f0 + (x - x0) / (x1 - x0) * (f1 - f0)
+        else:
+            factor = jnp.interp(log_T, heating_log10_T_table, heating_factor_table)
+        heating = heating_rate * factor
 
     return (
-        -(cooling_rate * (gamma - 1) * density * mu) / (mu_e * mu_H)
-        + (gamma - 1) * heating_rate
+        -cooling_rate * (gamma - 1) * density * prefactor
+        + (gamma - 1) * heating
     )
 
 
@@ -366,6 +573,9 @@ def update_temperature_explicit(
     cooling_curve_config: CoolingCurveConfig,
     cooling_curve_params: COOLING_CURVE_TYPE,
     heating_rate: float = 0.0,
+    mean_molecular_weight: float = 0.0,
+    heating_log10_T_table: jnp.ndarray = None,
+    heating_factor_table: jnp.ndarray = None,
 ) -> FIELD_TYPE:
     """
     Advance the temperature by one explicit (forward-Euler) step,
@@ -397,9 +607,259 @@ def update_temperature_explicit(
             cooling_curve_config,
             cooling_curve_params,
             heating_rate=heating_rate,
+            mean_molecular_weight=mean_molecular_weight,
+            heating_log10_T_table=heating_log10_T_table,
+            heating_factor_table=heating_factor_table,
         )
         * time_step
     )
+
+
+@partial(
+    jax.jit,
+    static_argnames=("cooling_curve_config", "max_subcycles", "with_heating"),
+)
+def update_temperature_subcycled(
+    density: FIELD_TYPE,
+    temperature: FIELD_TYPE,
+    time_step: float,
+    hydrogen_mass_fraction: float,
+    metal_mass_fraction: float,
+    gamma: float,
+    cooling_curve_config: CoolingCurveConfig,
+    cooling_curve_params: COOLING_CURVE_TYPE,
+    floor_temperature: float,
+    max_subcycles: int = 16,
+    max_fractional_temperature_change: float = 0.01,
+    mean_molecular_weight: float = 0.0,
+    with_heating: bool = False,
+    heating_rate=0.0,
+    heating_log10_T_table: jnp.ndarray = None,
+    heating_factor_table: jnp.ndarray = None,
+) -> FIELD_TYPE:
+    r"""Sub-cycled forward-Euler cooling over one hydro time step.
+
+    Each cell carries its own remaining time; a sub-cycle advances it by at most
+    ``max_fractional_temperature_change * T / |dT/dt|`` (Cholla's 1 % rule), so
+    stiff cells take many small steps while cold or slowly-cooling cells finish
+    immediately. A cell that has run out of time, has reached the floor, or is
+    not cooling at all is inactive and is left untouched.
+
+    With ``with_heating`` (static) the net rate includes the heating
+    (``heating_rate`` may be a per-cell field, times the optional
+    T-dependent factor table), and heated cells are advanced too. The rate
+    depends only on T at fixed density, so the exact solution approaches the
+    thermal equilibrium monotonically and never crosses it: a sub-cycle that
+    steps across it (the rate changes sign) is pulled back to the linearly
+    interpolated root, and the cell is done. Without ``with_heating`` the
+    update is the original cooling-only one (any constant ``heating_rate`` is
+    ignored, as before).
+
+    The loop is a **fixed-trip-count** :func:`jax.lax.fori_loop` rather than a
+    ``lax.while_loop``: ``while_loop`` is not reverse-mode differentiable, and
+    this code sits in the per-step physics of an end-to-end differentiable
+    solver. A ``fori_loop`` lowers to ``scan`` and differentiates fine. The cost
+    is ``max_subcycles`` full array passes; with the cooling-time step limit in
+    place ~10 sub-cycles suffice, so the default 16 is generous.
+
+    Any residual time left after ``max_subcycles`` (a cell so stiff it did not
+    converge) is consumed in one final clipped Euler step, so the operator
+    always advances the full ``time_step``.
+
+    Args:
+        density: The density field.
+        temperature: The (rescaled) temperature field.
+        time_step: The time step to advance over.
+        hydrogen_mass_fraction: The hydrogen mass fraction X.
+        metal_mass_fraction: The metal mass fraction Z.
+        gamma: The adiabatic index.
+        cooling_curve_config: The static cooling-curve configuration.
+        cooling_curve_params: The cooling-curve parameters.
+        floor_temperature: The (rescaled) temperature floor.
+        max_subcycles: The fixed number of sub-cycles.
+        max_fractional_temperature_change: Largest fractional change per
+            sub-cycle.
+        mean_molecular_weight: Optional mean-molecular-weight override.
+        with_heating: Include the heating in the net rate (static).
+        heating_rate: The heating rate, scalar or per-cell field.
+        heating_log10_T_table: log10 T~ grid of the heating factor.
+        heating_factor_table: The heating factor on that grid.
+
+    Returns:
+        The temperature after one full ``time_step`` of cooling, never below the
+        floor.
+    """
+
+    if with_heating:
+
+        def _rate(T):
+            return dtemperature_dt(
+                density,
+                T,
+                hydrogen_mass_fraction,
+                metal_mass_fraction,
+                gamma,
+                cooling_curve_config,
+                cooling_curve_params,
+                heating_rate=heating_rate,
+                mean_molecular_weight=mean_molecular_weight,
+                heating_log10_T_table=heating_log10_T_table,
+                heating_factor_table=heating_factor_table,
+            )
+
+        def _equilibrium_root(T_old, rate_old, T_new, rate_new):
+            # Secant root between two states of opposite net rate.
+            safe_denominator = jnp.where(rate_new != rate_old, rate_new - rate_old, 1.0)
+            return T_old - rate_old * (T_new - T_old) / safe_denominator
+
+        def body(_, carry):
+            T, dt_left, T_prev, rate_prev = carry
+
+            rate = _rate(T)
+
+            # The previous sub-cycle stepped across the equilibrium: settle on
+            # the interpolated root and stop.
+            crossed = (dt_left > 0.0) & (rate * rate_prev < 0.0)
+            T = jnp.where(crossed, _equilibrium_root(T_prev, rate_prev, T, rate), T)
+            dt_left = jnp.where(crossed, 0.0, dt_left)
+
+            active = (
+                (dt_left > 0.0)
+                & (rate != 0.0)
+                & ((T > floor_temperature) | (rate > 0.0))
+            )
+
+            safe_rate = jnp.where(active, rate, -1.0)
+            dt_limit = max_fractional_temperature_change * T / jnp.abs(safe_rate)
+
+            dt_sub = jnp.where(active, jnp.minimum(dt_left, dt_limit), 0.0)
+
+            T_new = jnp.where(
+                active, jnp.maximum(T + rate * dt_sub, floor_temperature), T
+            )
+
+            return (
+                T_new,
+                jnp.where(active, dt_left - dt_sub, 0.0),
+                T,
+                jnp.where(active, rate, 0.0),
+            )
+
+        temperature, dt_left, temperature_prev, rate_prev = jax.lax.fori_loop(
+            0,
+            max_subcycles,
+            body,
+            (
+                temperature,
+                jnp.full_like(temperature, time_step),
+                temperature,
+                jnp.zeros_like(temperature),
+            ),
+        )
+
+        # A crossing in the last sub-cycle, then the residual time in one
+        # Euler step, again pulled back to the equilibrium if it crosses it.
+        rate = _rate(temperature)
+        crossed = (dt_left > 0.0) & (rate * rate_prev < 0.0)
+        temperature = jnp.where(
+            crossed,
+            _equilibrium_root(temperature_prev, rate_prev, temperature, rate),
+            temperature,
+        )
+        residual_active = (
+            (dt_left > 0.0)
+            & ~crossed
+            & ((temperature > floor_temperature) | (rate > 0.0))
+        )
+        residual_temperature = jnp.maximum(
+            temperature + rate * jnp.where(residual_active, dt_left, 0.0),
+            floor_temperature,
+        )
+        residual_rate = _rate(residual_temperature)
+
+        # The residual step can be long compared with the cooling time, so the
+        # bracket [residual, start] may span decades over which the rate is
+        # far from linear: locate the root by a fixed number of bisections in
+        # log T~ (fixed trip count, so it stays reverse-mode differentiable)
+        # and finish with a secant step inside the last bracket.
+        def bisect(_, bracket):
+            T_a, rate_a, T_b, rate_b = bracket
+            T_m = jnp.sqrt(T_a * T_b)
+            rate_m = _rate(T_m)
+            same_as_a = rate_m * rate_a > 0.0
+            return (
+                jnp.where(same_as_a, T_m, T_a),
+                jnp.where(same_as_a, rate_m, rate_a),
+                jnp.where(same_as_a, T_b, T_m),
+                jnp.where(same_as_a, rate_b, rate_m),
+            )
+
+        T_a, rate_a, T_b, rate_b = jax.lax.fori_loop(
+            0,
+            12,
+            bisect,
+            (temperature, rate, residual_temperature, residual_rate),
+        )
+        residual_temperature = jnp.where(
+            rate * residual_rate < 0.0,
+            _equilibrium_root(T_a, rate_a, T_b, rate_b),
+            residual_temperature,
+        )
+        return jnp.where(residual_active, residual_temperature, temperature)
+
+    def _rate(T):
+        return dtemperature_dt(
+            density,
+            T,
+            hydrogen_mass_fraction,
+            metal_mass_fraction,
+            gamma,
+            cooling_curve_config,
+            cooling_curve_params,
+            mean_molecular_weight=mean_molecular_weight,
+        )
+
+    def body(_, carry):
+        T, dt_left = carry
+
+        rate = _rate(T)  # <= 0
+
+        active = (dt_left > 0.0) & (T > floor_temperature) & (rate < 0.0)
+
+        # A safe stand-in rate in the inactive cells keeps both the value and
+        # the tangent of the division finite.
+        safe_rate = jnp.where(active, rate, -1.0)
+        dt_limit = max_fractional_temperature_change * T / jnp.abs(safe_rate)
+
+        dt_sub = jnp.where(active, jnp.minimum(dt_left, dt_limit), 0.0)
+
+        T = jnp.where(
+            active, jnp.maximum(T + rate * dt_sub, floor_temperature), T
+        )
+
+        return T, jnp.where(active, dt_left - dt_sub, 0.0)
+
+    temperature, dt_left = jax.lax.fori_loop(
+        0,
+        max_subcycles,
+        body,
+        (temperature, jnp.full_like(temperature, time_step)),
+    )
+
+    # Consume whatever time is left in one clipped step, so the operator is
+    # always applied over the full dt even where the sub-cycles ran out.
+    residual_rate = _rate(temperature)
+    residual_active = (dt_left > 0.0) & (temperature > floor_temperature)
+    temperature = jnp.where(
+        residual_active,
+        jnp.maximum(
+            temperature + residual_rate * jnp.where(residual_active, dt_left, 0.0),
+            floor_temperature,
+        ),
+        temperature,
+    )
+
+    return temperature
 
 
 @partial(jax.jit, static_argnames=("cooling_curve_config",))
@@ -413,6 +873,9 @@ def update_temperature_implicit(
     cooling_curve_config: CoolingCurveConfig,
     cooling_curve_params: COOLING_CURVE_TYPE,
     heating_rate: float = 0.0,
+    mean_molecular_weight: float = 0.0,
+    heating_log10_T_table: jnp.ndarray = None,
+    heating_factor_table: jnp.ndarray = None,
 ) -> FIELD_TYPE:
     """
     Advance the temperature by one implicit (backward-Euler) step.
@@ -446,6 +909,9 @@ def update_temperature_implicit(
             cooling_curve_config,
             cooling_curve_params,
             heating_rate=heating_rate,
+            mean_molecular_weight=mean_molecular_weight,
+            heating_log10_T_table=heating_log10_T_table,
+            heating_factor_table=heating_factor_table,
         )
 
     # Why Newton: a fixed-point sweep converges only linearly, and each sweep
@@ -539,12 +1005,296 @@ def update_temperature_implicit(
 # -------------------------------------------------------------
 
 
+def fuv_heating_factor(
+    fuv_source_params: FUVSourceParams,
+    cell_centers_x: jnp.ndarray,
+    cell_centers_y: jnp.ndarray,
+    cell_centers_z: jnp.ndarray,
+    time: float,
+) -> FIELD_TYPE:
+    r"""FUV intensity J / J_0 of point sources, diluted with distance.
+
+    ``sum_k w_k A(t) / (4 pi (d_k^2 + r_s^2)) + background`` (see
+    :class:`FUVSourceParams`). The squared distance is assembled from the three
+    1D cell-centre axes by broadcasting, so the field shards like an
+    elementwise op and no 3D coordinate field is stored.
+
+    Args:
+        fuv_source_params: The FUV sources.
+        cell_centers_x: The cell centres along x (1D).
+        cell_centers_y: The cell centres along y (1D).
+        cell_centers_z: The cell centres along z (1D).
+        time: The time at which the source luminosity is evaluated.
+
+    Returns:
+        The dimensionless J / J_0 at every cell, shape (N_x, N_y, N_z).
+    """
+    luminosity_area = jnp.interp(
+        time,
+        fuv_source_params.luminosity_times,
+        fuv_source_params.luminosity_values,
+    )
+    softening2 = fuv_source_params.softening_length**2
+    positions = fuv_source_params.source_positions
+
+    # The source count is an array shape, hence static: the loop unrolls into
+    # one fused elementwise pass.
+    intensity = 0.0
+    for k in range(positions.shape[0]):
+        distance2 = (
+            ((cell_centers_x - positions[k, 0]) ** 2)[:, None, None]
+            + ((cell_centers_y - positions[k, 1]) ** 2)[None, :, None]
+            + ((cell_centers_z - positions[k, 2]) ** 2)[None, None, :]
+        )
+        intensity = intensity + fuv_source_params.source_weights[k] / (
+            4.0 * jnp.pi * (distance2 + softening2)
+        )
+
+    return luminosity_area * intensity + fuv_source_params.background
+
+
+#: Fixed trip counts of :func:`_exponential_integral_e1`: the power series
+#: for x <= 1 (term k is x^k / (k k!), below 1e-18 at k = 20) and the
+#: continued fraction for x > 1 (truncation error ~ exp(-4 sqrt(m x)), below
+#: 1e-15 at m = 80), both converged to float64 rounding.
+_E1_SERIES_TERMS = 20
+_E1_FRACTION_TERMS = 80
+
+
+def _exponential_integral_e1(x):
+    r"""The exponential integral E_1(x) for x > 0, with fixed trip counts.
+
+    ``jax.scipy.special.exp1`` evaluates a power series and a continued
+    fraction in ``lax.while_loop``\ s that run on every element of the batch
+    until the slowest one has converged, and it runs the continued fraction on
+    the x <= 1 elements too, where it needs ~1 / x iterations. Its cost
+    therefore depends on the data (the smallest x in the field): up to tens of
+    thousands of loop iterations per call, seconds per time step on a GPU.
+    This evaluates the same two expansions with a fixed number of terms, each
+    only inside its own range of x: branch-free, constant cost, and
+    reverse-mode differentiable.
+
+    Args:
+        x: The (positive) argument.
+
+    Returns:
+        E_1(x), to rounding error.
+    """
+    # x <= 1: E_1 = -gamma - ln x - sum_{k >= 1} (-x)^k / (k k!).
+    x_small = jnp.minimum(x, 1.0)
+    term = 1.0
+    series = 0.0
+    for k in range(1, _E1_SERIES_TERMS + 1):
+        term = term * (-x_small / k)
+        series = series + term / k
+    small = -jnp.euler_gamma - jnp.log(x_small) - series
+
+    # x > 1: E_1 = exp(-x) / (x + 1 - 1 / (x + 3 - 4 / (x + 5 - 9 / ...))),
+    # evaluated from the innermost term outwards.
+    x_large = jnp.maximum(x, 1.0)
+    fraction = x_large + (2 * _E1_FRACTION_TERMS + 1)
+    for k in range(_E1_FRACTION_TERMS, 0, -1):
+        fraction = x_large + (2 * k - 1) - k * k / fraction
+    large = jnp.exp(-x_large) / fraction
+
+    return jnp.where(x <= 1.0, small, large)
+
+
+def _slab_factor(tau):
+    """min(1, (1 - E_2(tau / 2)) / tau), the slab mean intensity over the thin value."""
+    tau = jnp.maximum(tau, 1e-6)
+    half = 0.5 * tau
+    e2 = jnp.exp(-half) - half * _exponential_integral_e1(half)
+    return jnp.minimum((1.0 - e2) / tau, 1.0)
+
+
+def fuv_line_of_sight_factor(
+    fuv_source_params: FUVSourceParams,
+    cell_centers_x: jnp.ndarray,
+    cell_centers_y: jnp.ndarray,
+    cell_centers_z: jnp.ndarray,
+) -> FIELD_TYPE:
+    """exp(-tau) of the first source, tau bilinear in its (R, z) table.
+
+    The table (``FUVSourceParams.los_tau_table``) is precomputed by the caller,
+    e.g. from the initial gas; cells beyond its range take the edge values.
+    """
+    p = fuv_source_params
+    source = p.source_positions[0]
+    radius = jnp.sqrt(
+        ((cell_centers_x - source[0]) ** 2)[:, None, None]
+        + ((cell_centers_y - source[1]) ** 2)[None, :, None]
+    )
+    height = (cell_centers_z - source[2])[None, None, :]
+    table = p.los_tau_table
+    fi = radius / p.los_r_spacing
+    fj = (height - p.los_z_min) / p.los_z_spacing
+    i0 = jnp.clip(jnp.floor(fi).astype(jnp.int32), 0, table.shape[0] - 2)
+    j0 = jnp.clip(jnp.floor(fj).astype(jnp.int32), 0, table.shape[1] - 2)
+    wi = jnp.clip(fi - i0, 0.0, 1.0)
+    wj = jnp.clip(fj - j0, 0.0, 1.0)
+    tau = (
+        (1 - wi) * (1 - wj) * table[i0, j0]
+        + wi * (1 - wj) * table[i0 + 1, j0]
+        + (1 - wi) * wj * table[i0, j0 + 1]
+        + wi * wj * table[i0 + 1, j0 + 1]
+    )
+    return jnp.exp(-tau)
+
+
+def fuv_disk_field(
+    density: FIELD_TYPE,
+    fuv_source_params: FUVSourceParams,
+    column_spacing: float,
+) -> FIELD_TYPE:
+    """J / J_0 of the disk's own star formation, attenuated as a slab.
+
+    Sigma_SFR / Sigma_SFR,0 = coefficient * Sigma^index (Kennicutt-Schmidt) with
+    Sigma the gas column of the cell's (x, y) column, times the slab factor of
+    tau = kappa Sigma (Ostriker, McKee & Leroy 2010: sources spread through the
+    slab, the geometry that formula is for). Constant along the column; above
+    the disk this is only a rough value, but there the gas is ionised and the
+    photoelectric heating is off.
+    """
+    p = fuv_source_params
+    column = jnp.sum(density, axis=-1, keepdims=True) * column_spacing
+    field = (
+        p.disk_sfr_coefficient
+        * jnp.maximum(column, 0.0) ** p.disk_sfr_index
+        * _slab_factor(p.dust_opacity * column)
+    )
+    return jnp.broadcast_to(field, density.shape)
+
+
+def fuv_attenuation_factor(
+    density: FIELD_TYPE,
+    pressure: FIELD_TYPE,
+    fuv_source_params: FUVSourceParams,
+    attenuation: int,
+    column_spacing: float,
+) -> FIELD_TYPE:
+    r"""Dust attenuation factor of the point-source FUV field, in [0, 1].
+
+    ``FUV_ATTENUATION_SLAB``: the mean intensity in a uniform slab of optical
+    depth tau = kappa Sigma relative to the optically thin value,
+    (1 - E_2(tau / 2)) / tau (Ostriker, McKee & Leroy 2010; Kim & Ostriker
+    2017, footnote), with Sigma the column density of the cell's (x, y) column
+    along the last axis. Capped at 1: the factor exceeds 1 for tau < ~0.5,
+    which only holds for sources spread through the slab, not a point source.
+
+    ``FUV_ATTENUATION_LOCAL_JEANS``: exp(-kappa rho L_J) with the Jeans length
+    L_J = sqrt(pi c^2 / (G rho)) at c^2 = min(P / rho, cap) (Safranek-Shrader
+    et al. 2017), purely local.
+
+    Args:
+        density: The density field (3D).
+        pressure: The pressure field (3D).
+        fuv_source_params: Carries kappa, the sound-speed cap and G.
+        attenuation: The ``CoolingConfig.fuv_attenuation`` mode (static).
+        column_spacing: The cell size along the column axis (slab only).
+
+    Returns:
+        The factor at every cell, shape of ``density``.
+    """
+    kappa = fuv_source_params.dust_opacity
+    if attenuation == FUV_ATTENUATION_SLAB:
+        column = jnp.sum(density, axis=-1, keepdims=True) * column_spacing
+        return jnp.broadcast_to(_slab_factor(kappa * column), density.shape)
+    if attenuation == FUV_ATTENUATION_LOCAL_JEANS:
+        sound_speed2 = jnp.minimum(
+            pressure / density, fuv_source_params.jeans_sound_speed_squared_cap
+        )
+        # kappa rho L_J = kappa sqrt(pi c^2 rho / G)
+        tau = kappa * jnp.sqrt(
+            jnp.pi * sound_speed2 * density / fuv_source_params.gravitational_constant
+        )
+        return jnp.exp(-tau)
+    raise ValueError(f"Unknown FUV attenuation mode: {attenuation}")
+
+
+def fuv_radiation_field(
+    density: FIELD_TYPE,
+    pressure: FIELD_TYPE,
+    fuv_source_params: FUVSourceParams,
+    attenuation: int,
+    disk_source: bool,
+    helper_data,
+    time: float,
+) -> FIELD_TYPE:
+    r"""The FUV radiation field J / J_0 at every cell of a 3D grid.
+
+    The field of the point sources, diluted with distance
+    (:func:`fuv_heating_factor`), attenuated by dust in the chosen way
+    (``attenuation``: none, the slab or Jeans factor of
+    :func:`fuv_attenuation_factor`, or the line of sight of
+    :func:`fuv_line_of_sight_factor`; the metagalactic background is not
+    attenuated), plus the field of the disk's own star formation
+    (``disk_source``, :func:`fuv_disk_field`). J_0 is the field of Draine
+    (1978), 2.2e-4 erg s^-1 cm^-2 sr^-1 between 6 and 13.6 eV (G_0 = 1.7 Habing;
+    Kim & Ostriker 2017).
+
+    This is the field that scales the photoelectric heating of a cooling curve
+    (:func:`update_pressure_by_cooling`) and, per cell, the radiation of a
+    chemical network (``ChemistryConfig.radiation_field_per_cell``): both use
+    this one function, so a run with a cooling curve and a run with a network
+    see the same radiation.
+
+    Args:
+        density: The density field (3D).
+        pressure: The pressure field (3D).
+        fuv_source_params: The sources, the dust opacity and the tables.
+        attenuation: The attenuation mode (static; ``FUV_ATTENUATION_*``).
+        disk_source: Add the field of the disk's own star formation (static).
+        helper_data: The helper data (``cell_centers_x/y/z`` of the grid).
+        time: The time at which the luminosity of the sources is evaluated.
+
+    Returns:
+        J / J_0 at every cell, shape of ``density``.
+    """
+    fuv_params = fuv_source_params
+    field = fuv_heating_factor(
+        fuv_params,
+        helper_data.cell_centers_x,
+        helper_data.cell_centers_y,
+        helper_data.cell_centers_z,
+        time,
+    )
+    column_spacing = helper_data.cell_centers_z[1] - helper_data.cell_centers_z[0]
+    if attenuation == FUV_ATTENUATION_LINE_OF_SIGHT:
+        if fuv_params.los_factor_cache.ndim == density.ndim:
+            # Static geometry, evaluated once by the time integrator
+            # (CoolingConfig.cache_fuv_geometry).
+            attenuation_factor = fuv_params.los_factor_cache
+        else:
+            attenuation_factor = fuv_line_of_sight_factor(
+                fuv_params,
+                helper_data.cell_centers_x,
+                helper_data.cell_centers_y,
+                helper_data.cell_centers_z,
+            )
+    elif attenuation != FUV_ATTENUATION_NONE:
+        attenuation_factor = fuv_attenuation_factor(
+            density,
+            pressure,
+            fuv_params,
+            attenuation,
+            column_spacing,
+        )
+    if attenuation != FUV_ATTENUATION_NONE:
+        # Attenuate the sources, not the metagalactic background.
+        field = (field - fuv_params.background) * attenuation_factor + fuv_params.background
+    if disk_source:
+        field = field + fuv_disk_field(density, fuv_params, column_spacing)
+    return field
+
+
 @partial(
     jax.jit,
     static_argnames=(
         "cooling_config",
         "registered_variables",
         "grid_spacing",
+        "backend_config",
     ),
 )
 def update_pressure_by_cooling(
@@ -554,6 +1304,9 @@ def update_pressure_by_cooling(
     simulation_params: SimulationParams,
     time_step: float,
     grid_spacing: float = 0.0,
+    helper_data=None,
+    time: float = 0.0,
+    backend_config=None,
 ) -> STATE_TYPE:
     """
     Apply cooling to the pressure of the primitive state for one time step.
@@ -572,6 +1325,14 @@ def update_pressure_by_cooling(
         grid_spacing: The grid spacing (static). It enables the
             cooling-resolution limiter (``CoolingParams.resolution_limiter_alpha``)
             when > 0; the default 0 disables the limiter.
+        helper_data: The helper data; its ``cell_centers_x/y/z`` are needed
+            with ``CoolingConfig.fuv_point_source_heating``.
+        time: The time at which the FUV sources are evaluated (the middle of
+            the step), used only with ``fuv_point_source_heating``.
+        backend_config: The ``BackendConfig`` of the run (static). With the
+            Pallas backend and ``CoolingConfig.pallas_subcycling`` the
+            sub-cycled update runs as a fused kernel; ``None`` (default) keeps
+            the native update.
 
     Returns:
         The primitive state with the pressure updated by cooling.
@@ -583,6 +1344,7 @@ def update_pressure_by_cooling(
     cooling_params = simulation_params.cooling_params
     hydrogen_mass_fraction = cooling_params.hydrogen_mass_fraction
     metal_mass_fraction = cooling_params.metal_mass_fraction
+    mean_molecular_weight = cooling_params.mean_molecular_weight
     gamma = simulation_params.gamma
 
     # -------------------------------------------------------------
@@ -592,11 +1354,35 @@ def update_pressure_by_cooling(
     density = primitive_state[registered_variables.density_index]
     pressure = primitive_state[registered_variables.pressure_index]
 
+    # The heating rate: uniform, or scaled per cell by the distance-diluted
+    # FUV field of the point sources.
+    heating_rate = cooling_params.heating_rate
+    if cooling_config.fuv_point_source_heating:
+        if density.ndim != 3 or helper_data is None:
+            raise ValueError(
+                "fuv_point_source_heating needs a 3D state and the helper data"
+            )
+        field = fuv_radiation_field(
+            density,
+            pressure,
+            cooling_params.fuv_source_params,
+            cooling_config.fuv_attenuation,
+            cooling_config.fuv_disk_source,
+            helper_data,
+            time,
+        )
+        heating_rate = heating_rate * field
+    with_heating = (
+        cooling_config.fuv_point_source_heating
+        or cooling_params.heating_factor_table.shape[0] > 0
+    )
+
     temperature = get_temperature_from_pressure(
         density,
         pressure,
         hydrogen_mass_fraction,
         metal_mass_fraction,
+        mean_molecular_weight,
     )
 
     # -------------------------------------------------------------
@@ -633,7 +1419,10 @@ def update_pressure_by_cooling(
             gamma,
             cooling_curve_config,
             cooling_params.cooling_curve_params,
-            heating_rate=cooling_params.heating_rate,
+            heating_rate=heating_rate,
+            mean_molecular_weight=mean_molecular_weight,
+            heating_log10_T_table=cooling_params.heating_log10_T_table,
+            heating_factor_table=cooling_params.heating_factor_table,
         )
         cooling_time = temperature / jnp.maximum(jnp.abs(net_temperature_rate), 1e-30)
         sound_speed = jnp.sqrt(gamma * pressure / density)
@@ -664,7 +1453,10 @@ def update_pressure_by_cooling(
             gamma,
             cooling_curve_config,
             cooling_params.cooling_curve_params,
-            heating_rate=cooling_params.heating_rate,
+            heating_rate=heating_rate,
+            mean_molecular_weight=mean_molecular_weight,
+            heating_log10_T_table=cooling_params.heating_log10_T_table,
+            heating_factor_table=cooling_params.heating_factor_table,
         )
     elif cooling_config.cooling_method == EXPLICIT_COOLING:
         new_temperature = update_temperature_explicit(
@@ -676,7 +1468,70 @@ def update_pressure_by_cooling(
             gamma,
             cooling_curve_config,
             cooling_params.cooling_curve_params,
-            heating_rate=cooling_params.heating_rate,
+            heating_rate=heating_rate,
+            mean_molecular_weight=mean_molecular_weight,
+            heating_log10_T_table=cooling_params.heating_log10_T_table,
+            heating_factor_table=cooling_params.heating_factor_table,
+        )
+    elif cooling_config.cooling_method == SUBCYCLED_EXPLICIT_COOLING:
+        if _subcycled_cooling_pallas_supported(
+            density,
+            cooling_config,
+            backend_config,
+            with_heating,
+            cooling_params.heating_factor_table,
+        ):
+            new_temperature = update_temperature_subcycled_pallas(
+                density,
+                temperature,
+                time_step,
+                hydrogen_mass_fraction,
+                metal_mass_fraction,
+                gamma,
+                cooling_curve_config,
+                cooling_params.cooling_curve_params,
+                cooling_params.floor_temperature,
+                cooling_config.max_subcycles,
+                cooling_config.max_fractional_temperature_change,
+                mean_molecular_weight,
+                heating_rate,
+                cooling_params.heating_log10_T_table,
+                cooling_params.heating_factor_table,
+                backend_config,
+            )
+        else:
+            new_temperature = update_temperature_subcycled(
+                density,
+                temperature,
+                time_step,
+                hydrogen_mass_fraction,
+                metal_mass_fraction,
+                gamma,
+                cooling_curve_config,
+                cooling_params.cooling_curve_params,
+                cooling_params.floor_temperature,
+                cooling_config.max_subcycles,
+                cooling_config.max_fractional_temperature_change,
+                mean_molecular_weight,
+                with_heating=with_heating,
+                heating_rate=heating_rate,
+                heating_log10_T_table=cooling_params.heating_log10_T_table,
+                heating_factor_table=cooling_params.heating_factor_table,
+            )
+    elif cooling_config.cooling_method == TABULATED_EXACT_COOLING:
+        mu, mu_e, mu_H = get_effective_molecular_weights(
+            hydrogen_mass_fraction,
+            metal_mass_fraction,
+            mean_molecular_weight,
+        )
+        new_temperature = update_temperature_tabulated(
+            density,
+            temperature,
+            time_step,
+            gamma,
+            _volumetric_cooling_prefactor(cooling_curve_config, mu, mu_e, mu_H),
+            heating_rate,
+            cooling_params.tabulated_cooling,
         )
     else:
         raise ValueError(f"Unknown cooling method: {cooling_config.cooling_method}")
@@ -717,7 +1572,12 @@ def update_pressure_by_cooling(
         new_temperature,
         temperature,
     )
-    new_temperature = jnp.where(cooling_params.clamp_to_floor, clamped, reverted)
+    if cooling_config.floor_mode == COOLING_FLOOR_CLIP:
+        # Hard temperature floor (CGOLS / Cholla): every cell ends at or above
+        # it, including cells that started below it.
+        new_temperature = jnp.maximum(new_temperature, floor_temperature)
+    else:
+        new_temperature = jnp.where(cooling_params.clamp_to_floor, clamped, reverted)
 
     # -------------------------------------------------------------
     # ============== ↑ Per-step cap and temperature floor ↑ =======
@@ -732,6 +1592,7 @@ def update_pressure_by_cooling(
         new_temperature,
         hydrogen_mass_fraction,
         metal_mass_fraction,
+        mean_molecular_weight,
     )
 
     primitive_state = primitive_state.at[registered_variables.pressure_index].set(
@@ -743,3 +1604,143 @@ def update_pressure_by_cooling(
     # -------------------------------------------------------------
 
     return primitive_state
+
+
+@partial(jax.jit, static_argnames=("config", "registered_variables"))
+def cooling_time_step_limit(
+    primitive_state: STATE_TYPE,
+    config: SimulationConfig,
+    simulation_params: SimulationParams,
+    registered_variables: RegisteredVariables,
+) -> Float[Array, ""]:
+    """Timestep bound from the cooling time.
+
+    Returns ``max_thermal_energy_fraction * min(t_cool)`` over the grid, i.e.
+    the largest step in which no cell loses more than that fraction of its
+    thermal energy — the constraint Schneider & Robertson 2018 state for their
+    radiative runs ("no cell loses more than 10% of its thermal energy in a
+    given hydrodynamic time step").
+
+    Cells that do not cool contribute ``inf`` (see :func:`cooling_time`), so an
+    entirely non-cooling grid returns ``inf`` and the caller's ``jnp.minimum``
+    is a no-op.
+
+    Args:
+        primitive_state: The primitive state array.
+        config: The simulation configuration.
+        simulation_params: The simulation parameters.
+        registered_variables: The registered variables.
+
+    Returns:
+        The cooling-time bound on the hydro time step.
+    """
+
+    cooling_params = simulation_params.cooling_params
+
+    density = primitive_state[registered_variables.density_index]
+    pressure = primitive_state[registered_variables.pressure_index]
+
+    if config.positivity_config.clamp_in_estimates:
+        density = jnp.maximum(density, simulation_params.minimum_density)
+        pressure = jnp.maximum(pressure, simulation_params.minimum_pressure)
+
+    temperature = get_temperature_from_pressure(
+        density,
+        pressure,
+        cooling_params.hydrogen_mass_fraction,
+        cooling_params.metal_mass_fraction,
+        cooling_params.mean_molecular_weight,
+    )
+
+    t_cool = cooling_time(
+        density,
+        temperature,
+        cooling_params.hydrogen_mass_fraction,
+        cooling_params.metal_mass_fraction,
+        simulation_params.gamma,
+        config.cooling_config.cooling_curve_config,
+        cooling_params.cooling_curve_params,
+        cooling_params.mean_molecular_weight,
+    )
+
+    # Cells already at (or below) the floor are not cooled by the operator
+    # either, so they must not constrain the step.
+    t_cool = jnp.where(
+        temperature > cooling_params.floor_temperature, t_cool, jnp.inf
+    )
+
+    return cooling_params.max_thermal_energy_fraction * jnp.min(t_cool)
+
+
+def tabulated_cooling_from_curve(
+    cooling_curve_config: CoolingCurveConfig,
+    cooling_params,
+    psi_minimum: float,
+    psi_maximum: float,
+    num_psi: int = 512,
+    refinement: int = 2,
+):
+    """
+    Build ``CoolingParams.tabulated_cooling`` for ``TABULATED_EXACT_COOLING``
+    from a piecewise power-law cooling curve and the heating factor table.
+
+    The temperature nodes are the nodes of the cooling table, each bin split
+    into ``refinement`` (the integrator takes the net rate as linear in T
+    between two nodes). ``psi`` is the per-cell heating over density,
+    ``heating_rate_field / (prefactor * density)`` with the prefactor of
+    :func:`_volumetric_cooling_prefactor`; cells outside ``[psi_minimum,
+    psi_maximum]`` use the nearest row, so choose the range generously.
+
+    Args:
+        cooling_curve_config: The cooling-curve configuration
+            (``PIECEWISE_POWER_LAW``).
+        cooling_params: The ``CoolingParams`` (curve and heating tables).
+        psi_minimum: Lowest tabulated psi.
+        psi_maximum: Highest tabulated psi.
+        num_psi: The number of log-spaced psi rows.
+        refinement: Sub-bins per bin of the cooling table.
+
+    Returns:
+        The ``TabulatedCoolingParams``.
+    """
+    if cooling_curve_config.cooling_curve_type != PIECEWISE_POWER_LAW:
+        raise ValueError("tabulated_cooling_from_curve needs a piecewise power-law curve")
+    curve_params = cooling_params.cooling_curve_params
+    log10_T_table = np.asarray(curve_params.log10_T_table, dtype=np.float64)
+    num_nodes = (log10_T_table.shape[0] - 1) * refinement + 1
+    log10_nodes = np.linspace(log10_T_table[0], log10_T_table[-1], num_nodes)
+    dtype = np.asarray(curve_params.log10_T_table).dtype
+    # Keep the end nodes inside the table, where the curve is defined.
+    nodes = np.clip(
+        (10.0**log10_nodes).astype(dtype),
+        (10 ** curve_params.log10_T_table[0]),
+        (10 ** curve_params.log10_T_table[-1]),
+    )
+    cooling_rate_nodes = _cooling_rate(
+        jnp.asarray(nodes), None, cooling_curve_config, curve_params
+    )
+    if cooling_params.heating_factor_table.shape[0] > 0:
+        heating_factor_nodes = np.interp(
+            np.log10(nodes.astype(np.float64)),
+            np.asarray(cooling_params.heating_log10_T_table, dtype=np.float64),
+            np.asarray(cooling_params.heating_factor_table, dtype=np.float64),
+        )
+    else:
+        heating_factor_nodes = np.ones(num_nodes)
+    return build_tabulated_cooling(
+        nodes,
+        np.asarray(cooling_rate_nodes),
+        heating_factor_nodes,
+        psi_minimum,
+        psi_maximum,
+        num_psi=num_psi,
+        dtype=dtype,
+    )
+
+
+# Pallas backend (imported at the bottom: the Pallas module lazily imports the
+# native functions above).
+from astronomix._modules._cooling._cooling_pallas import (  # noqa: E402
+    _subcycled_cooling_pallas_supported,
+    update_temperature_subcycled_pallas,
+)

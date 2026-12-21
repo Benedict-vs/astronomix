@@ -12,8 +12,9 @@ dual-energy ``g = p / (gamma - 1)``. Its counterparts are
 The time loop calls it only where ``has_post_step_updates(config)`` is True,
 so a configuration without such an update traces nothing extra.
 
-Port skeleton (task C1): no update is active yet; the cooling task fills in
-the gate and the body.
+Each update is one block of ``post_step_updates`` behind its own static gate
+(a ``*_active(config)`` function, also part of ``has_post_step_updates``); a
+new update adds its gate and its block after the ones it must follow.
 """
 
 # typing
@@ -22,12 +23,27 @@ from jaxtyping import Array, Float
 
 # astronomix constants
 from astronomix.option_classes.simulation_config import STATE_TYPE
+from astronomix._modules._cooling.cooling_options import (
+    COOLING_OPERATOR_SPLIT,
+    SIMPLE_MIXING_LAYER_COOLING,
+)
 
 # astronomix containers
 from astronomix.data_classes.simulation_helper_data import HelperData
 from astronomix.option_classes.simulation_config import SimulationConfig
 from astronomix.option_classes.simulation_params import SimulationParams
 from astronomix.variable_registry.registered_variables import RegisteredVariables
+
+# astronomix functions
+from astronomix._modules._cooling._cooling import update_pressure_by_cooling
+from astronomix._modules._cooling._simple_mixing_cooling import update_pressure_by_cooling_mixing
+
+
+def operator_split_cooling_active(config: SimulationConfig) -> bool:
+    """Whether the cooling runs once per step after the evolve (``COOLING_OPERATOR_SPLIT``) rather than in the
+    stages (``COOLING_IN_RK_STAGES``, ``_explicit_sources.py``)."""
+    cooling_config = config.cooling_config
+    return cooling_config.cooling and cooling_config.cooling_placement == COOLING_OPERATOR_SPLIT
 
 
 def has_post_step_updates(config: SimulationConfig) -> bool:
@@ -40,7 +56,25 @@ def has_post_step_updates(config: SimulationConfig) -> bool:
     Returns:
         True if :func:`post_step_updates` has something to do.
     """
-    return False
+    return operator_split_cooling_active(config)
+
+
+def _resync_internal_energy(
+    primitive_state: STATE_TYPE,
+    params: SimulationParams,
+    registered_variables: RegisteredVariables,
+) -> STATE_TYPE:
+    """
+    Set the internal-energy density ``g`` of the dual-energy formalism to ``p / (gamma - 1)``.
+
+    An update that changes only the pressure row leaves ``g`` at its old value, so the pressure recovery of the
+    next step (``e_E / E < eta`` cells) and the advected ``g`` would start from the old pressure.
+    """
+    if not registered_variables.internal_energy_active:
+        return primitive_state
+    return primitive_state.at[registered_variables.internal_energy_index].set(
+        primitive_state[registered_variables.pressure_index] / (params.gamma - 1.0)
+    )
 
 
 def post_step_updates(
@@ -66,6 +100,31 @@ def post_step_updates(
         mid_step_time: The time at the middle of the step just taken.
 
     Returns:
-        The primitive state with the updates applied (unchanged for now).
+        The primitive state with the updates applied.
     """
+    # Operator-split cooling (Lie splitting, as Cholla / CGOLS): one cooling update over the whole step on the state
+    # the evolve has produced, the FUV sources at the middle of the step; then g follows the cooled pressure.
+    if operator_split_cooling_active(config):
+        if config.cooling_config.cooling_curve_config.cooling_curve_type == SIMPLE_MIXING_LAYER_COOLING:
+            primitive_state = update_pressure_by_cooling_mixing(
+                primitive_state,
+                registered_variables,
+                config.cooling_config,
+                params,
+                dt,
+            )
+        else:
+            primitive_state = update_pressure_by_cooling(
+                primitive_state,
+                registered_variables,
+                config.cooling_config,
+                params,
+                dt,
+                grid_spacing=config.grid_spacing,
+                helper_data=helper_data,
+                time=mid_step_time,
+                backend_config=config.backend_config,
+            )
+        primitive_state = _resync_internal_energy(primitive_state, params, registered_variables)
+
     return primitive_state

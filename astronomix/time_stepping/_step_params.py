@@ -14,8 +14,8 @@ keep the original ones. See ``port/PORT_SPEC.md``, decision D3.
 run (decision D8, F7): every leaf replicated, except a populated external
 potential, which is split like the state.
 
-Filled so far: the padded external potential (F5). The FUV line-of-sight cache
-(F6) is added by the cooling task.
+Prepared: the padded external potential (F5) and the FUV line-of-sight cache
+(F6, ``CoolingConfig.cache_fuv_geometry``).
 """
 
 # typing
@@ -27,6 +27,9 @@ import jax
 import jax.numpy as jnp
 from jax.sharding import PartitionSpec
 
+# astronomix constants
+from astronomix._modules._cooling.cooling_options import FUV_ATTENUATION_LINE_OF_SIGHT
+
 # astronomix containers
 from astronomix.data_classes.simulation_helper_data import HelperData
 from astronomix.option_classes.simulation_config import SimulationConfig
@@ -34,7 +37,9 @@ from astronomix.option_classes.simulation_params import SimulationParams
 from astronomix.variable_registry.registered_variables import RegisteredVariables
 
 # astronomix functions
+from astronomix._modules._cooling._cooling import fuv_line_of_sight_factor
 from astronomix._modules._gravity._utils import _pad_external_potential
+from astronomix._pallas_helpers import _current_pallas_mesh, _current_pallas_spec
 
 
 def _is_populated_potential(potential, config: SimulationConfig) -> bool:
@@ -125,6 +130,33 @@ def _place_params_on_mesh(
     return params
 
 
+def fuv_line_of_sight_cache_active(config: SimulationConfig) -> bool:
+    """Whether the line-of-sight factor of the FUV point source is evaluated once, before the loop."""
+    cooling_config = config.cooling_config
+    return (
+        cooling_config.cooling
+        and cooling_config.fuv_point_source_heating
+        and cooling_config.cache_fuv_geometry
+        and cooling_config.fuv_attenuation == FUV_ATTENUATION_LINE_OF_SIGHT
+    )
+
+
+def _spatial_sharding_of_the_state(config: SimulationConfig) -> Union[jax.NamedSharding, NoneType]:
+    """
+    The sharding of one spatial field of the state on the device mesh of the run, or ``None`` on one device.
+
+    ``time_integration`` enters the mesh context of the Pallas helpers (``pallas_mesh_context``) with the sharding
+    of the state for every sharded run, on either backend, while the integration is traced; its spatial entries
+    split a field like the state.
+    """
+    mesh, spec = _current_pallas_mesh(), _current_pallas_spec()
+    if mesh is None or spec is None:
+        return None
+    spatial_spec = tuple(spec[1 : 1 + config.dimensionality])
+    spatial_spec = spatial_spec + (None,) * (config.dimensionality - len(spatial_spec))
+    return jax.NamedSharding(mesh, PartitionSpec(*spatial_spec))
+
+
 def prepare_step_params(
     params: SimulationParams,
     config: SimulationConfig,
@@ -145,6 +177,14 @@ def prepare_step_params(
     the padded field and passes the potential through unchanged, so the step
     computes with the same values as before. The padded potential stays split
     like the state (sharding propagation from the sharded potential).
+
+    The line-of-sight attenuation of the FUV point source depends only on the
+    geometry (``fuv_line_of_sight_factor`` of the padded cell centres); with
+    ``CoolingConfig.cache_fuv_geometry`` it is evaluated here once and stored
+    in ``cooling_params.fuv_source_params.los_factor_cache``, which the
+    cooling then reads instead (one extra scalar field). It is built from the
+    replicated 1D cell-centre axes, so on a device mesh it is pinned to the
+    sharding of the state (one field per device otherwise).
 
     Args:
         params: The simulation parameters (after the snapshot ``dt_max`` clamp).
@@ -175,6 +215,24 @@ def prepare_step_params(
                 config,
                 registered_variables,
                 params,
+            )
+        )
+
+    # The FUV line-of-sight factor of the cooling, once (F6).
+    if fuv_line_of_sight_cache_active(config):
+        fuv_source_params = step_params.cooling_params.fuv_source_params
+        los_factor = fuv_line_of_sight_factor(
+            fuv_source_params,
+            helper_data.cell_centers_x,
+            helper_data.cell_centers_y,
+            helper_data.cell_centers_z,
+        )
+        spatial_sharding = _spatial_sharding_of_the_state(config)
+        if spatial_sharding is not None:
+            los_factor = jax.lax.with_sharding_constraint(los_factor, spatial_sharding)
+        step_params = step_params._replace(
+            cooling_params=step_params.cooling_params._replace(
+                fuv_source_params=fuv_source_params._replace(los_factor_cache=los_factor)
             )
         )
 
