@@ -75,6 +75,7 @@ turbulence/mixing) and a slightly warmer, puffier central disk.
 import ast
 import contextlib
 import faulthandler
+import io
 import math
 import os
 import re
@@ -2820,16 +2821,12 @@ def build_config():
     return config, registered_variables
 
 
-#: SimulationConfig fields that finalize_config derives (from the state shape
-#: and the scheme). Every other field this driver sets must come out of
-#: finalize_config unchanged: see finalize_cgols_config.
-_FINALIZE_DERIVED_FIELDS = (
-    "num_cells",
-    "box_size",
-    "grid_spacing",
-    "num_ghost_cells",
-    "boundary_handling",
-)
+#: SimulationConfig fields that finalize_config derives (from the scheme).
+#: Every other field must come out of finalize_config unchanged, the grid
+#: (num_cells, box_size, grid_spacing, set by build_config) and the boundary
+#: handling included: see finalize_cgols_config. The ghost layer is checked
+#: on its own there.
+_FINALIZE_DERIVED_FIELDS = ("num_ghost_cells",)
 
 
 def _expected_num_ghost_cells():
@@ -2853,12 +2850,12 @@ def _expected_num_ghost_cells():
 def finalize_cgols_config(config, state_shape):
     """``finalize_config`` plus the checks this driver relies on.
 
-    1. finalize_config must not change any field the driver set (it prints and
-       replaces some settings, e.g. the VL2 limiter, Riemann solver or gravity
-       coupling, the boundary handling); only the derived fields
-       (``_FINALIZE_DERIVED_FIELDS``, and the master switch
-       ``gravity_config.gravity``) may change. A silent change of the numerics
-       would otherwise only show up in the results.
+    1. finalize_config must not change any field (it prints and replaces some
+       settings, e.g. the VL2 limiter, Riemann solver or gravity coupling, the
+       boundary handling; it takes the grid from the state shape); only the
+       ghost layer and the master switch ``gravity_config.gravity`` may change.
+       A silent change of the numerics would otherwise only show up in the
+       results, and a state of the wrong grid is refused.
     2. The ghost layer must be the fork's (``_expected_num_ghost_cells``): the
        frame callable slices the padded state with it, and the padded shard
        layout (and the results) depend on it.
@@ -2870,11 +2867,21 @@ def finalize_cgols_config(config, state_shape):
     # The state must carry every registered variable, the dual-energy row g
     # included: the library would insert a missing g row by concatenation,
     # i.e. into a new buffer, and donate_state could not consume the input.
-    num_vars = get_registered_variables(finalized).num_vars
+    registry = get_registered_variables(finalized)
+    num_vars = registry.num_vars
     if state_shape[0] != num_vars:
+        missing_g = registry.internal_energy_active and state_shape[0] == num_vars - 1
         raise SystemExit(
             f"The initial state has {state_shape[0]} variables, the registry of this "
-            f"config {num_vars} (with the dual-energy row g where it is on)."
+            f"config {num_vars}"
+            + (
+                ": the dual-energy row g (internal energy, CGOLS_DUAL_ENERGY=1) is missing. "
+                "The fork's library inserted it at the start; here the state must carry it "
+                "(construct_primitive_state allocates it): rebuild the IC file with "
+                "CGOLS_CREATE_IC=1, or run with CGOLS_IC_MODE=insitu."
+                if missing_g
+                else " (check CGOLS_DUAL_ENERGY, CGOLS_MHD, CGOLS_SOLVER and the IC file)."
+            )
         )
     changed = []
     for name in SimulationConfig._fields:
@@ -2910,6 +2917,26 @@ def finalize_cgols_config(config, state_shape):
                 "(the padded helper data and the sharded Pallas stages need it)."
             )
     return finalized
+
+
+def _segment_grid_time(params, k, n, sharding):
+    """The start time of segment ``k`` of ``n`` of an uninterrupted TO_DISK run.
+
+    Mirrors ``_time_integration_to_disk`` (astronomix/time_stepping/
+    time_integration.py): ``t0 + (t1 - t0) * k / n`` in Python floats, with
+    ``t0`` and ``t1`` the run's ``t_start`` (0 on a cold start) and ``t_end`` as
+    the driver reads them: as given without a sharding, after
+    ``_place_params_on_mesh`` (``jnp.asarray``: float32, or float64 under
+    CGOLS_X64) with one. The segment's jit then sees this value in the state's
+    precision, as in the uninterrupted run.
+    """
+    t_end = params.t_end
+    t_start = 0.0
+    if sharding is not None:
+        t_end = jnp.asarray(t_end)
+        t_start = jnp.asarray(t_start)
+    t0, t1 = float(t_start), float(t_end)
+    return t0 + (t1 - t0) * k / n
 
 
 def _checkpoint_tree_keys(step_dir):
@@ -4699,6 +4726,17 @@ def cooling_lambda_cgs(T):
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
 
+    # Check the configuration first (finalize_cgols_config needs only the state
+    # shape), so a refused one stops before anything is written: the diag log,
+    # the IC build and its figures, the cluster tables. The paths below repeat
+    # the check with the shape of the state they actually hold.
+    with contextlib.redirect_stdout(io.StringIO()):
+        _config, _registered_variables = build_config()
+    finalize_cgols_config(
+        _config, (_registered_variables.num_vars, RESOLUTION, RESOLUTION, 2 * RESOLUTION)
+    )
+    del _config, _registered_variables
+
     if CREATE_IC:
         initial_state, config, params, registered_variables = build_initial_conditions(
             save_potential=True
@@ -4833,6 +4871,32 @@ if __name__ == "__main__":
             _remaining = max(1, round(NUM_SNAPSHOTS * (_t_end - _t0) / _t_end))
             config = config._replace(num_snapshots=_remaining)
             rprint(f"  {_remaining} of {NUM_SNAPSHOTS} frames left on the run's grid")
+            # Start the clock on the run's frame grid, at exactly the time the
+            # uninterrupted run starts this segment (_segment_grid_time), not at
+            # the checkpoint's time: the library's compensated float32 clock can
+            # end a segment one unit in the last place above the grid time (it
+            # then takes one extra tiny step, and that frame's time_myr is one
+            # unit above the grid, e.g. 4.5000005 Myr: analysis that matches
+            # frame times exactly must allow for it). Without this a restart
+            # from such a checkpoint is not bit-identical to the uninterrupted run.
+            _t_grid = _segment_grid_time(params, NUM_SNAPSHOTS - _remaining, NUM_SNAPSHOTS, sharding)
+            if abs(_t0 - _t_grid) <= 1e-6 * _t_end:
+                _dtype = initial_state.dtype
+                if np.asarray(_t0, _dtype) != np.asarray(_t_grid, _dtype):
+                    rprint(
+                        f"  checkpoint time {_t0!r} is off the frame grid by rounding; "
+                        f"restarting at the grid time {_t_grid!r}, as the uninterrupted run"
+                    )
+                params = params._replace(t_start=_t_grid)
+            else:
+                rprint(
+                    f"WARNING: the checkpoint time {_t0!r} is not on the frame grid of this run "
+                    f"({NUM_SNAPSHOTS} frames over [0, {_t_end!r}]; nearest frame time {_t_grid!r}). "
+                    "Resuming at the checkpoint's own time; the remaining frames are spread over "
+                    "[t, t_end] and do not land on the run's grid (was CGOLS_NUM_SNAPSHOTS or "
+                    "CGOLS_END_FRACTION changed?).",
+                    flush=True,
+                )
 
         if IC_SEED and not RESTART_FROM:
             # Draw the noise inside a jit that writes straight into the state's

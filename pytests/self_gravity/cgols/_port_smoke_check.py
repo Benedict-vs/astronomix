@@ -1,13 +1,13 @@
 """Checks of the cgols.py smoke runs (port_smoke.sh); prints PASS / FAIL lines.
 
-    python _port_smoke_check.py run RUNDIR TAG NUM_FRAMES [--checkpoints 2,4] [--no-final]
-        the frames (count, keys, finite), the checkpoint step directories, the
-        [diag] lines of the diag log, the final state (finite)
+    python _port_smoke_check.py run RUNDIR TAG NUM_FRAMES [--checkpoints 2,4] [--emission 0|y|xy] [--no-final]
+        the frames (count, keys, the emission maps of CGOLS_EMISSION_FRAMES, finite), the
+        checkpoint step directories, the [diag] lines of the diag log, the final state (finite)
     python _port_smoke_check.py same A.npy B.npy [--rtol R]
         two final states: bit for bit (default) or within a relative tolerance
         of the largest value of each variable
     python _port_smoke_check.py frames DIR_A DIR_B
-        the frames of DIR_B equal the frames of DIR_A at the same times (bit for bit)
+        the frames of DIR_B equal the frames of DIR_A at the same times (same keys, bit for bit)
     python _port_smoke_check.py ranks LOG_RANK0 LOG_RANK1
         only rank 0 prints the [diag] lines
 """
@@ -26,6 +26,21 @@ DIAG_LINE = re.compile(
     r"max_rho=\S+@\(\d+,\d+,\d+\)  mass=\S+ dM=\S+"
 )
 FRAME_KEYS = {"time_myr", "n_xz", "T_xz", "n_xy", "mdot_z", "vr_xz"}
+#: The emission maps of a frame (analysis_helpers/emission.py, MAP_UNITS), per line of sight: _xz (along y,
+#: CGOLS_EMISSION_FRAMES=y or xy) and _yz (along x, xy only).
+EMISSION_MAPS = (
+    "emission_emission_measure",
+    "emission_halpha",
+    "emission_xray_atomdb_hhe",
+    "emission_xray_atomdb_lopez",
+    "emission_xray_atomdb_metals",
+    "emission_xray_cgols",
+)
+
+
+def expected_frame_keys(emission):
+    planes = {"0": (), "y": ("_xz",), "xy": ("_xz", "_yz")}[emission]
+    return FRAME_KEYS | {name + plane for name in EMISSION_MAPS for plane in planes}
 
 failures = []
 
@@ -41,14 +56,19 @@ def _frames(directory):
     return {float(np.load(f)["time_myr"]): f for f in files}
 
 
-def run(rundir, tag, num_frames, checkpoints=None, final=True):
+def run(rundir, tag, num_frames, checkpoints=None, final=True, emission="0"):
     frames = sorted(glob.glob(os.path.join(rundir, f"cgols_snapshots{tag}", "frame_*.npz")))
     check(len(frames) == num_frames, f"{tag}: {len(frames)} frames (expected {num_frames})")
     times = []
     for f in frames:
         data = np.load(f)
-        missing = FRAME_KEYS - set(data.files)
-        check(not missing, f"{tag}: {os.path.basename(f)} has the frame keys (missing {sorted(missing)})")
+        expected = expected_frame_keys(emission)
+        missing, extra = expected - set(data.files), set(data.files) - expected
+        check(
+            not missing and not extra,
+            f"{tag}: {os.path.basename(f)} has the frame keys of emission '{emission}' "
+            f"(missing {sorted(missing)}, unexpected {sorted(extra)})",
+        )
         check(
             all(np.all(np.isfinite(data[k])) for k in data.files),
             f"{tag}: {os.path.basename(f)} finite",
@@ -99,9 +119,14 @@ def frames(dir_a, dir_b):
         if t not in fa:
             continue
         da, db = np.load(fa[t]), np.load(f)
+        check(
+            set(da.files) == set(db.files),
+            f"frame at {t:g} Myr: same keys (only in A: {sorted(set(da.files) - set(db.files))}, "
+            f"only in B: {sorted(set(db.files) - set(da.files))})",
+        )
         keys = sorted(set(da.files) & set(db.files))
         unequal = [k for k in keys if not np.array_equal(da[k], db[k])]
-        check(not unequal, f"frame at {t:g} Myr: {len(keys)} keys bit for bit" + (f" (differ: {unequal})" if unequal else ""))
+        check(not unequal, f"frame at {t!r} Myr: {len(keys)} keys bit for bit" + (f" (differ: {unequal})" if unequal else ""))
 
 
 def ranks(log0, log1):
@@ -110,7 +135,7 @@ def ranks(log0, log1):
     check(n0 > 0 and n1 == 0, f"[diag] lines: rank 0 {n0}, rank 1 {n1} (only rank 0 prints)")
 
 
-def _parse(args, valued=("--checkpoints", "--rtol")):
+def _parse(args, valued=("--checkpoints", "--rtol", "--emission")):
     positional, options = [], {}
     it = iter(args)
     for arg in it:
@@ -134,6 +159,7 @@ if __name__ == "__main__":
             int(positional[2]),
             checkpoints=[int(s) for s in ckpts.split(",")] if ckpts else None,
             final="--no-final" not in options,
+            emission=options.get("--emission", "0"),
         )
     elif command == "same":
         same(positional[0], positional[1], float(options["--rtol"]) if "--rtol" in options else None)
