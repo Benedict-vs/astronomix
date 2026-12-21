@@ -161,10 +161,10 @@ def _fv_stage_pallas_supported(state, config: SimulationConfig) -> bool:
         return False
     if config.boundary_handling not in (GHOST_CELLS, PERIODIC_ROLL):
         return False
-    # fork: F15, with ghost cells on a device mesh the kernel locates its shard in the global array
-    # (``_ghost_cell_shards_supported``); upstream refused the mesh, as its halo exchange is periodic.
-    mesh = _current_pallas_mesh()
-    ghost_cells_on_mesh = config.boundary_handling == GHOST_CELLS and mesh is not None and mesh.size > 1
+    # fork: F15, with ghost cells on a device mesh that splits a spatial axis the kernel locates its shard in the
+    # global array (``_ghost_cell_shards_supported``); upstream refused the mesh, as its halo exchange is periodic.
+    # A mesh that splits no spatial axis runs the kernel on the whole array, as one device does.
+    ghost_cells_on_mesh = config.boundary_handling == GHOST_CELLS and bool(_mesh_split_axes(state))
     block_shape = _fv_stage_block_shape(state, config)
     for extent, block in zip(_interior_spatial_shape(state, config), block_shape[:ndim], strict=True):
         if extent % block != 0:
@@ -178,14 +178,14 @@ def _fv_stage_pallas_supported(state, config: SimulationConfig) -> bool:
 def _ghost_cell_shards_supported(state, config: SimulationConfig) -> bool:
     """
     Whether the kernel runs on the shards of a state with ghost cells on the
-    active device mesh: the mesh splits at least one spatial axis, with one
-    mesh axis per array axis (the shard's origin is its position along that
-    mesh axis); every split axis, ghost cells included, divides into its shards
+    active device mesh, which splits at least one spatial axis: one mesh axis
+    per split array axis (the shard's origin is its position along that mesh
+    axis); every split axis, ghost cells included, divides into its shards
     (``shard_map``); and the kernel's block tiles the cells it updates on a
     shard: along split axes the whole shard, extended by the wrapper where the
     block does not tile it (``_shard_alignment``), along the others the
-    interior. Otherwise the stages run natively, with a warning where the
-    split is the reason.
+    interior. Otherwise the stages run natively, with a warning (no run falls
+    back unnoticed).
 
     Args:
         state: The ghost-padded primitive state.
@@ -198,7 +198,12 @@ def _ghost_cell_shards_supported(state, config: SimulationConfig) -> bool:
     ndim = int(config.dimensionality)
     sharded_axes = _spatial_sharded_axes(mesh, _resolve_state_pspec(state, mesh), ndim)
     split_axes = [array_axis - 1 for array_axis, _, _ in sharded_axes]
-    if not split_axes or len(set(split_axes)) != len(split_axes):
+    if len(set(split_axes)) != len(split_axes):
+        warnings.warn(
+            "Finite-volume Pallas stage: the state spec splits a spatial axis over several mesh axes "
+            f"({[name for _, name, _ in sharded_axes]}); the stages run on the native backend.",
+            stacklevel=2,
+        )
         return False
     shard_extents = [int(extent) for extent in state.shape[1:]]
     for axis, (_, _, num_devices) in zip(split_axes, sharded_axes):
@@ -1239,7 +1244,8 @@ def _fv_stage_adjoint_kernels_selected(
         and _fv_stage_pallas_supported(state, config)
         and _fv_stage_adjoint_supported(state, config, registered_variables)
         # fork: F15, the adjoint kernels hold no shard layout: with ghost cells on a device mesh the reverse mode
-        # takes the tangent of the native stage, as before.
+        # takes the tangent of the native stage, as before. In the FV2 review the adjoint kernels gave the
+        # one-device gradient on such meshes as well (CPU, interpret mode); they stay off until tested on GPUs.
         and not (config.boundary_handling == GHOST_CELLS and _mesh_split_axes(state))
     )
 

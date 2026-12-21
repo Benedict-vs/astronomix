@@ -380,6 +380,47 @@ outside ``diffable_pallas_call`` break ``jax.jvp`` / ``jax.grad``; wrap
 the whole step with ``diffable_pallas_call_n`` and a native branch that
 computes the same thing (see ``compute_lqs`` in ``_ssprk.py``).
 
+**Ghost cells on a device mesh: the shard layout (fork addition, F15).**
+Along a split axis the global ghost-cell array is cut into shards, so a
+shard may hold global ghost cells (the first and last shards) or none, and
+a kernel cannot tell them apart from its local shape. A kernel that
+supports ``GHOST_CELLS`` on a mesh (today: the fused finite-volume stage,
+``_fv_stage_pallas_local`` in ``_finite_volume/_stage_pallas.py``) gets the
+shard's position from the wrapper; keep these lines when the kernel is
+regenerated.
+
+- The call site passes ``local_output=True, pass_shard_layout=True`` to
+  ``_pallas_call_sharded``. The build is then called with the keyword
+  ``shard_layout``: ``None`` without a split spatial axis (one device, or a
+  mesh that splits none), else one entry per spatial axis, ``None`` (not
+  split) or ``(origin, global_extent)``. ``origin`` is a traced int32
+  scalar, the global index of the shard's first own cell
+  (``axis_index * shard extent``); ``global_extent`` is static. It needs
+  one mesh axis per split array axis.
+- Along a split axis the kernel writes every cell of the shard
+  (``_shard_cells(spatial_shape)[1]``, which includes the aligning cells
+  the wrapper appends, ``_shard_alignment``), starting at cell 0, and reads
+  the halo-padded inputs through ``_stencil_reader`` without wrapping. Along
+  an axis that is not split it writes the interior (offset
+  ``num_ghost_cells``), as on one device. Output buffers (and the
+  zero-initialised failure codes) have the shard's extents.
+- The origins enter the kernel as scalar inputs (``BlockSpec(())``), one
+  per split axis, after the other scalars. In the kernel:
+  ``global_index = origin + cell_index`` per split axis, and
+  ``is_global_interior`` = ``num_ghost_cells <= global_index <
+  global_extent - num_ghost_cells`` on every split axis.
+- Global ghost cells pass through: the output is
+  ``jnp.where(is_global_interior, updated, stage value at the cell)``, and
+  their failure code is ``0`` (``POSITIVE``), as on one device, so the
+  first-order flux correction never flags them.
+- The support predicate refuses (with a warning, never silently) an array
+  axis split over several mesh axes, an extent ``N + 2 g`` that does not
+  divide into the shards, and a block that does not tile the cells the
+  kernel updates on the aligned shard.
+- Tests: ``pytests/port/test_vl2_sharded_ghost_cells.py`` (interpret mode,
+  4 or 8 CPU devices) and ``pytests/port/test_vl2_shard_layout_gpu.py``
+  (compiled, GPU).
+
 ### 2.4 Backend-aware dispatch
 
 The wrapper for each direction stays small and JIT-able:

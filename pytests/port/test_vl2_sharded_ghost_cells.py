@@ -7,8 +7,9 @@ updates every cell of the shard and locates it in the global array from the shar
 (``_pallas_call_sharded(pass_shard_layout=True)``); it passes the global ghost cells through with their stage values
 and never flags them in the failure codes of the first-order flux correction, as on one device.
 
-Four CPU devices, Pallas interpret mode, float64, the finite-volume scheme of the CGOLS runs (VL2, HLLC, van Leer
-limited PLM, first-order flux correction, hard floors) with a static external potential (``SIMPLE_SOURCE``):
+Four CPU devices (eight for the tests marked so), Pallas interpret mode, float64 unless stated, the finite-volume
+scheme of the CGOLS runs (VL2, HLLC, van Leer limited PLM, first-order flux correction, hard floors) with a static
+external potential (``SIMPLE_SOURCE``):
 
 * ``test_sharded_run_equals_one_device``: splits (1, 2, 2, 1) and (1, 4, 1, 1), open and diode boundaries, with and
   without the flux correction, one fixed step and a few CFL steps, on grids whose shards the block tiles and on grids
@@ -23,19 +24,30 @@ limited PLM, first-order flux correction, hard floors) with a static external po
 * ``test_explicit_source_after_the_stage``: an explicit source added after each stage, with the gravity source, on
   the mesh equals one device.
 * ``test_stage_on_shards_equals_one_device``: the stage itself, with nonsense in the ghost cells that fails the
-  positivity check: the failure codes equal those of one device everywhere (no global ghost cell flagged), the
-  interior equals one device, and the global ghost cells keep their stage values.
-* ``test_indivisible_split_runs_natively``: a split the ghost-padded extent does not divide into runs the native
-  stages, with a warning, and still equals one device.
+  positivity check, without and with a correction mask (flagged cells at the shard edges): the failure codes equal
+  those of one device everywhere (no global ghost cell flagged), the interior equals one device, and the global
+  ghost cells keep their stage values. On grids whose shards the block tiles and grids whose shards the wrapper
+  extends, in float64 and float32, on mesh axes with string names in reversed order, and (eight devices) on splits
+  (1, 2, 2, 2) and (1, 8, 1, 1).
+* ``test_more_layouts_run_equals_one_device``: runs on those layouts (reversed names, float32, three split axes,
+  eight shards).
+* ``test_indivisible_split_runs_natively``, ``test_two_mesh_axes_on_one_array_axis_warn_and_run_natively``: a split
+  the ghost-padded extent does not divide into, and an array axis split over two mesh axes, run the native stages
+  with a warning, and still equal one device; a mesh that splits no spatial axis runs the kernel as one device does
+  (``test_mesh_without_split_spatial_axis_runs_the_kernel_on_the_whole_array``).
 * ``test_split_step_has_no_all_gather``: the compiled four-device step holds no all-gather and moves no whole shard.
 * ``test_reverse_mode_equals_forward_mode``: through one step on the mesh the reverse mode equals the forward mode.
 
     JAX_PLATFORMS=cpu python -m pytest -m "" pytests/port/test_vl2_sharded_ghost_cells.py
+
+The eight-device tests skip on the suite's four CPU devices; ``XLA_FLAGS=--xla_force_host_platform_device_count=8``
+runs them (the conftest puts the user's flags after its own).
 """
 
 # general
 import functools
 import re
+import warnings
 
 # testing
 import pytest
@@ -43,7 +55,7 @@ import pytest
 # jax
 import jax
 import jax.numpy as jnp
-from jax.sharding import AxisType, NamedSharding, PartitionSpec
+from jax.sharding import AxisType, Mesh, NamedSharding, PartitionSpec
 
 # numerics
 import numpy as np
@@ -216,14 +228,18 @@ def _problem(
     return config, params, registered_variables, state
 
 
-def _sharding(split):
-    """The ``(var, x, y, z)`` sharding of a split over the first devices."""
-    mesh = jax.make_mesh(
-        split,
-        (VARAXIS, XAXIS, YAXIS, ZAXIS),
-        axis_types=(AxisType.Auto,) * 4,
-        devices=jax.devices()[: int(np.prod(split))],
-    )
+def _sharding(split, reversed_names=False):
+    """
+    The ``(var, x, y, z)`` sharding of a split over the first devices; with ``reversed_names`` on a mesh of the
+    three spatial axes only, with string names in the reversed order (``("c", "b", "a")`` for z, y, x).
+    """
+    devices = jax.devices()[: int(np.prod(split))]
+    if reversed_names:
+        mesh = Mesh(
+            np.array(devices).reshape(split[1:]).transpose(2, 1, 0), ("c", "b", "a"), axis_types=(AxisType.Auto,) * 3
+        )
+        return NamedSharding(mesh, PartitionSpec(None, "a", "b", "c"))
+    mesh = jax.make_mesh(split, (VARAXIS, XAXIS, YAXIS, ZAXIS), axis_types=(AxisType.Auto,) * 4, devices=devices)
     return NamedSharding(mesh, PartitionSpec(VARAXIS, XAXIS, YAXIS, ZAXIS))
 
 
@@ -431,66 +447,114 @@ def test_explicit_source_after_the_stage(monkeypatch, without_shardy, kernel_bui
 # -------------------------------------------------------------
 
 
-@pytest.mark.parametrize("split", list(SPLITS), ids=list(SPLITS))
+#: The device layouts of the stage test and of ``test_more_layouts_run_equals_one_device``: (split, mesh axes with
+#: string names in reversed order, grid, ghost layers, precision, marks). The "aligned" grids give shards the wrapper
+#: extends (10 -> 12 and 5 -> 8 cells); the 8-way split of 40 + 8 cells gives shards of 6.
+LAYOUTS = {
+    "2x2": ((1, 2, 2, 1), False, NUM_CELLS, None, "float64", []),
+    "4x1": ((1, 4, 1, 1), False, NUM_CELLS, None, "float64", []),
+    "2x2_aligned": ((1, 2, 2, 1), False, EXTENDED_CELLS, None, "float64", []),
+    "4x1_aligned": ((1, 4, 1, 1), False, EXTENDED_CELLS, None, "float64", []),
+    "2x2_aligned_float32": ((1, 2, 2, 1), False, EXTENDED_CELLS, None, "float32", []),
+    "2x2_reversed_names": ((1, 2, 2, 1), True, EXTENDED_CELLS, None, "float64", []),
+    "2x2x2": ((1, 2, 2, 2), False, NUM_CELLS, None, "float64", [pytest.mark.devices(8)]),
+    "8x1": ((1, 8, 1, 1), False, (40, 12, 8), 4, "float64", [pytest.mark.devices(8)]),
+}
+LAYOUT_PARAMS = [pytest.param(name, marks=LAYOUTS[name][5], id=name) for name in LAYOUTS]
+
+
+@pytest.mark.parametrize("layout", LAYOUT_PARAMS)
 @pytest.mark.parametrize("corrector", [False, True], ids=["predictor", "corrector"])
-def test_stage_on_shards_equals_one_device(corrector, split, without_shardy):
+def test_stage_on_shards_equals_one_device(corrector, layout, without_shardy):
     """
     One evaluation of the stage that reports its failure codes, on a state whose ghost cells hold gas that rushes
-    out of the box at high speed (their own updates fail the positivity check). Four devices against one: the codes
-    are equal everywhere (on one device the ghost cells are never flagged), the interior is equal, and the global
-    ghost cells the four-device kernel writes (those along a split axis) keep their stage values.
+    out of the box at high speed (their own updates fail the positivity check), then one with a correction mask
+    (the cells flagged on one device and a few more, shard edges included). Split against one device, for each:
+    the codes are equal everywhere (on one device the ghost cells are never flagged), the interior is equal, and
+    the global ghost cells the split kernel writes (those along a split axis) keep their stage values.
     """
-    config, params, registered_variables, state = _problem(NUM_CELLS, _OPEN, True)
-    padded = np.array(_update_ghost_cells(_pad(state, config), config, params, registered_variables))
-    ghosts = config.num_ghost_cells
-    interior = (slice(None),) + (slice(ghosts, -ghosts),) * 3
-    is_ghost = np.ones(padded.shape[1:], bool)
-    is_ghost[interior[1:]] = False
-    rng = np.random.default_rng(5)
-    for axis, velocity in enumerate(registered_variables.velocity_index):
-        outward = np.sign(np.arange(padded.shape[axis + 1]) - 0.5 * (padded.shape[axis + 1] - 1))
-        shape = [1, 1, 1]
-        shape[axis] = -1
-        padded[velocity] = np.where(is_ghost, 400.0 * outward.reshape(shape) * rng.uniform(0.5, 1.0), padded[velocity])
-    padded[registered_variables.density_index] = np.where(is_ghost, 1e-3, padded[registered_variables.density_index])
-    padded = jnp.asarray(padded)
-    base = padded * (1.0 + 0.01 * jnp.asarray(rng.uniform(-1.0, 1.0, size=padded.shape))) if corrector else None
-    reconstruction = PIECEWISE_LINEAR if corrector else DONOR_CELL
-
-    def stage(stage_state, base_state):
-        return stage_pallas._fv_stage_pallas_once(
-            stage_state,
-            base_state,
-            None,
-            TIME_STEP,
-            0.0,
-            1.0,
-            GAMMA,
-            reconstruction,
-            True,
-            config,
-            params,
-            registered_variables,
+    split, reversed_names, num_cells, num_ghost_cells, precision, _ = LAYOUTS[layout]
+    with jax.enable_x64(precision == "float64"):
+        config, params, registered_variables, state = _problem(
+            num_cells, _OPEN, True, num_ghost_cells=num_ghost_cells
         )
-
-    expected_state, expected_codes = (np.asarray(array) for array in jax.jit(stage)(padded, base))
-    sharding = _sharding(SPLITS[split])
-    with sharding.mesh, pallas_mesh_context(sharding.mesh, sharding.spec):
-        assert stage_pallas._fv_stage_pallas_supported(padded, config)
-        split_base = None if base is None else jax.device_put(base, sharding)
-        result_state, result_codes = (
-            np.asarray(array) for array in jax.jit(stage)(jax.device_put(padded, sharding), split_base)
+        padded = np.array(_update_ghost_cells(_pad(state, config), config, params, registered_variables))
+        assert padded.dtype == np.dtype(precision)
+        ghosts = config.num_ghost_cells
+        interior = (slice(None),) + (slice(ghosts, -ghosts),) * 3
+        is_ghost = np.ones(padded.shape[1:], bool)
+        is_ghost[interior[1:]] = False
+        rng = np.random.default_rng(5)
+        for axis, velocity in enumerate(registered_variables.velocity_index):
+            outward = np.sign(np.arange(padded.shape[axis + 1]) - 0.5 * (padded.shape[axis + 1] - 1))
+            shape = [1, 1, 1]
+            shape[axis] = -1
+            padded[velocity] = np.where(
+                is_ghost, 400.0 * outward.reshape(shape) * rng.uniform(0.5, 1.0), padded[velocity]
+            )
+        padded[registered_variables.density_index] = np.where(
+            is_ghost, 1e-3, padded[registered_variables.density_index]
         )
+        padded = jnp.asarray(padded)
+        base = None
+        if corrector:
+            base = padded * (1.0 + 0.01 * jnp.asarray(rng.uniform(-1.0, 1.0, size=padded.shape), padded.dtype))
+        reconstruction = PIECEWISE_LINEAR if corrector else DONOR_CELL
 
-    if corrector:
-        # Interior cells fail as well (the donor-cell predictor keeps them positive here).
-        assert np.any(expected_codes[0][~is_ghost] != 0), "no interior cell fails, the test sees too little"
-    np.testing.assert_array_equal(result_codes, expected_codes)
-    assert np.all(expected_codes[0][is_ghost] == 0)
-    assert _relative_difference(result_state[interior], expected_state[interior]) < ROUNDING
+        def stage(stage_state, base_state, mask):
+            return stage_pallas._fv_stage_pallas_once(
+                stage_state,
+                base_state,
+                mask,
+                TIME_STEP,
+                0.0,
+                1.0,
+                GAMMA,
+                reconstruction,
+                True,
+                config,
+                params,
+                registered_variables,
+            )
+
+        expected_state, expected_codes = (np.asarray(array) for array in jax.jit(stage)(padded, base, None))
+        if corrector:
+            # Interior cells fail as well (the donor-cell predictor keeps them positive here).
+            assert np.any(expected_codes[0][~is_ghost] != 0), "no interior cell fails, the test sees too little"
+        # The correction mask: the flagged cells and a few interior cells more, among them the last cell before every
+        # shard edge but not the first after it, so that the face between them is corrected only through the mask's
+        # halo on the right shard.
+        split_axes = [axis for axis, count in enumerate(split[1:]) if count > 1]
+        flagged = (expected_codes[0] != 0) | (~is_ghost & (rng.uniform(size=is_ghost.shape) < 0.05))
+        for axis in split_axes:
+            shard_extent = padded.shape[axis + 1] // split[axis + 1]
+            first_cells = np.zeros(is_ghost.shape, bool)
+            first_cells[(slice(None),) * axis + ([shard * shard_extent for shard in range(1, split[axis + 1])],)] = True
+            flagged &= ~first_cells
+        for axis in split_axes:
+            shard_extent = padded.shape[axis + 1] // split[axis + 1]
+            edges = [shard * shard_extent - 1 for shard in range(1, split[axis + 1])]
+            on_edges = np.zeros(is_ghost.shape, bool)
+            on_edges[(slice(None),) * axis + (edges,)] = True
+            flagged |= on_edges & ~is_ghost
+        mask = jnp.asarray(flagged[None], padded.dtype)
+        expected_masked_state, expected_masked_codes = (
+            np.asarray(array) for array in jax.jit(stage)(padded, base, mask)
+        )
+        assert np.max(np.abs(expected_masked_state - expected_state)[interior]) > 0.0
+
+        sharding = _sharding(split, reversed_names)
+        with sharding.mesh, pallas_mesh_context(sharding.mesh, sharding.spec):
+            assert stage_pallas._fv_stage_pallas_supported(padded, config)
+            split_base = None if base is None else jax.device_put(base, sharding)
+            split_state = jax.device_put(padded, sharding)
+            results = [
+                tuple(np.asarray(array) for array in jax.jit(stage)(split_state, split_base, split_mask))
+                for split_mask in (None, jax.device_put(mask, sharding))
+            ]
+
     # The kernel writes the global ghost cells along the split axes (with their stage values); along the axes that
     # are not split it writes the interior only, as on one device.
-    split_axes = [axis for axis, count in enumerate(SPLITS[split][1:]) if count > 1]
     written = np.ones(padded.shape[1:], bool)
     for axis in range(3):
         if axis not in split_axes:
@@ -499,7 +563,75 @@ def test_stage_on_shards_equals_one_device(corrector, split, without_shardy):
             written &= inside.reshape([-1 if other == axis else 1 for other in range(3)])
     passed_through = written & is_ghost
     assert np.any(passed_through)
-    np.testing.assert_array_equal(result_state[:, passed_through], np.asarray(padded)[:, passed_through])
+    tolerance = ROUNDING if precision == "float64" else 1e-6
+    for (result_state, result_codes), (reference_state, reference_codes) in zip(
+        results, [(expected_state, expected_codes), (expected_masked_state, expected_masked_codes)]
+    ):
+        np.testing.assert_array_equal(result_codes, reference_codes)
+        assert np.all(reference_codes[0][is_ghost] == 0)
+        assert _relative_difference(result_state[interior], reference_state[interior]) < tolerance
+        np.testing.assert_array_equal(result_state[:, passed_through], np.asarray(padded)[:, passed_through])
+
+
+#: The layouts of ``test_more_layouts_run_equals_one_device`` (the others: ``test_sharded_run_equals_one_device``).
+RUN_LAYOUTS = ["2x2_reversed_names", "2x2_aligned_float32", "2x2x2", "8x1"]
+
+
+@pytest.mark.parametrize("layout", [param for param in LAYOUT_PARAMS if param.id in RUN_LAYOUTS])
+def test_more_layouts_run_equals_one_device(layout, without_shardy, kernel_builds):
+    """One step with the flux correction and gravity (diode boundaries): mesh axes with string names in reversed
+    order, float32, a split over three axes and an 8-way split. The fused kernel runs on the shards with their
+    layout, and the result equals one device."""
+    split, reversed_names, num_cells, num_ghost_cells, precision, _ = LAYOUTS[layout]
+    layouts, _ = kernel_builds
+    with jax.enable_x64(precision == "float64"):
+        problem = _problem(num_cells, _DIODE, True, num_ghost_cells=num_ghost_cells)
+        expected = _run(problem)
+        assert expected.dtype == np.dtype(precision)
+        layouts.clear()
+        result = _run(problem, _sharding(split, reversed_names))
+    split_axes = {axis for axis, count in enumerate(split[1:]) if count > 1}
+    assert layouts and all(
+        layout is not None and {axis for axis, entry in enumerate(layout) if entry is not None} == split_axes
+        for layout in layouts
+    )
+    assert np.all(np.isfinite(result))
+    difference = _relative_difference(result, expected)
+    print(f"{layout}: largest relative difference to one device {difference:.3e}")
+    assert difference < (ROUNDING if precision == "float64" else 1e-5)
+
+
+def test_two_mesh_axes_on_one_array_axis_warn_and_run_natively(without_shardy, kernel_builds):
+    """x split over two mesh axes (2 x 2 devices): the shard's origin is not defined, so the stages run natively
+    with a warning, and the result equals one device."""
+    layouts, stages = kernel_builds
+    problem = _problem(NUM_CELLS, _OPEN, True)
+    expected = _run(problem)
+    layouts.clear()
+    stages.clear()
+    mesh = Mesh(np.array(jax.devices()[:4]).reshape(2, 2), ("p", "q"), axis_types=(AxisType.Auto,) * 2)
+    with pytest.warns(UserWarning, match="over several mesh axes"):
+        result = _run(problem, NamedSharding(mesh, PartitionSpec(None, ("p", "q"), None, None)))
+    assert not stages and not layouts
+    assert _relative_difference(result, expected) < ROUNDING
+
+
+def test_mesh_without_split_spatial_axis_runs_the_kernel_on_the_whole_array(without_shardy, kernel_builds):
+    """A four-device mesh with the state replicated (no spatial axis split): the fused kernel runs on the whole
+    array as on one device (no shard layout, no warning), and the result equals one device."""
+    layouts, stages = kernel_builds
+    problem = _problem(NUM_CELLS, _OPEN, True)
+    expected = _run(problem)
+    layouts.clear()
+    stages.clear()
+    mesh = jax.make_mesh((1, 2, 2, 1), (VARAXIS, XAXIS, YAXIS, ZAXIS), axis_types=(AxisType.Auto,) * 4,
+                         devices=jax.devices()[:4])
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = _run(problem, NamedSharding(mesh, PartitionSpec()))
+    assert not [warning for warning in caught if "Finite-volume Pallas stage" in str(warning.message)]
+    assert stages and layouts and all(layout is None for layout in layouts)
+    assert _relative_difference(result, expected) < ROUNDING
 
 
 def test_indivisible_split_runs_natively(without_shardy, kernel_builds):

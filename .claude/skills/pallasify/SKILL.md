@@ -448,6 +448,28 @@ modified fluxes, ``(3, nx, ny, nz)`` EMFs / RHS) are the canonical
 example.  Chain stages through their *public* wrappers and keep the
 intermediates stacked between stages.
 
+### 4b''. Ghost cells on a device mesh: the shard layout (fork addition, F15)
+
+A kernel that supports ``GHOST_CELLS`` on a mesh must know which of its
+cells are global ghost cells. Regenerating ``_fv_stage_pallas_local``
+(``_finite_volume/_stage_pallas.py``) must keep this; the full contract is
+in ``pallas_backend_implementation_guide.md`` §2.3a ("Ghost cells on a
+device mesh").
+
+- Call ``_pallas_call_sharded(..., local_output=True,
+  pass_shard_layout=True)``; the build gets ``shard_layout`` (``None``, or
+  per spatial axis ``None`` / ``(origin, global_extent)``, ``origin`` a
+  traced int32 scalar: the global index of the shard's first cell).
+- Along a split axis write every cell of the shard (``_shard_cells``, from
+  cell 0, aligning cells included); along the other axes the interior, as
+  on one device. Outputs have the shard's extents.
+- Pass the origins as scalar inputs; ``is_global_interior`` from
+  ``origin + cell_index`` against ``[g, global_extent - g)`` on every
+  split axis.
+- Global ghost cells keep their stage values and get failure code ``0``.
+- The predicate warns whenever it refuses a ghost-cell mesh.
+- Validate with ``pytests/port/test_vl2_sharded_ghost_cells.py`` (-m "").
+
 ### 4c. Multi-stage pipeline: split, don't fuse
 
 If a native pipeline computes A → B → C → D where each arrow is a
