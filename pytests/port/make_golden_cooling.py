@@ -21,7 +21,8 @@ to ``FILE``, run with the port's checkout on the path::
         /some/dir/upstream_cooling.py
 
   For every case of ``UPSTREAM_CASES`` (float32 and float64) the state and the pressure after upstream's
-  ``update_pressure_by_cooling``. Output: ``golden/cooling_upstream.npz``.
+  ``update_pressure_by_cooling``, and the pressure upstream gives with every density moved up by one ulp (its own
+  conditioning, the yardstick of the ill-conditioned implicit cases). Output: ``golden/cooling_upstream.npz``.
 """
 
 # general
@@ -152,8 +153,13 @@ def write_upstream(upstream_file, output_path):
         with jax.enable_x64(x64):
             for name in cases.UPSTREAM_CASES:
                 state, pressure = cases.evaluate_upstream_case(name, dtype, module.update_pressure_by_cooling)
-                results[f"{name}/{tag}/state"] = state
+                results[f"state/{tag}"] = state  # the same for every case
                 results[f"{name}/{tag}/pressure"] = pressure
+                # upstream against itself with every density one ulp up: its own conditioning
+                _, pressure = cases.evaluate_upstream_case(
+                    name, dtype, module.update_pressure_by_cooling, density_ulps=1
+                )
+                results[f"{name}/{tag}/pressure_density_one_ulp_up"] = pressure
                 print(f"{name}/{tag}: finite {np.all(np.isfinite(pressure))}, changed {np.any(pressure != state[4])}")
     np.savez_compressed(output_path, **results)
     print(f"wrote {output_path} ({os.path.getsize(output_path) / 1024:.1f} kB)")

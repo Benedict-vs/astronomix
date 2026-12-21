@@ -283,10 +283,15 @@ def with_cached_los_factor(cooling_params, centres):
 
 def model_b_state(cooling_params, dtype, seed=0):
     """Five rows (density, zero velocities, pressure) on the sub-box: densities 10^-4.5 .. 10^4.5 code units and
-    temperatures from the floor to 10^7.5 times the floor, log-uniform (numpy, so the same in every process)."""
+    temperatures from the floor to 10^7.5 times the floor, log-uniform (numpy, so the same in every process); about
+    5 % of the cells start below the floor (0.1 .. 1 times it), which the hard floor lifts and a revert would not."""
     rng = np.random.default_rng(seed)
     density = 10.0 ** rng.uniform(-4.5, 4.5, SHAPE)
     temperature = float(cooling_params.floor_temperature) * 10.0 ** rng.uniform(0.0, 7.5, SHAPE)
+    below_floor = rng.uniform(size=SHAPE) < 0.05
+    temperature = np.where(
+        below_floor, float(cooling_params.floor_temperature) * 10.0 ** rng.uniform(-1.0, 0.0, SHAPE), temperature
+    )
     density = jnp.asarray(density, dtype)
     pressure = get_pressure_from_temperature(
         density,
@@ -451,22 +456,29 @@ UPSTREAM_CASES = (
 )
 
 
-def upstream_state(dtype, seed=1):
-    """Five rows on 64 cells: densities 10^-1 .. 10^3, temperatures 10^-4.5 .. 10^1 (around the curve's table)."""
+#: The cells of the upstream comparison (enough to count the ill-conditioned cells of the implicit update).
+NUM_UPSTREAM_CELLS = 4096
+
+
+def upstream_state(dtype, seed=1, density_ulps=0):
+    """Five rows on ``NUM_UPSTREAM_CELLS`` cells: densities 10^-1 .. 10^3, temperatures 10^-4.5 .. 10^1 (around the
+    curve's table); with ``density_ulps=1`` every density is moved up by one ulp (the pressure is kept)."""
     rng = np.random.default_rng(seed)
-    density = 10.0 ** rng.uniform(-1.0, 3.0, 64)
-    temperature = 10.0 ** rng.uniform(-4.5, 1.0, 64)
+    density = 10.0 ** rng.uniform(-1.0, 3.0, NUM_UPSTREAM_CELLS)
+    temperature = 10.0 ** rng.uniform(-4.5, 1.0, NUM_UPSTREAM_CELLS)
     density = jnp.asarray(density, dtype)
     pressure = get_pressure_from_temperature(density, jnp.asarray(temperature, dtype), 0.7, 0.02)
-    state = jnp.zeros((5, 64), dtype)
+    if density_ulps:
+        density = jnp.nextafter(density, jnp.asarray(jnp.inf, dtype))
+    state = jnp.zeros((5, NUM_UPSTREAM_CELLS), dtype)
     state = state.at[REGISTRY.density_index].set(density)
     return state.at[REGISTRY.pressure_index].set(pressure.astype(dtype))
 
 
-def evaluate_upstream_case(name, dtype, update_pressure_by_cooling):
+def evaluate_upstream_case(name, dtype, update_pressure_by_cooling, density_ulps=0):
     """The pressure after one ``update_pressure_by_cooling`` (of the given module) with upstream's signature."""
     cooling_config, cooling_params, grid_spacing = upstream_case(name)
     params = SimulationParams(gamma=GAMMA, cooling_params=cooling_params)
-    state = upstream_state(dtype)
+    state = upstream_state(dtype, density_ulps=density_ulps)
     cooled = update_pressure_by_cooling(state, REGISTRY, cooling_config, params, 0.05, grid_spacing=grid_spacing)
     return np.asarray(state), np.asarray(cooled[REGISTRY.pressure_index])

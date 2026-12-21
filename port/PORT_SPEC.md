@@ -20,6 +20,15 @@ Lead: session "upstream-port". Written 2026-12-13; v3 the same day after Benedic
 2. **Default configurations are unchanged.** With none of our options set, the port traces the same program as
    upstream. The upstream pytest suite must keep passing after every task (483 passed, 46 skipped on CPU at the first base
    4e18d3a; the base is f5639bd4 since task UP1).
+   Known exception (M2 review): the cooling rate formula is ours (the cooling term with the precomputed
+   density-convention prefactor; model B and the Pallas cooling kernel depend on it), a few ulp from upstream's form.
+   Runs with upstream's own cooling options (cooling on, our options at their defaults) are therefore reproduced to
+   solver tolerance, not cell by cell. Single updates: explicit float64 <= 7e-13, float32 up to 3.9e-4 in single
+   cells where `T + dt * rate` nearly cancels (a few ulp of the old pressure); implicit simple power law <= 7.5e-6
+   (float32) / 1.6e-5 (float64); implicit piecewise curve: factors up to ~900 in 0.1-0.8 % of the cells, because
+   upstream's backward Euler has several roots there (upstream alone, with the density moved by one ulp, changes as
+   many cells). Whole smooth runs: float32 <= 7e-6, float64 explicit <= 1e-14, float64 implicit up to 2e-6 (of a
+   variable's maximum). Tested in `pytests/port/test_cooling_port.py::test_upstream_options_keep_upstream_results`.
 3. **Our production numerics are kept** where a CGOLS production run depends on them (section 2). Where upstream
    changed numerics of code we do not own (float32 clock, SSPRK difference form, ghost-layer counts, FV wave
    speeds), we take upstream's and record the effect in the comparison runs.
@@ -75,6 +84,8 @@ unpadded ones.
   in-stage cooling (upstream's behaviour; ours cooled once per step before the hydro; no production run used it).
 - Cooling-time dt limit: D3 step 2. Heating tables in the explicit-cooling limit of the FD estimator (F25).
 - Helper data: `cell_centers_x/y/z` when `fuv_point_source_heating`.
+- Upstream's own cooling options are reproduced to solver tolerance, not cell by cell (our rate formula; see the
+  known exception under principle 2).
 
 ### D5. CGOLS wind and clusters
 - Files: `_modules/_cgols_wind/` = ours (drop the stale notes string at the end of `_cgols_wind.py`).

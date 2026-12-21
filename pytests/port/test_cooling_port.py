@@ -4,27 +4,46 @@ The cooling module on the port (``port/PORT_SPEC.md`` D2, D3, D4, F6, F25; task 
 * ``test_equals_main_*``: ``update_pressure_by_cooling`` and ``cooling_time_step_limit`` give bit for bit the fork's
   results (``make_golden_cooling.py main``, main checkout in a separate process) on the fixed model-B problems of
   ``_cooling_cases.py``: KI02 + GF12 with FUV heating (line of sight + disk, with and without the cached factor,
-  slab, Jeans, none), uniform heating, implicit, tabulated, the CGOLS CIE curve; float32, three cases also float64.
-  The time-step limit reaches the step through ``source_time_step_limit`` with the same value.
-* ``test_upstream_options_*``: on upstream's own curves and methods the port's ``update_pressure_by_cooling`` equals
-  upstream's module (``make_golden_cooling.py upstream``) to rounding: the fork writes the cooling term with the
-  precomputed density-convention prefactor, 1-3 ulp from upstream's form; the implicit Newton iteration stops at a
-  tolerance and the floor revert is a threshold, so a cell can land on either side of the floor (see the test).
+  slab, Jeans, none), uniform heating, implicit, tabulated, the CGOLS CIE curve; float32, three cases also float64;
+  5 % of the cells start below the floor. The time-step limit reaches the step through ``source_time_step_limit``
+  with the same value. Bit for bit on the CPU, where the references were made; on other hardware XLA rounds
+  differently, see ``GOLDEN_OFF_CPU``.
+* ``test_upstream_options_*``: upstream's own curves and methods against upstream's module
+  (``make_golden_cooling.py upstream``, 4096 cells). The port keeps the fork's rate formula (the cooling term with
+  the precomputed density-convention prefactor, which model B and the Pallas kernel use), a few ulp from upstream's
+  form in the rate. What that does to the result depends on the conditioning of the update (measured by the review
+  of M2 on 160 000 cells, and here):
+
+  - explicit: within a few ulp of the larger of the old and the new pressure; relative to the new pressure up to
+    3.9e-4 in float32 (<= 7e-13 in float64) in single cells where ``T + dt * rate`` nearly cancels;
+  - implicit, well conditioned (simple power law, or a step the resolution limiter shortens): within the stopping
+    tolerance of the Newton iteration, <= 7.5e-6 (float32) / 1.6e-5 (float64) relative;
+  - implicit on the piecewise curve: backward Euler has several roots on the falling branch and the safeguarded
+    Newton picks between them, so in 0.1-0.8 % of the cells the result differs by factors up to ~900. Upstream
+    alone does the same when the density moves by one ulp (stored as ``pressure_density_one_ulp_up``); the test
+    checks that the port changes no more cells than that.
+
+  Whole smooth runs (review): float32 <= 7e-6 of a variable's maximum, float64 explicit <= 1e-14, float64 implicit
+  up to 2e-6. A run with upstream's default cooling is therefore reproduced to solver tolerance, not cell by cell
+  (``port/PORT_SPEC.md``, principle 2, known exceptions).
 * ``test_operator_check``: the model-B cooling operator variants agree as on main (``cgols_cooling_operator_check.py``):
   the fused Pallas kernel (interpret mode) equals the fork's kernel output bit for bit and the native update to 1e-4,
   the gradient through the Pallas dispatch the native one, the cached line-of-sight factor the uncached update, the
   tabulated integrator the converged sub-cycling (99 % of the cells within 2 %).
 * ``test_operator_split_*``: a step with ``COOLING_OPERATOR_SPLIT`` is the evolve, then the cooling over the step
   with the FUV sources at the middle of the step, then ``g = p / (gamma - 1)``: finite differences (dual energy on)
-  and VL2, native and Pallas (interpret mode). A FUV luminosity that rises 100-fold over the step tells the start,
-  middle and end of the step apart.
+  and VL2, native and Pallas (interpret mode; the fused cooling kernel is dispatched). A FUV luminosity that rises
+  100-fold over the step tells the start, middle and end of the step apart. The operator-split update passes the
+  grid spacing of the cooling-resolution limiter.
 * ``test_operator_split_inside_the_step_retry``: every attempt of a retried step cools with its own step size.
 * ``test_in_stage_cooling_*``: with ``COOLING_IN_RK_STAGES`` the cooling is a source of the stages, with the cell
-  centres and ``params.step_start_time`` for the FUV field; with the operator split it is not.
+  centres and ``params.step_start_time`` for the FUV field; with the operator split it is not. Given the primitive
+  state of a stage, a cell the cooling leaves alone gets exactly no increment (upstream's reference subtraction).
 * ``test_cooling_time_limit_*``: the cooling-time limit is the step of a run where it binds; the explicit-cooling
   limit of the estimators includes the heating tables (F25).
 * ``test_fuv_cache_*``: ``prepare_step_params`` fills the line-of-sight cache once, the step reads it, and on a
-  device mesh it is split like the state; a run on four devices equals the one-device run.
+  device mesh it is split like the state (also with ``runtime_debugging``); a run on four devices equals the
+  one-device run.
 
     JAX_PLATFORMS=cpu python -m pytest pytests/port/test_cooling_port.py
 """
@@ -83,11 +102,14 @@ from astronomix import (
     time_integration,
 )
 from astronomix._finite_difference._timestep import _apply_parabolic_and_source_limits
-from astronomix._fluid_equations._equations import conserved_state_from_primitive
+from astronomix._fluid_equations._equations import (
+    conserved_state_from_primitive,
+    primitive_state_from_conserved,
+)
 from astronomix._modules import _post_step_updates
 from astronomix._modules._cooling import _cooling as cooling
 from astronomix._modules._explicit_sources import explicit_sources, has_explicit_sources
-from astronomix._modules._post_step_updates import has_post_step_updates
+from astronomix._modules._post_step_updates import has_post_step_updates, post_step_updates
 from astronomix._modules._source_time_step_limits import has_source_time_step_limit, source_time_step_limit
 from astronomix._pallas_helpers import pallas_mesh_context
 from astronomix.data_classes.simulation_helper_data import _helper_data_requirements, get_helper_data
@@ -107,6 +129,41 @@ GOLDEN_MAIN = np.load(os.path.join(GOLDEN_DIR, "cooling_main.npz"))
 GOLDEN_UPSTREAM = np.load(os.path.join(GOLDEN_DIR, "cooling_upstream.npz"))
 
 DTYPES = {"f32": jnp.float32, "f64": jnp.float64}
+
+#: Tolerances of the golden comparisons away from the CPU (the references were made on the CPU, where the comparison
+#: is bit for bit). Not measured on a GPU; chosen from the conditioning of each operator: (relative tolerance, the
+#: fraction of cells allowed beyond it).
+#:
+#: - ``subcycled``: up to 32 forward-Euler sub-cycles of <= 1 % each, then a 12-pass bisection of the residual step;
+#:   a different rounding of the transcendental functions (a few ulp per operation, some 10^2 operations) is not
+#:   amplified by the sub-cycles, but a bisection decision can flip, which moves the result by up to 2^-12 of the
+#:   residual step: 1e-3 (float32) / 1e-6 (float64). Also the tabulated and explicit updates and the fused kernel.
+#: - ``implicit``: Newton stopping tolerance 1e-6, a 1-ulp change moves the result by up to ~1e-5 (see the upstream
+#:   comparison); the KI02 curve with heating has several equilibria, where the root can change: 1e-4, and up to 1 %
+#:   of the cells beyond it.
+#: - ``limit``: min over the cells of a cooling time, a handful of smooth operations: 64 ulp.
+GOLDEN_OFF_CPU = {
+    "subcycled": {"f32": (1e-3, 0.0), "f64": (1e-6, 0.0)},
+    "implicit": {"f32": (1e-4, 0.01), "f64": (1e-4, 0.01)},
+    "limit": {"f32": (64 * 1.2e-7, 0.0), "f64": (64 * 2.3e-16, 0.0)},
+}
+
+
+def _assert_golden(actual, expected, kind, tag):
+    """``actual`` equals the CPU reference ``expected``: bit for bit on the CPU, otherwise to the tolerance of
+    ``GOLDEN_OFF_CPU[kind][tag]``."""
+    actual, expected = np.asarray(actual), np.asarray(expected)
+    assert actual.shape == expected.shape and actual.dtype == expected.dtype
+    if jax.default_backend() == "cpu":
+        np.testing.assert_array_equal(actual, expected)
+        return
+    rtol, fraction = GOLDEN_OFF_CPU[kind][tag]
+    outside = ~np.isclose(actual, expected, rtol=rtol, atol=0.0)
+    assert outside.mean() <= fraction, f"{outside.sum()} of {outside.size} values beyond {rtol:g}"
+
+
+def _kind(name):
+    return "implicit" if name == "b_implicit" else "subcycled"
 
 
 def _precision(tag):
@@ -158,12 +215,12 @@ _MODEL_B_PARAMETERS = [(name, "f32") for name in cases.MODEL_B_CASES] + [(name, 
 
 @pytest.mark.parametrize("name, tag", _MODEL_B_PARAMETERS, ids=[f"{n}-{t}" for n, t in _MODEL_B_PARAMETERS])
 def test_equals_main_update_pressure_by_cooling(name, tag):
-    """Bit for bit the fork's pressure after one cooling update (same code, same XLA, same CPU)."""
+    """Bit for bit the fork's pressure after one cooling update (same code, same XLA, same CPU); the state has cells
+    below the floor."""
     with _precision(tag):
         state, pressure = cases.evaluate_model_b_case(name, DTYPES[tag], cooling.update_pressure_by_cooling)
-    np.testing.assert_array_equal(state, GOLDEN_MAIN[f"{name}/{tag}/state"])
-    assert pressure.dtype == GOLDEN_MAIN[f"{name}/{tag}/pressure"].dtype
-    np.testing.assert_array_equal(pressure, GOLDEN_MAIN[f"{name}/{tag}/pressure"])
+    _assert_golden(state, GOLDEN_MAIN[f"{name}/{tag}/state"], "limit", tag)
+    _assert_golden(pressure, GOLDEN_MAIN[f"{name}/{tag}/pressure"], _kind(name), tag)
     assert np.any(pressure != state[cases.REGISTRY.pressure_index])
 
 
@@ -179,7 +236,7 @@ def test_equals_main_cooling_time_limit(name, clamp, tag):
     reference = GOLDEN_MAIN[f"limit/{name}/clamp{int(clamp)}/{tag}"]
     with _precision(tag):
         limit = cases.evaluate_limit_case(name, clamp, DTYPES[tag], cooling.cooling_time_step_limit)
-        np.testing.assert_array_equal(limit, reference)
+        _assert_golden(limit, reference, "limit", tag)
 
         cooling_config, make_cooling_params = cases.model_b_case(name)
         config = SimulationConfig(
@@ -196,7 +253,7 @@ def test_equals_main_cooling_time_limit(name, clamp, tag):
         )
         state = cases.model_b_state(cooling_params, DTYPES[tag])
         hook_limit = source_time_step_limit(state, cases.TIME, config, params, None, registered_variables)
-    np.testing.assert_array_equal(np.asarray(hook_limit), reference)
+    _assert_golden(hook_limit, reference, "limit", tag)
 
 
 def test_main_clamp_case_differs():
@@ -208,37 +265,54 @@ def test_main_clamp_case_differs():
 # ================ upstream's own cooling options ==============
 # -------------------------------------------------------------
 
-#: Rounding of the port against upstream's module, relative: float32 a few ulp of the rate formula; float64 the
-#: stopping tolerance of the implicit Newton iteration (measured up to 9.5e-7), through which a 1-ulp change of the
-#: rate moves the result.
-UPSTREAM_TOLERANCE = {"f32": 1e-6, "f64": 2e-6}
+#: The cases of upstream's options by the conditioning of the update (see the module docstring).
+UPSTREAM_EXPLICIT = ("piecewise_explicit", "piecewise_explicit_cap", "simple_explicit")
+UPSTREAM_IMPLICIT_WELL_CONDITIONED = ("simple_implicit_heating", "piecewise_implicit_limiter")
+UPSTREAM_IMPLICIT_ILL_CONDITIONED = ("piecewise_implicit", "piecewise_implicit_clamp", "piecewise_implicit_heating")
+
+#: The stopping tolerance of upstream's Newton iteration is 1e-6 relative; a few-ulp change of the rate moves the
+#: result by up to 1.6e-5 (float64, review of M2). Used for the implicit cases.
+NEWTON_TOLERANCE = 2e-5
+
+#: Explicit cases: the change in units of the rounding of the larger of the old and the new pressure (measured: 1).
+EXPLICIT_ULPS = 4
+
+
+def test_upstream_cases_cover_every_option_set():
+    classified = UPSTREAM_EXPLICIT + UPSTREAM_IMPLICIT_WELL_CONDITIONED + UPSTREAM_IMPLICIT_ILL_CONDITIONED
+    assert sorted(classified) == sorted(cases.UPSTREAM_CASES)
 
 
 @pytest.mark.parametrize("tag", DTYPES)
 @pytest.mark.parametrize("name", cases.UPSTREAM_CASES)
 def test_upstream_options_keep_upstream_results(name, tag):
-    """Upstream's curves and methods give upstream's result to rounding. A cell whose update lands next to the floor
-    can be reverted (left unchanged, ``clamp_to_floor=False``) in one version and not in the other: at most two such
-    cells, and there the cooled temperature is within a factor two of the floor."""
+    """Upstream's curves and methods against upstream's module (CPU references): the explicit update within a few
+    ulp of the larger of the old and new pressure; a well-conditioned implicit update within the Newton tolerance;
+    on the ill-conditioned implicit piecewise curve, 99 % of the cells within the Newton tolerance and no more cells
+    beyond it than upstream itself changes when every density moves by one ulp (twice as many plus 8, for the
+    scatter of the count)."""
     with _precision(tag):
         state, pressure = cases.evaluate_upstream_case(name, DTYPES[tag], cooling.update_pressure_by_cooling)
-    np.testing.assert_array_equal(state, GOLDEN_UPSTREAM[f"{name}/{tag}/state"])
+    if jax.default_backend() == "cpu":
+        np.testing.assert_array_equal(state, GOLDEN_UPSTREAM[f"state/{tag}"])
     reference = GOLDEN_UPSTREAM[f"{name}/{tag}/pressure"]
+    upstream_moved = GOLDEN_UPSTREAM[f"{name}/{tag}/pressure_density_one_ulp_up"]
     initial = state[cases.REGISTRY.pressure_index]
-    flipped = (pressure == initial) != (reference == initial)
-    assert flipped.sum() <= 2
-    if flipped.any():
-        _, cooling_params, _ = cases.upstream_case(name)
-        cooled = np.where(pressure == initial, reference, pressure)[flipped]
-        temperature = cooling.get_temperature_from_pressure(
-            state[cases.REGISTRY.density_index][flipped],
-            cooled,
-            cooling_params.hydrogen_mass_fraction,
-            cooling_params.metal_mass_fraction,
-        )
-        assert np.all(np.asarray(temperature) < 2.0 * cooling_params.floor_temperature)
-    relative = np.abs(pressure[~flipped] / reference[~flipped] - 1.0)
-    assert relative.max() <= UPSTREAM_TOLERANCE[tag]
+    assert np.all(np.isfinite(pressure))
+    relative = np.abs(pressure / reference - 1.0)
+    upstream_relative = np.abs(upstream_moved / reference - 1.0)
+
+    if name in UPSTREAM_EXPLICIT:
+        scale = np.maximum(np.abs(initial), np.abs(reference))
+        assert np.all(np.abs(pressure - reference) <= EXPLICIT_ULPS * np.finfo(pressure.dtype).eps * scale)
+    elif name in UPSTREAM_IMPLICIT_WELL_CONDITIONED:
+        assert upstream_relative.max() <= NEWTON_TOLERANCE, "upstream is well conditioned here"
+        assert relative.max() <= NEWTON_TOLERANCE
+    else:
+        beyond, upstream_beyond = (relative > NEWTON_TOLERANCE).sum(), (upstream_relative > NEWTON_TOLERANCE).sum()
+        assert upstream_beyond > 0, "upstream's own update is ill-conditioned on this case"
+        assert (relative <= NEWTON_TOLERANCE).mean() >= 0.99
+        assert beyond <= 2 * upstream_beyond + 8
 
 
 # -------------------------------------------------------------
@@ -258,7 +332,7 @@ def test_operator_check_reference_subcycles():
 
     with jax.enable_x64(False):
         results = operator_check_results(cooling.update_pressure_by_cooling)
-    np.testing.assert_array_equal(results["operator/converged"], GOLDEN_MAIN["operator/converged"])
+    _assert_golden(results["operator/converged"], GOLDEN_MAIN["operator/converged"], "subcycled", "f32")
 
 
 def test_operator_check():
@@ -287,12 +361,12 @@ def test_operator_check():
             )[cases.REGISTRY.pressure_index]
 
         reference = np.asarray(pressure(cooling_config, native_backend))
-        np.testing.assert_array_equal(reference, GOLDEN_MAIN["b_fuv_los/f32/pressure"])
+        _assert_golden(reference, GOLDEN_MAIN["b_fuv_los/f32/pressure"], "subcycled", "f32")
 
         # the fused kernel: the fork's output bit for bit, the native update to 1e-4
         pallas_config = cooling_config._replace(pallas_subcycling=True)
         result = np.asarray(pressure(pallas_config, pallas_backend))
-        np.testing.assert_array_equal(result, GOLDEN_MAIN["operator/pallas"])
+        _assert_golden(result, GOLDEN_MAIN["operator/pallas"], "subcycled", "f32")
         assert _relative(result, reference).max() < 1e-4
         assert np.any(result != reference), "the kernel ran (it rounds differently from the native loop)"
 
@@ -318,12 +392,19 @@ def test_operator_check():
         assert _relative(result, reference).max() < 1e-6
 
         # the tabulated exact integrator against the sub-cycled update converged in its sub-cycle size
+        # compared where the cell starts at or above the floor, as in the operator check's states: in the cells
+        # that start below it the two integrators differ by up to 100 % (identically on main: the result above is
+        # main's bit for bit)
         converged = GOLDEN_MAIN["operator/converged"]
+        temperature = cooling.get_temperature_from_pressure(
+            state[cases.REGISTRY.density_index], state[cases.REGISTRY.pressure_index], cases.X_KI02, cases.Z_KI02
+        )
+        above_floor = np.asarray(temperature >= cooling_params.floor_temperature)
         tabulated = params._replace(cooling_params=cases.model_b_cooling_params(tabulated=True))
         result = np.asarray(pressure(cooling_config._replace(cooling_method=TABULATED_EXACT_COOLING), native_backend,
                                      tabulated))
-        np.testing.assert_array_equal(result, GOLDEN_MAIN["b_tabulated/f32/pressure"])
-        assert np.quantile(_relative(result, converged), 0.99) < 2e-2
+        _assert_golden(result, GOLDEN_MAIN["b_tabulated/f32/pressure"], "subcycled", "f32")
+        assert np.quantile(_relative(result, converged)[above_floor], 0.99) < 2e-2
 
 
 # -------------------------------------------------------------
@@ -491,14 +572,47 @@ def test_operator_split_is_evolve_then_cooling_at_mid_step(solver, backend):
 
 
 @pytest.mark.parametrize("solver", ["fd", "vl2"])
-def test_operator_split_pallas_equals_native(solver):
+def test_operator_split_pallas_equals_native(solver, monkeypatch, fresh_traces):
     """The Pallas run (interpret mode: fused stages and the fused cooling kernel) equals the native run to rounding
-    (the kernel rounds differently from the native sub-cycle loop)."""
+    (the kernel rounds differently from the native sub-cycle loop). The Pallas run dispatches the fused cooling
+    kernel (traced once, on the padded field of a step), the native run does not."""
+    kernel_calls = []
+    kernel = cooling.update_temperature_subcycled_pallas
+
+    def recording_kernel(density, *arguments):
+        kernel_calls.append(density.shape)
+        return kernel(density, *arguments)
+
+    monkeypatch.setattr(cooling, "update_temperature_subcycled_pallas", recording_kernel)
     finals = []
+    calls = {}
     for backend in (NATIVE_JAX, PALLAS):
+        kernel_calls.clear()
         state, config, params, registered_variables = _box(solver, backend)
         finals.append(time_integration(state, config, params, registered_variables))
+        calls[backend] = list(kernel_calls)
+    assert calls[NATIVE_JAX] == []
+    assert calls[PALLAS] == [state.shape[1:]]
     assert _largest_relative_difference(finals[1], finals[0]) <= 1e-9
+
+
+def test_operator_split_passes_the_grid_spacing():
+    """With a cooling-resolution limiter (``resolution_limiter_alpha`` > 0) the operator-split update equals the
+    cooling with the grid spacing of the run, which differs from the cooling without the limiter."""
+    state, config, params, registered_variables = _box("fd", NATIVE_JAX)
+    params = params._replace(cooling_params=params.cooling_params._replace(resolution_limiter_alpha=4.0))
+    helper_data = _helper_data(config)
+
+    def cooled(grid_spacing):
+        return cooling.update_pressure_by_cooling(
+            state, registered_variables, config.cooling_config, params, ORDER_DT, grid_spacing=grid_spacing,
+            helper_data=helper_data, time=0.5 * ORDER_DT,
+        )[registered_variables.pressure_index]
+
+    result = post_step_updates(state, ORDER_DT, config, params, helper_data, registered_variables, 0.5 * ORDER_DT)
+    np.testing.assert_array_equal(np.asarray(result[registered_variables.pressure_index]),
+                                  np.asarray(cooled(config.grid_spacing)))
+    assert np.any(np.asarray(cooled(config.grid_spacing)) != np.asarray(cooled(0.0))), "the limiter acts"
 
 
 def test_operator_split_inside_the_step_retry(monkeypatch, fresh_traces):
@@ -592,6 +706,66 @@ def test_in_stage_cooling_reads_the_start_time_and_the_cell_centres():
 
     _, split_config, _, _ = _box("fd", NATIVE_JAX, dual_energy=False)
     assert not has_explicit_sources(split_config)
+
+
+def test_in_stage_cooling_increment_is_from_the_stage_primitives():
+    """A finite-volume stage hands ``explicit_sources`` its conserved state and the primitive state converted from
+    it. The cooling increment is then the difference of two conversions from primitives (upstream's reference
+    state, so that a cell the cooling leaves alone receives nothing): it does not depend on the conserved state
+    passed along. Here the conserved state is moved by 1e-3 in every entry: the increment stays bit for bit the
+    same, and it is conserved(cooled) - conserved(stage primitives)."""
+    cooling_config, cooling_params, _ = cases.upstream_case("piecewise_implicit")
+    assert cooling_config.cooling_placement == COOLING_IN_RK_STAGES
+    with jax.enable_x64(False):
+        config = SimulationConfig(
+            dimensionality=3,
+            num_cells=8,
+            solver_mode=FINITE_VOLUME,
+            solver_config=FVSolverConfig(time_integrator=VL2),
+            backend_config=BackendConfig(backend=NATIVE_JAX),
+            cooling_config=cooling_config,
+        )
+        registered_variables = get_registered_variables(config)
+        rng = np.random.default_rng(5)
+        shape = (8, 8, 8)
+        density = jnp.asarray(10.0 ** rng.uniform(-1.0, 3.0, shape), jnp.float32)
+        temperature = jnp.asarray(10.0 ** rng.uniform(-6.0, 0.5, shape), jnp.float32)
+        velocities = [jnp.asarray(rng.uniform(-3.0, 3.0, shape), jnp.float32) for _ in range(3)]
+        state = construct_primitive_state(
+            config=config,
+            registered_variables=registered_variables,
+            density=density,
+            velocity_x=velocities[0],
+            velocity_y=velocities[1],
+            velocity_z=velocities[2],
+            gas_pressure=cooling.get_pressure_from_temperature(density, temperature, 0.7, 0.02),
+        )
+        config = finalize_config(config, state.shape)
+        params = SimulationParams(gamma=cases.GAMMA, cooling_params=cooling_params)
+        conserved = conserved_state_from_primitive(state, params.gamma, config, registered_variables)
+        stage_primitive = primitive_state_from_conserved(conserved, params.gamma, config, registered_variables)
+
+        def increment(conserved_state):
+            return np.asarray(
+                explicit_sources(
+                    conserved_state, 0.05, params.gamma, config, params, None, registered_variables,
+                    primitive_state=stage_primitive,
+                )
+            )
+
+        unmoved, moved = increment(conserved), increment(conserved * (1.0 + 1e-3))
+        cooled = cooling.update_pressure_by_cooling(
+            stage_primitive, registered_variables, config.cooling_config, params, 0.05, grid_spacing=config.grid_spacing
+        )
+        expected = np.asarray(
+            conserved_state_from_primitive(cooled, params.gamma, config, registered_variables)
+            - conserved_state_from_primitive(stage_primitive, params.gamma, config, registered_variables)
+        )
+    np.testing.assert_array_equal(moved, unmoved)
+    energy = registered_variables.pressure_index
+    assert np.any(unmoved[energy] != 0.0)
+    scale = np.max(np.abs(np.asarray(conserved[energy])))
+    assert np.max(np.abs(unmoved[energy] - expected[energy])) <= 1e-6 * scale
 
 
 # -------------------------------------------------------------
@@ -757,6 +931,32 @@ def test_fuv_cache_keeps_the_sharding():
     assert cache.sharding.is_equivalent_to(spatial, 3)
     local = tuple(n // 2 for n in padded_shape[1:3]) + padded_shape[3:]
     assert [shard.data.shape for shard in cache.addressable_shards] == [local] * 4
+
+
+@pytest.mark.devices(4)
+def test_fuv_cache_pinned_also_with_runtime_debugging(monkeypatch, fresh_traces):
+    """The ``runtime_debugging`` (checkify) path enters the mesh contexts of the run too, so the cache is pinned to the
+    sharding of the state there as well; the run equals the plain sharded run."""
+    pins = []
+    spatial_sharding = _step_params._spatial_sharding_of_the_state
+
+    def recording(config):
+        pins.append(spatial_sharding(config))
+        return pins[-1]
+
+    monkeypatch.setattr(_step_params, "_spatial_sharding_of_the_state", recording)
+    state, config, params, registered_variables = _cache_box(cache=True)
+    params = params._replace(t_end=2 * ORDER_DT)
+    sharding = _sharding()
+    plain = time_integration(jax.device_put(state, sharding), config, params, registered_variables, sharding=sharding)
+    debugged = time_integration(
+        jax.device_put(state, sharding), config._replace(runtime_debugging=True), params, registered_variables,
+        sharding=sharding,
+    )
+    spatial = NamedSharding(sharding.mesh, PartitionSpec(*sharding.spec[1:]))
+    assert len(pins) == 2
+    assert all(pin is not None and pin.is_equivalent_to(spatial, 3) for pin in pins)
+    assert _largest_relative_difference(np.asarray(debugged), np.asarray(plain)) <= COMPOSITION_TOLERANCE
 
 
 @pytest.mark.devices(4)

@@ -450,14 +450,23 @@ def time_integration(
         checked_integration = checkify.checkify(_time_integration, errors)
 
         try:
-            err, final_state = checked_integration(
-                primitive_state,
-                config,
-                params,
-                registered_variables,
-                helper_data_pad,
-                snapshot_callable,
-            )
+            # fork: the mesh contexts of the jitted path below, so that what reads them while the integration is
+            # traced (the FUV line-of-sight cache pinned to the sharding of the state, the Pallas kernels) sees
+            # the run's mesh here too.
+            with (sharding.mesh if sharding is not None else nullcontext()), pallas_mesh_context(  # fork
+                sharding.mesh if sharding is not None else None,
+                sharding.spec if sharding is not None else None,
+                config.backend_config.halo_exchange,
+                **_pallas_context_options(config),
+            ):
+                err, final_state = checked_integration(
+                    primitive_state,
+                    config,
+                    params,
+                    registered_variables,
+                    helper_data_pad,
+                    snapshot_callable,
+                )
             # ``err.throw()`` raises on the first tripped check (NaN, negative
             # pressure, ...); route it through the hint helper too.
             err.throw()
