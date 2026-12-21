@@ -2,7 +2,10 @@
 
 Lead: session "upstream-port". Written 2026-12-13; v3 the same day after Benedict's answers (section 7). Status of the work: `PORT_STATUS.md` in the main checkout.
 
-- Target base: upstream `4e18d3a` (branch `port-upstream`, worktree `/export/scratch/bschuber/worktrees/port_upstream`).
+- Target base: upstream `f5639bd4` since task UP1 (merged into the port branch; before that upstream `4e18d3a`,
+  branch `port-upstream`, worktree `/export/scratch/bschuber/worktrees/port_upstream`). Upstream's `0c434c18` (masked
+  ghost-cell fills) and `69038f62` (TO_DISK frames, donation per segment) replace the port's F11 and F19; the golden
+  default runs are stored from `f5639bd4`.
 - Source ("ours"): main `7e6f28aa` in `/export/home/bschuber/astronomix` (library identical to `e876fe23`), plus
   branch `shard-block-align` (`a76cd6e2`). Merge base of the two histories: `0b40b327`.
 - Inputs: `port/inventory_upstream_api.md` (S1), `port/inventory_fork_core.md` (S2, features F1-F26),
@@ -91,11 +94,12 @@ Consequence (FV1 review): with `SIMPLE_SOURCE` kept, `time_centred_energy_source
 upstream switched it silently to `ATHENA_SECOND_ORDER`.
 
 ### D7. Boundaries
-`OPEN_BOUNDARY_DIODE = 6` (F10) and the masked-select form of the open fills (F11) in `_geometry/boundaries.py`;
-the passive-scalar ghost fill treats the diode as open.
-Known exception to principle 2 (C2 review): the masked fill is bit-identical to upstream's scatter, but it changes
-what XLA fuses around it, so some default open-boundary runs (FD MHD 3-D, old-style 1-D FV) differ from upstream at
-rounding level (1e-6 in float32, 4e-15 in float64). Accepted: the scatter costs an all-gather on a split axis.
+`OPEN_BOUNDARY_DIODE = 6` (F10) in `_geometry/boundaries.py`, on upstream's masked-select helpers
+(`_geometry/_ghost_cells.py`); the passive-scalar ghost fill treats the diode as open.
+F11 (masked-select ghost fills) is upstream's own since `0c434c18` (all boundary types, not only open), merged in
+task UP1. The former known exception to principle 2 (C2 review: the port's masked open fill changed XLA's fusion, so
+some default open-boundary runs differed from upstream `4e18d3a` at rounding level) is gone: the fills are now
+upstream's code, and the four golden default runs are bit-identical to upstream `f5639bd4` on the CPU.
 
 ### D8. Multi-device and multi-process
 - F3: cherry-pick `a76cd6e2` (written against upstream). `dc99fae5` is not applied.
@@ -109,6 +113,8 @@ rounding level (1e-6 in float32, 4e-15 in float64). Accepted: the scatter costs 
 - F18: multi-process `latest_step` (barrier, rank-0 scan, broadcast).
 - F19: TO_DISK driver: donation per segment, snapshot callable after each save and at `t_start` on a cold start
   (jitted frame function, `effects_barrier`), carry rebound after `device_put`, `gc.collect()` after each save.
+  Upstream's own since `69038f62` (merged in task UP1); the port keeps only F7 per segment and the multi-axis roll
+  context around the segment and the frame.
 - F20 is not needed if `import astronomix` works without Orbax (upstream guards the import in `_orbax_storage.py`);
   the C4a task checks this.
 - Checkpoint tree and `LoopState` = upstream's (`driving_state`). `chemistry_clock` is added to `LoopState` only

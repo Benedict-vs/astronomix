@@ -229,6 +229,7 @@ def test_frames_of_a_sharded_run_equal_one_device(tmp_path, without_shardy):
     # 32-bit floats (the callback runs on another thread); with 64-bit floats enabled globally they are 64-bit and
     # bit-identical. Compare at the precision that arrives.
     for (time, frame), (sharded_time, sharded_frame) in zip(frames, sharded_frames):
-        precision = max(1e-12, 4 * np.finfo(sharded_frame.dtype).eps)
+        # fork: a Python float, pytest 9 refuses a NumPy float32 as approx's rel.
+        precision = float(max(1e-12, 4 * np.finfo(sharded_frame.dtype).eps))
         assert sharded_time == pytest.approx(time, rel=precision)
         np.testing.assert_allclose(sharded_frame, frame, rtol=0, atol=precision * np.max(np.abs(frame)))

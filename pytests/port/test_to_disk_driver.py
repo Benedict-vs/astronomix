@@ -1,5 +1,9 @@
 """
-The disk-checkpointing driver (``snapshot_storage_mode=TO_DISK``) of the port (``port/PORT_SPEC.md``, decision D8, F19).
+The disk-checkpointing driver (``snapshot_storage_mode=TO_DISK``) with the snapshot callable and donation
+(``port/PORT_SPEC.md``, decision D8, F19), upstream's code since ``69038f62``. Upstream's
+``pytests/hydrodynamics/test_to_disk_snapshots.py`` checks the frame times, the resumed run, donation and a sharded run;
+this file pins what our CGOLS driver relies on beyond that: the order checkpoint -> callable, the ghost cells of the
+frames, frames equal under donation, a cold start into a directory with checkpoints, jitted frames, the dual energy.
 
 * With ``activate_snapshot_callback`` the user callable is called with the padded state at ``t_start`` (cold start
   only) and at every segment end, each time after that segment's checkpoint has been written: ``num_snapshots + 1``

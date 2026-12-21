@@ -1,16 +1,16 @@
 """
-Open and diode boundaries (fork features F10, F11).
+The diode boundary (fork feature F10) on upstream's masked-select ghost fills.
 
-* The open ghost fill is a masked select (``jnp.where(index_mask, edge_slab, state)``) instead of the scatter
-  ``state.at[ghosts].set(edge_slab)``: the two give the same bits, for 1-D, 2-D and 3-D, every state type the
-  boundary handler takes and several ghost widths (the scatter is kept below as a private copy).
+The masked open fill itself (fork feature F11) is upstream's since f5639bd4 (``_geometry/_ghost_cells.py``) and is
+tested in ``pytests/parallel/test_ghost_cell_fills.py``.
+
 * ``OPEN_BOUNDARY_DIODE`` is the open copy with the boundary-normal velocity in the ghost cells limited to outflow
   (left face v_n <= 0, right face v_n >= 0); magnetic-field stacks and a state without that variable get the plain
   open copy, passive scalars are filled as at an open boundary. Mixed boundary types per face work.
 * Short 3-D runs (finite-difference WENO and finite-volume VL2) with diode boundaries stay finite; a flow that leaves
   the box through every face gives the same bits as open boundaries, an inflow does not.
-* On four devices, the compiled open / diode fill of a state split along the filled axis holds no all-gather or
-  all-to-all of the whole array (the scatter does, which the test checks as well).
+* On four devices, the compiled diode fill of a state split along the filled axis holds no all-gather or all-to-all
+  of the whole array (the clamp on top of the open fill adds none).
 
     JAX_PLATFORMS=cpu python -m pytest pytests/hydrodynamics/test_open_diode_boundaries.py
 """
@@ -70,8 +70,6 @@ from astronomix._fluid_equations._passive_scalars import _fill_scalar_ghost_cell
 from astronomix._geometry.boundaries import (
     _axis_slice,
     _boundary_handler,
-    _open_left_boundary,
-    _open_right_boundary,
 )
 
 #: Interior cells per axis of the fill tests.
@@ -81,22 +79,6 @@ STATE_TYPES = [PRIMITIVE_GAS_STATE, CONSERVATIVE_GAS_STATE, VELOCITY_ONLY, MAGNE
 
 OPEN = BoundarySettings1D(OPEN_BOUNDARY, OPEN_BOUNDARY)
 PERIODIC = BoundarySettings1D(PERIODIC_BOUNDARY, PERIODIC_BOUNDARY)
-
-
-# -----------------------------------------------------------------------------
-# The fill before the port (upstream 4e18d3a), kept as the reference
-# -----------------------------------------------------------------------------
-
-def _scatter_open_left(state, num_ghost_cells, axis):
-    src = _axis_slice(axis, num_ghost_cells, num_ghost_cells + 1, state.ndim)
-    dst = _axis_slice(axis, 0, num_ghost_cells, state.ndim)
-    return state.at[dst].set(state[src])
-
-
-def _scatter_open_right(state, num_ghost_cells, axis):
-    src = _axis_slice(axis, -num_ghost_cells - 1, -num_ghost_cells, state.ndim)
-    dst = _axis_slice(axis, -num_ghost_cells, None, state.ndim)
-    return state.at[dst].set(state[src])
 
 
 # -----------------------------------------------------------------------------
@@ -127,18 +109,10 @@ def _num_vars(state_type, registered_variables):
     return registered_variables.num_vars
 
 
-def _random_state(num_vars, dimensionality, num_ghost_cells, specials=False, seed=0):
-    """Random values of both signs on the padded grid; with ``specials`` also a NaN, an infinity and a negative zero
-    in edge cells (their bits must be copied as they are)."""
+def _random_state(num_vars, dimensionality, num_ghost_cells, seed=0):
+    """Random values of both signs on the padded grid."""
     shape = (num_vars,) + tuple(n + 2 * num_ghost_cells for n in INTERIOR[:dimensionality])
-    state = np.random.default_rng(seed).normal(size=shape).astype(np.float32)
-    if not specials:
-        return state
-    g = num_ghost_cells
-    state[(0,) + (g,) * dimensionality] = np.nan
-    state[(num_vars - 1,) + (-g - 1,) * dimensionality] = np.inf
-    state[(min(1, num_vars - 1), g) + (-g - 1,) * (dimensionality - 1)] = -0.0
-    return state
+    return np.random.default_rng(seed).normal(size=shape).astype(np.float32)
 
 
 def _bits(array):
@@ -177,37 +151,6 @@ def _reference_fill(state, num_ghost_cells, per_axis, state_type):
                 ghost_cells = (index,) + at(*ghosts)[1:]
                 state[ghost_cells] = clamp(state[ghost_cells], np.float32(0.0))
     return state
-
-
-# -----------------------------------------------------------------------------
-# F11: the masked open fill equals the scatter
-# -----------------------------------------------------------------------------
-
-@pytest.mark.parametrize("dimensionality", [1, 2, 3])
-@pytest.mark.parametrize("num_ghost_cells", [1, 2, 3, 4])
-@pytest.mark.parametrize("state_type", STATE_TYPES)
-def test_masked_open_fill_equals_the_scatter(dimensionality, num_ghost_cells, state_type):
-    """Per axis and through the boundary handler, the masked open fill gives the bits of the scatter."""
-    config = _config(dimensionality, num_ghost_cells, [OPEN] * dimensionality)
-    registered_variables = get_registered_variables(config)
-    state = jnp.asarray(
-        _random_state(_num_vars(state_type, registered_variables), dimensionality, num_ghost_cells, specials=True)
-    )
-
-    reference = state
-    for axis in range(1, dimensionality + 1):
-        np.testing.assert_array_equal(
-            _bits(_open_left_boundary(state, num_ghost_cells, axis)),
-            _bits(_scatter_open_left(state, num_ghost_cells, axis)),
-        )
-        np.testing.assert_array_equal(
-            _bits(_open_right_boundary(state, num_ghost_cells, axis)),
-            _bits(_scatter_open_right(state, num_ghost_cells, axis)),
-        )
-        reference = _scatter_open_right(_scatter_open_left(reference, num_ghost_cells, axis), num_ghost_cells, axis)
-
-    filled = _boundary_handler(state, config, registered_variables, SimulationParams(), state_type)
-    np.testing.assert_array_equal(_bits(filled), _bits(reference))
 
 
 # -----------------------------------------------------------------------------
@@ -447,16 +390,16 @@ def partitioner(request):
 
 @pytest.mark.devices(4)
 @pytest.mark.parametrize("layout", [(1, 4, 1, 1), (1, 2, 2, 1), (1, 1, 1, 4)])
-@pytest.mark.parametrize("boundary", [OPEN_BOUNDARY, OPEN_BOUNDARY_DIODE])
-def test_split_fill_has_no_whole_array_collective(partitioner, layout, boundary):
-    """The boundary handler on a state split over four devices moves only edge slabs; the scatter fill it replaced
-    gathers the whole array along the split axis (checked, so that the test can see the problem)."""
+def test_split_diode_fill_has_no_whole_array_collective(partitioner, layout):
+    """The diode fill of a state split over four devices moves only edge slabs (upstream's
+    ``test_ghost_cell_fills.py`` checks the other boundary types)."""
     num_ghost_cells = 4
+    diode = BoundarySettings1D(OPEN_BOUNDARY_DIODE, OPEN_BOUNDARY_DIODE)
     config = SimulationConfig(
         dimensionality=3,
         num_cells=StaticIntVector(24, 16, 8),
         num_ghost_cells=num_ghost_cells,
-        boundary_settings=BoundarySettings(*[BoundarySettings1D(boundary, boundary)] * 3),
+        boundary_settings=BoundarySettings(diode, diode, diode),
     )
     registered_variables = get_registered_variables(config)
     shape = (registered_variables.num_vars, 32, 24, 16)
@@ -471,11 +414,3 @@ def test_split_fill_has_no_whole_array_collective(partitioner, layout, boundary)
     )
     assert collectives, "the split axis needs the edge slab of another device"
     assert _whole_array_collectives(collectives) == []
-
-    split_axis = layout.index(4) if 4 in layout else 1
-
-    def scatter_fill(s):
-        return _scatter_open_right(_scatter_open_left(s, num_ghost_cells, split_axis), num_ghost_cells, split_axis)
-
-    scatter_collectives = _whole_array_collectives(_collectives(scatter_fill, state, sharding))
-    assert any(kind == "all-gather" for kind, _ in scatter_collectives)

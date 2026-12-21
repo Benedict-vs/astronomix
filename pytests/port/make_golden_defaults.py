@@ -1,11 +1,19 @@
 """
 Write the golden final states of the default-configuration runs (``_golden_cases.CASES``).
 
-Run once on the untouched upstream library (``4e18d3a``), on the CPU:
+Run once on the untouched upstream library of the port's base (now ``f5639bd4``), on the CPU, in a separate
+process with a clean checkout of that commit first on the path (the states are written next to this script, so run
+a copy of it and of ``_golden_cases.py`` from a scratch directory and copy the file over):
 
-    JAX_PLATFORMS=cpu python pytests/port/make_golden_defaults.py
+    git worktree add --detach <ref> f5639bd4
+    cp pytests/port/make_golden_defaults.py pytests/port/_golden_cases.py <scratch>/
+    cd <scratch> && JAX_PLATFORMS=cpu PYTHONPATH=<ref> python make_golden_defaults.py
+    cp <scratch>/golden/default_runs.npz pytests/port/golden/
 
-The states go to ``pytests/port/golden/default_runs.npz``; ``test_golden_defaults.py`` compares with them.
+The states go to ``golden/default_runs.npz`` next to the script; ``test_golden_defaults.py`` compares with them.
+The file in the repository was written from upstream ``f5639bd4`` (port task UP1). Against the former references
+from ``4e18d3a`` only the 2D MHD case changed (upstream's masked periodic ghost fills, ``0c434c18``: 1.8e-12 of the
+largest value in float64); the other three are bit-identical between the two upstream commits.
 """
 
 # general

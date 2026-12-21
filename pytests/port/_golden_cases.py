@@ -3,7 +3,8 @@ Small default-configuration runs whose final states are stored as golden referen
 
 The port adds hook points to the time step (``params.step_start_time``, the post-step updates, the source time-step
 limits, the prepared step params). With none of the fork's options set these hooks must not change the traced
-program, so the final states of these runs must stay bit-identical to the ones of upstream ``4e18d3a``.
+program, so the final states of these runs must stay bit-identical to the ones of upstream ``f5639bd4`` (the port's
+base since task UP1; before that ``4e18d3a``).
 ``make_golden_defaults.py`` writes the references from the untouched upstream code, ``test_golden_defaults.py``
 reruns the cases and compares them.
 
