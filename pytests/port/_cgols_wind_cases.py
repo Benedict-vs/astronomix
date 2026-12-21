@@ -153,3 +153,58 @@ def primitive_state():
 #: The device meshes of the local-box kernel on four devices: the mesh shape over the spatial axes (x, y, z), and
 #: the padded block of each must hold one cluster's cube.
 MESH_SPLITS = {"xy": (2, 2, 1), "xz": (2, 1, 2)}
+
+
+# -------------------------------------------------------------
+# =============== ↓ Full steps (float64) ↓ ====================
+# -------------------------------------------------------------
+
+#: The grid of the full steps (cubic cells of size 1/16), its start time and the fixed step.
+STEP_NUM_CELLS = (16, 16, 32)
+STEP_BOX_SIZE = (1.0, 1.0, 2.0)
+STEP_T_START = 0.011
+STEP_FIXED_DT = 2e-3
+STEP_ADAPTIVE_DURATION = 1.2e-2
+STEP_MINIMUM_DENSITY = 1e-6
+STEP_MINIMUM_PRESSURE = 1e-8
+
+#: A steep schedule: the rates at the start of a step differ visibly from those at its stage times.
+STEP_SCHEDULE_TIMES = np.array([0.0, 0.01, 0.03, 1.0])
+STEP_SCHEDULE_MASS_RATES = np.array([0.0, 2.0, 40.0, 40.0])
+STEP_SCHEDULE_ENERGY_RATES = np.array([0.0, 20.0, 900.0, 900.0])
+
+#: The full-step cases: name -> (scheme, wind case of ``CASES``, fixed time step, gravity). Open boundaries, the
+#: wind's onset limit on; with gravity the CGOLS potential coupling (a static external potential, ``SIMPLE_SOURCE``,
+#: for VL2 the cell-centred coupling of PORT_SPEC D6, whose stage sources include the explicit ones; without it VL2
+#: adds the sources through ``_add_explicit_sources``). The scheme ``"vl2"`` is the CGOLS finite-volume scheme
+#: (HLLC, first-order flux correction, hard floor), ``"fd"`` is LSRK4 with WENO-Z and without the
+#: positivity-preserving WENO. The central sphere and the united clusters make the source depend on the state it is
+#: evaluated on.
+STEP_CASES = {
+    "vl2/central/fixed": ("vl2", "central", True, True),
+    "vl2/central/fixed/no_gravity": ("vl2", "central", True, False),
+    "vl2/central/adaptive": ("vl2", "central", False, True),
+    "vl2/clusters_union/fixed": ("vl2", "clusters_union", True, True),
+    "fd/central/fixed": ("fd", "central", True, True),
+    "fd/central/adaptive": ("fd", "central", False, True),
+    "fd/clusters_union/fixed": ("fd", "clusters_union", True, True),
+}
+
+
+def step_fields():
+    """
+    The initial primitive fields of the full steps and the external potential (float64, bare grid): a density bump
+    and shear flows in all three directions, a softened point mass off the centre plus a linear term.
+    """
+    axes = [(np.arange(n) + 0.5) * extent / n - 0.5 * extent for n, extent in zip(STEP_NUM_CELLS, STEP_BOX_SIZE)]
+    x, y, z = np.meshgrid(*axes, indexing="ij")
+    radius = np.sqrt((x - 0.03) ** 2 + (y + 0.02) ** 2 + (z - 0.05) ** 2)
+    potential = -0.5 / np.sqrt(radius**2 + 0.2**2) + 0.3 * z
+    fields = {
+        "density": 1.0 + 0.5 * np.exp(-((radius / 0.2) ** 2)) + 0.1 * np.sin(np.pi * z) * np.cos(2.0 * np.pi * x),
+        "velocity_x": 0.3 * np.sin(2.0 * np.pi * y),
+        "velocity_y": 0.2 * np.cos(np.pi * z),
+        "velocity_z": 0.2 * np.tanh(x / 0.2) - 0.05,
+        "gas_pressure": 0.3 + 0.05 * np.cos(2.0 * np.pi * y),
+    }
+    return fields, potential

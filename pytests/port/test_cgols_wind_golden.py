@@ -14,9 +14,25 @@ the same arrays. Here the port evaluates the same inputs through the same functi
 * ``test_local_box_on_a_mesh_equals_fork``: the local-box kernel inside the Pallas mesh context of four devices
   (its ``shard_map``);
 * ``test_cluster_tables_equal_fork``: the host-side draws (``draw_cluster_schedule``, ``cholla_cluster_schedule``)
-  and ``cluster_positions``.
+  and ``cluster_positions``;
+* ``test_full_step_equals_fork``: full steps through ``time_integration`` with the wind on, in float64 (VL2 with the
+  CGOLS finite-volume settings and FD LSRK4 without the positivity-preserving WENO; one fixed step, and adaptive
+  steps with the onset limit). They pin the stage wiring: which state each stage evaluates the source at and over
+  which stage time step (VL2: predictor ``dt / 2`` at ``W^n``, corrector ``dt`` at ``W^{n+1/2}``).
 
-All comparisons are exact: the port runs the fork's module unchanged, and the hook adds the source to zeros.
+Precision of the comparisons. The golden file was written on the CPU of the development machine.
+
+* Sources, hook, limit, mesh (float32): bit for bit when JAX's platform is the CPU (the port runs the fork's module
+  unchanged, and the hook adds the source to zeros). On other hardware XLA rounds differently (on an H200 whole runs
+  differed from the CPU by up to 2e-12 of the largest value, ``test_golden_defaults.py``), so there each variable
+  may differ by 8 float32 ulp of its largest magnitude (``_SOURCE_ULPS``): the source is a few elementwise
+  operations on one reduction (the volume of a sphere).
+* Cluster tables: exact everywhere (host NumPy; the device only stores the float32 values).
+* Full steps (float64): to 1e-12 of each variable's largest magnitude on the CPU, not bit for bit: XLA:CPU splits
+  its reductions over the threads it has, and with 8 instead of 32 cores the same runs differed by up to 4e-16 of
+  each variable's largest magnitude (1.3e-13 relative in a cell). Elsewhere to 1e-9 of each variable's largest magnitude (``test_golden_defaults.py``
+  allows 1e-10 of the largest value for whole runs; adaptive steps with an injection amplify more). The stage-wiring
+  errors these runs pin change the states by 4e-3 to 6e-1.
 
     JAX_PLATFORMS=cpu python -m pytest pytests/port/test_cgols_wind_golden.py
 """
@@ -52,6 +68,32 @@ import make_golden_cgols_wind as evaluation  # noqa: E402
 
 GOLDEN_PATH = os.path.join(_HERE, "golden", "cgols_wind.npz")
 
+#: Off the CPU: float32 ulps of each variable's largest magnitude that a source, the hook or the limit may differ by.
+_SOURCE_ULPS = 8
+
+#: Full steps (float64), the tolerance relative to each variable's largest magnitude: on the CPU (thread-count
+#: rounding of the reductions) and elsewhere.
+_STEP_TOLERANCE_CPU = 1e-12
+_STEP_TOLERANCE_OTHER = 1e-9
+
+
+def _on_cpu():
+    return jax.default_backend() == "cpu"
+
+
+def _assert_source_matches(value, reference):
+    """Bit for bit on the CPU; elsewhere within ``_SOURCE_ULPS`` float32 ulps of each variable's largest value."""
+    value, reference = np.asarray(value), np.asarray(reference)
+    assert value.shape == reference.shape and value.dtype == reference.dtype
+    if _on_cpu():
+        np.testing.assert_array_equal(value, reference)
+        return
+    axes = tuple(range(1, reference.ndim))
+    scale = np.max(np.abs(reference), axis=axes, keepdims=True) if axes else np.abs(reference)
+    tolerance = _SOURCE_ULPS * np.finfo(np.float32).eps * scale
+    assert np.all((np.abs(value - reference) <= tolerance) | (value == reference))
+
+
 _CASE_TIMES = [(name, time) for name in cases.CASES for time in cases.TIMES]
 _LOCAL_BOX_CASES = [name for name, case in cases.CASES.items() if case[3] == cases.KERNEL_LOCAL_BOX]
 
@@ -86,7 +128,7 @@ def test_source_equals_fork(name, time, golden):
     reference = golden[f"source/{name}@{time}"]
     if time > 0.0:
         assert np.any(reference != 0.0)
-    np.testing.assert_array_equal(source, reference)
+    _assert_source_matches(source, reference)
 
 
 @pytest.mark.parametrize("name,time", _CASE_TIMES)
@@ -104,7 +146,7 @@ def test_explicit_sources_equals_fork(name, time, golden):
         evaluation.helper_data(),
         evaluation.registered_variables(config),
     )
-    np.testing.assert_array_equal(np.asarray(increment), golden[f"source/{name}@{time}"])
+    _assert_source_matches(increment, golden[f"source/{name}@{time}"])
 
 
 @pytest.mark.parametrize("name,time", _CASE_TIMES)
@@ -123,7 +165,7 @@ def test_time_step_limit_equals_fork(name, time, golden):
     )
     reference = golden[f"limit/{name}@{time}"]
     assert np.isinf(reference) == (time == 0.0)
-    np.testing.assert_array_equal(np.asarray(limit), reference)
+    _assert_source_matches(limit, reference)
 
 
 def test_gates_follow_the_switches():
@@ -144,7 +186,7 @@ def test_local_box_on_a_mesh_equals_fork(name, split, golden):
     equals the fork's one-device source bit for bit (the fork's mesh result is the same, see the generator)."""
     time = 0.5
     source = evaluation.evaluate_source_on_mesh(name, time, split, pallas_mesh_context)
-    np.testing.assert_array_equal(source, golden[f"source/{name}@{time}"])
+    _assert_source_matches(source, golden[f"source/{name}@{time}"])
 
 
 def test_local_box_on_a_mesh_runs_its_shard_map(monkeypatch):
@@ -175,3 +217,18 @@ def test_cluster_tables_equal_fork(golden):
     assert set(tables) == stored
     for key, value in tables.items():
         np.testing.assert_array_equal(value, golden[key], err_msg=key)
+
+
+@pytest.mark.parametrize("name", sorted(cases.STEP_CASES))
+def test_full_step_equals_fork(name, golden):
+    """A full step (or a few adaptive steps) with the wind on equals the fork's final state (float64) to 1e-12 of
+    each variable's largest magnitude on the CPU, 1e-9 elsewhere (see the module docstring)."""
+    with jax.enable_x64(True):
+        final = evaluation.run_step(name)
+    reference = golden[f"step/{name}"]
+    assert reference.dtype == np.float64 and final.shape == reference.shape
+    tolerance = _STEP_TOLERANCE_CPU if _on_cpu() else _STEP_TOLERANCE_OTHER
+    scale = np.max(np.abs(reference), axis=(1, 2, 3), keepdims=True)
+    difference = float(np.max(np.abs(final - reference) / scale))
+    print(f"{name}: largest difference port vs fork {difference:.2e} of each variable's largest magnitude")
+    assert difference <= tolerance

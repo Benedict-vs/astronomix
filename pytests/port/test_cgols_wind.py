@@ -15,6 +15,8 @@ The wind is a branch of ``explicit_sources``, so the stages of every scheme add 
   fork's VL2-only restriction is gone).
 * ``test_onset_limit_sets_the_time_step``: with ``timestep_limit`` the first step of a cold box is the onset limit
   ``(C_cfl dx)^(2/3) / (gamma (gamma - 1) q_max)^(1/3)``, with the rates at the start of the step.
+* ``test_onset_limit_skipped_with_a_fixed_time_step``: with ``fixed_timestep`` the step is the fixed one even where
+  it exceeds the onset limit (the fixed-step benchmarks keep their step).
 * ``test_wind_reads_the_start_time_also_after_a_retry``: on a steep schedule the mass injected over a run with
   retried steps is the sum of ``Mdot(t_start) dt`` over the accepted attempts.
 * ``test_pallas_equals_native``: a few adaptive steps with open boundaries and the wind on (central sphere; clusters
@@ -372,6 +374,38 @@ def test_onset_limit_sets_the_time_step(solver):
         per_step_update=_step_probe(records_without_limit),
     )
     assert records_without_limit[0][1] > 5.0 * expected
+
+
+@pytest.mark.parametrize("solver", ["fd", "vl2"])
+def test_onset_limit_skipped_with_a_fixed_time_step(solver):
+    """
+    The cold box of ``test_onset_limit_sets_the_time_step`` with the onset limit on, but a fixed step of 0.05, more
+    than three times the limit there: the step taken is the fixed step (the state is not checked: the injection
+    wrecks the cold gas at that step).
+    """
+    records = []
+    _run(
+        check_finite=False,
+        solver=solver,
+        boundary=_OPEN,
+        num_cells=(16, 16, 16),
+        box_size=(1.0, 1.0, 1.0),
+        wind_config=CGOLSWindConfig(cgols_wind=True, timestep_limit=True),
+        gas_pressure=1e-3,
+        t_start=0.0,
+        t_end=0.05,
+        fixed_timestep=True,
+        per_step_update=_step_probe(records),
+    )
+    # The limit at the start, as in test_onset_limit_sets_the_time_step (Edot = EDOT, the lightest gas 0.9 rho).
+    dx = 1.0 / 16.0
+    axis = (np.arange(16) + 0.5) * dx - 0.5
+    radius = np.sqrt(axis[:, None, None] ** 2 + axis[None, :, None] ** 2 + axis[None, None, :] ** 2)
+    weights = np.clip((INJECTION_RADIUS + dx / 2 - radius) / dx, 0.0, 1.0)
+    q_max = EDOT / (np.sum(weights) * dx**3) / 0.9
+    limit = (C_CFL * dx) ** (2.0 / 3.0) / np.cbrt(GAMMA * (GAMMA - 1.0) * q_max)
+    assert 0.05 > 3.0 * limit
+    assert [record[1] for record in records] == [pytest.approx(0.05, rel=1e-12)]
 
 
 @pytest.mark.parametrize("solver", ["fd", "vl2"])

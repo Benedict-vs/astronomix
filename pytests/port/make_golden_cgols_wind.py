@@ -6,6 +6,11 @@ devices (both checked here to equal the source bit for bit, and not stored), the
 ``cgols_wind_time_step_limit``, and the host-side cluster tables (``draw_cluster_schedule``,
 ``cholla_cluster_schedule``, ``cluster_positions``). Float32, as the CGOLS runs.
 
+It also stores full steps through ``time_integration`` with the wind on (``cases.STEP_CASES``, float64): VL2 with
+the CGOLS finite-volume settings and FD LSRK4 without the positivity-preserving WENO, which pin where the stages
+evaluate the source and over which stage time step. They are built with the old configuration API of the fork or
+the new one of the port, whichever library is on the path.
+
 Run with the fork's main checkout first on the path, on the CPU, without writing byte code into the checkout:
 
     JAX_PLATFORMS=cpu PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/export/home/bschuber/astronomix \\
@@ -44,19 +49,25 @@ import _cgols_wind_cases as cases  # noqa: E402
 GOLDEN_PATH = os.path.join(_HERE, "golden", "cgols_wind.npz")
 
 
-def wind_params():
-    """The wind parameters of the cases (schedule, central sphere, cluster table, smooth disk)."""
+def wind_params(schedule=None):
+    """The wind parameters of the cases (schedule, central sphere, cluster table, smooth disk); ``schedule`` =
+    (times, mass rates, energy rates) replaces the schedule of the cases."""
     from astronomix._modules._cgols_wind.cgols_wind_options import (
         CGOLSClusterParams,
         CGOLSSmoothDiskParams,
         CGOLSWindParams,
     )
 
+    times, mass_rates, energy_rates = schedule or (
+        cases.SCHEDULE_TIMES,
+        cases.SCHEDULE_MASS_RATES,
+        cases.SCHEDULE_ENERGY_RATES,
+    )
     return CGOLSWindParams(
         injection_radius=cases.INJECTION_RADIUS,
-        schedule_times=jnp.asarray(cases.SCHEDULE_TIMES),
-        schedule_mass_rates=jnp.asarray(cases.SCHEDULE_MASS_RATES),
-        schedule_energy_rates=jnp.asarray(cases.SCHEDULE_ENERGY_RATES),
+        schedule_times=jnp.asarray(times),
+        schedule_mass_rates=jnp.asarray(mass_rates),
+        schedule_energy_rates=jnp.asarray(energy_rates),
         clusters=CGOLSClusterParams(
             cluster_radius=cases.CLUSTER_RADIUS,
             birth_times=jnp.asarray(cases.CLUSTER_BIRTH_TIMES),
@@ -76,30 +87,36 @@ def wind_params():
     )
 
 
+def wind_options(name):
+    """The ``CGOLSWindConfig`` of a case (the onset limit on)."""
+    from astronomix._modules._cgols_wind.cgols_wind_options import CGOLSWindConfig
+
+    geometry, overlap, momentum, kernel = cases.CASES[name]
+    return CGOLSWindConfig(
+        cgols_wind=True,
+        timestep_limit=True,
+        injection_geometry=geometry,
+        cluster_overlap=overlap,
+        cluster_momentum=momentum,
+        cluster_kernel=kernel,
+        cluster_box_cells=cases.CLUSTER_BOX_CELLS if kernel == cases.KERNEL_LOCAL_BOX else 0,
+    )
+
+
 def wind_config(name):
     """The (3D Cartesian, finite-difference) configuration of a case, with its grid spacing set."""
-    from astronomix._modules._cgols_wind.cgols_wind_options import CGOLSWindConfig
     from astronomix.option_classes.simulation_config import (
         SimulationConfig,
         StaticFloatVector,
         StaticIntVector,
     )
 
-    geometry, overlap, momentum, kernel = cases.CASES[name]
     return SimulationConfig(
         dimensionality=3,
         box_size=StaticFloatVector(*cases.BOX_SIZE),
         num_cells=StaticIntVector(*cases.NUM_CELLS),
         grid_spacing=cases.GRID_SPACING,
-        cgols_wind_config=CGOLSWindConfig(
-            cgols_wind=True,
-            timestep_limit=True,
-            injection_geometry=geometry,
-            cluster_overlap=overlap,
-            cluster_momentum=momentum,
-            cluster_kernel=kernel,
-            cluster_box_cells=cases.CLUSTER_BOX_CELLS if kernel == cases.KERNEL_LOCAL_BOX else 0,
-        ),
+        cgols_wind_config=wind_options(name),
     )
 
 
@@ -218,6 +235,95 @@ def placement_tables():
     return tables
 
 
+def _step_scheme_options(scheme):
+    """The scheme options of a full step, in the configuration API of the library on the path."""
+    import astronomix.option_classes.simulation_config as options
+
+    is_port = hasattr(options, "FDSolverConfig")
+    if scheme == "fd":
+        positivity = options.PositivityConfig()
+        if is_port:
+            solver = options.FDSolverConfig(
+                time_integrator=options.LSRK4, weno_z=True, weno_positivity_preserving=False
+            )
+            return dict(solver_mode=options.FINITE_DIFFERENCE, solver_config=solver, positivity_config=positivity)
+        return dict(
+            solver_mode=options.FINITE_DIFFERENCE,
+            time_integrator=options.RK4_LSRK,
+            weno_z=True,
+            weno_positivity_preserving=False,
+            positivity_config=positivity,
+        )
+    positivity = options.PositivityConfig(per_step_mode=options.POSITIVITY_HARD_FLOOR)
+    if is_port:
+        solver = options.FVSolverConfig(
+            time_integrator=options.VL2, riemann_solver=options.HLLC, first_order_flux_correction=True
+        )
+        return dict(solver_mode=options.FINITE_VOLUME, solver_config=solver, positivity_config=positivity)
+    return dict(
+        solver_mode=options.FINITE_VOLUME,
+        time_integrator=options.VL2,
+        riemann_solver=options.HLLC,
+        first_order_flux_correction=True,
+        positivity_config=positivity,
+    )
+
+
+def run_step(name):
+    """
+    The final primitive state of the full-step case ``name`` (``cases.STEP_CASES``): one fixed step, or adaptive
+    steps with the onset limit over ``cases.STEP_ADAPTIVE_DURATION``. Call with 64-bit floats enabled.
+    """
+    import astronomix.option_classes.simulation_config as options
+    from astronomix import construct_primitive_state, finalize_config, get_registered_variables, time_integration
+    from astronomix.option_classes.simulation_params import SimulationParams
+
+    scheme, wind, fixed, gravity = cases.STEP_CASES[name]
+    open_axis = options.BoundarySettings1D(left_boundary=options.OPEN_BOUNDARY, right_boundary=options.OPEN_BOUNDARY)
+    config = options.SimulationConfig(
+        dimensionality=3,
+        box_size=options.StaticFloatVector(*cases.STEP_BOX_SIZE),
+        num_cells=options.StaticIntVector(*cases.STEP_NUM_CELLS),
+        backend_config=options.BackendConfig(backend=options.NATIVE_JAX),
+        boundary_settings=options.BoundarySettings(open_axis, open_axis, open_axis),
+        gravity_config=(
+            options.GravityConfig(
+                self_gravity=False, self_gravity_version=options.SIMPLE_SOURCE, external_potential=True
+            )
+            if gravity
+            else options.GravityConfig()
+        ),
+        cgols_wind_config=wind_options(wind),
+        fixed_timestep=fixed,
+        num_timesteps=1,
+        **_step_scheme_options(scheme),
+    )
+    fields, potential = cases.step_fields()
+    duration = cases.STEP_FIXED_DT if fixed else cases.STEP_ADAPTIVE_DURATION
+    params = SimulationParams(
+        t_start=cases.STEP_T_START,
+        # a fixed step is t_end / num_timesteps, clamped to the end time: here STEP_FIXED_DT
+        t_end=cases.STEP_T_START + duration,
+        gamma=cases.GAMMA,
+        C_cfl=cases.C_CFL,
+        minimum_density=cases.STEP_MINIMUM_DENSITY,
+        minimum_pressure=cases.STEP_MINIMUM_PRESSURE,
+        cgols_wind_params=wind_params(
+            (cases.STEP_SCHEDULE_TIMES, cases.STEP_SCHEDULE_MASS_RATES, cases.STEP_SCHEDULE_ENERGY_RATES)
+        ),
+    )
+    if gravity:
+        params = params._replace(gravitational_potential=jnp.asarray(potential))
+    variables = get_registered_variables(config)
+    state = construct_primitive_state(
+        config=config, registered_variables=variables, **{key: jnp.asarray(value) for key, value in fields.items()}
+    )
+    config = finalize_config(config, state.shape)
+    final = np.asarray(time_integration(state, config, params, variables))
+    assert final.dtype == np.float64 and np.all(np.isfinite(final)), name
+    return final
+
+
 def _fork_stage_hook(name, time):
     """The source of the fork's finite-difference stage hook ``_time_integrator_sources`` (only the wind is on)."""
     from astronomix._modules._time_integrator_sources import _time_integrator_sources
@@ -276,6 +382,10 @@ def main():
             results[f"limit/{name}@{time}"] = evaluate_limit(name, time)
         print(f"{name}: done (stage hook = source; local box: mesh = one device, bit for bit)")
     results.update(placement_tables())
+    with jax.enable_x64(True):
+        for name in cases.STEP_CASES:
+            results[f"step/{name}"] = run_step(name)
+            print(f"step {name}: done")
 
     os.makedirs(os.path.dirname(GOLDEN_PATH), exist_ok=True)
     np.savez_compressed(GOLDEN_PATH, fork_commit=np.array(commit), **results)
