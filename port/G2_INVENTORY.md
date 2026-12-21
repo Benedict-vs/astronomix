@@ -1,0 +1,269 @@
+# G2 inventory: the files of main that are not on the port branch (task G2)
+
+Source: `origin/main` = `16ee5301` of the fork, every tracked file outside `astronomix/` that the port branch
+(`port/g2` = `port-upstream` `68b778bb`) does not have: 1513 files, of them 189 scripts / docs / data and 1324
+figures, frames and npz. The list is `comm -23` of the two `git ls-tree` listings (LC_ALL=C).
+
+Classes:
+- **a**: runs the library or cgols.py (imports `astronomix` or `cgols`, runs `cgols.py`, calls private names, or
+  writes/reads checkpoints for a run). Brought onto the port in commit "Port G2: scripts from main 16ee5301,
+  unmodified" and adapted in the next commit where the port needs it. 62 files.
+- **b**: no run-time use of the library (frames, diag logs, caches, npz, plots, paper exports, cost tools, docs,
+  figures, data), or only through an (a) module. Not copied: they arrive with the merge at the switch (PORT_SPEC 6).
+  68 scripts/docs/data + 1324 figure-type files.
+- **c**: superseded by the port or removed upstream. 36 files. The upstream-removed ones are unchanged on main
+  since the merge base `0b40b327`, so the merge deletes them without a conflict.
+- **chem**: chemistry, ported in parallel (not this task). 23 files.
+
+## Results in short
+
+- Library use that changed: the solver switches moved into `config.solver_config` (`FDSolverConfig` /
+  `FVSolverConfig`): `SimulationConfig(dual_energy=...)` (9 analysis scripts) and `config._replace(weno_z=...,
+  weno_ad_frozen_weights=...)` (2 sensitivity scripts) fail on the port; the old FV modules
+  (`_state_evolution._van_leer_integrator`, `_van_leer_pallas`) are gone (FOFC census, VL2 probe); the loop
+  checkpoint has no PRNG key (`save_loop_checkpoint(..., driving_state=)`, IO bench).
+- State layout: the registry of the port gives the same indices as main for FD (5 or 6 variables with dual energy)
+  and FV (checked with both libraries), so the analysis scripts read main's and the port's checkpoints alike.
+- Checkpoint format: the port writes `time`, `primitive_state`, `num_iterations` (+ `turbulence_driving` for driven
+  runs). The tensorstore readers (`primitive_state`, `time`) are unaffected; `load_loop_checkpoint` of the port
+  also restores main's checkpoints (it ignores `key_data`); only cgols.py's restart refuses them (G1).
+  `cgols_final_to_checkpoint.py` already wrote the port's tree; the round trip is bit for bit.
+- Enum integers: no script or cost record stores raw integers of the time integrator, limiter or Riemann solver
+  (the cost tools store the `CGOLS_*` env strings). Nothing to map.
+- Runner switches: `port/g2/check_runner_env.py` (all 31 runners incl. gpuq/): 312 literal assignments accepted by
+  the driver, 62 dynamic (name checked), no UNKNOWN switch; REJECTED only on the PPM line of
+  `run_horeka_fv_validate.sh`, which now runs only when asked for and carries a `# port-note`.
+
+## Class (b) files that read a format the port changes
+
+Only checkpoints changed format; frames, the diag log line and the console lines the tools parse
+(`time_integration wall time`, `Total size`, `Time elapsed`, `Rendering in`, `Radiative cooling ON`,
+`Model-C clusters`, `Restarting from`) are unchanged (checked on a port run). Class (b) files that read
+checkpoints: `chemistry_analysis/chem_wind.py` (tensorstore `primitive_state`: unaffected). None else; the
+checkpoint readers are all class (a) and checked above.
+
+## Chemistry: left out
+
+`cgols_chemistry.py`, `cgols_chemistry_cooling_vs_model_b.py`, `cgols_chemistry_steps.py`, `run_chemistry_local.sh`,
+`run_horeka_chemistry.sh`, `pytests/chemistry/*` (8), `examples/chemistry_*.py` (2), `chemistry_analysis/*` (4),
+`CHEMISTRY_SETUP_INSTRUCTIONS.txt`, `requirements-chemistry.txt`, `.gitmodules` + `external/carbox`. The pure
+chemistry plots (`cgols_chemistry_assessment/emission_vs_model_b/figures/soft_xray/vs_model_b.py`) are class (b).
+
+## Table
+| file | class | note |
+|---|---|---|
+| `.claude/skills/cgols-cost-record/SKILL.md` | b | data / docs / config |
+| `.gitmodules` | chem | chemistry (parallel task): chemistry data/analysis/setup |
+| `CHEMISTRY_SETUP_INSTRUCTIONS.txt` | chem | chemistry (parallel task): chemistry data/analysis/setup |
+| `CLAUDE.md` | b | the lead updates it at the switch (port/CLAUDE_MD_CHANGES.md) |
+| `docs/source/apidocs/astronomix/astronomix._fluid_equations._eigen_hydro_iso.rst` | c | API doc page of a module upstream removed |
+| `docs/source/apidocs/astronomix/astronomix._fluid_equations._eigen_mhd_iso.rst` | c | API doc page of a module upstream removed |
+| `docs/source/apidocs/astronomix/astronomix._geometry.boundaries_legacy.rst` | c | API doc page of a module upstream removed |
+| `docs/source/apidocs/astronomix/astronomix._modules._cosmic_rays.cosmic_ray_options.rst` | c | API doc page of a module upstream removed |
+| `docs/source/apidocs/astronomix/astronomix._modules._cosmic_rays.cr_fluid_equations.rst` | c | API doc page of a module upstream removed |
+| `docs/source/apidocs/astronomix/astronomix._modules._cosmic_rays.cr_injection.rst` | c | API doc page of a module upstream removed |
+| `docs/source/apidocs/astronomix/astronomix._modules._cosmic_rays.rst` | c | API doc page of a module upstream removed |
+| `docs/source/apidocs/astronomix/astronomix._modules._iteration_level_updates.rst` | c | API doc page of a module upstream removed |
+| `docs/source/apidocs/astronomix/astronomix._modules._time_integrator_sources.rst` | c | API doc page of a module upstream removed |
+| `docs/source/apidocs/astronomix/astronomix.data_classes.simulation_state_struct.rst` | c | API doc page of a module upstream removed |
+| `docs/source/apidocs/astronomix/astronomix.shock_finder.rst` | c | API doc page of a module upstream removed |
+| `docs/source/apidocs/astronomix/astronomix.shock_finder.shock_finder.rst` | c | API doc page of a module upstream removed |
+| `docs/source/source/astronomix.data_classes.simulation_state_struct.rst` | c | API doc page of a module upstream removed |
+| `docs/source/source/astronomix.shock_finder.rst` | c | API doc page of a module upstream removed |
+| `docs/source/source/astronomix.shock_finder.shock_finder.rst` | c | API doc page of a module upstream removed |
+| `examples/chemistry_cells.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
+| `examples/chemistry_krome_network.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
+| `external/carbox` | chem | chemistry (parallel task): chemistry data/analysis/setup |
+| `pytests/_dist_callback_probe.py` | a | unchanged: 2 CPU processes (gloo): cb_rep and todisk PASS (7 frames) |
+| `pytests/_spectral_forcing_probe.py` | c | upstream removed the old forcing module (d657d37d, S9); unchanged on main |
+| `pytests/chemistry/chemistry_multidevice.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
+| `pytests/chemistry/krome_cgols_conditions.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
+| `pytests/chemistry/test_dust_heating.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
+| `pytests/chemistry/test_fd_species_transport.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
+| `pytests/chemistry/test_krome_network.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
+| `pytests/chemistry/test_radiation_field.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
+| `pytests/chemistry/test_unfinished_cells.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
+| `pytests/chemistry/test_warp_stiff_solver.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
+| `pytests/cooling/cie_cooling.py` | c | superseded by the port's pytests/cooling/test_cie_cooling.py (M2) |
+| `pytests/cosmic_rays/test_cr_ad.py` | c | cosmic rays removed upstream (0527950c), not ported (PORT_SPEC 3) |
+| `pytests/cosmic_rays/test_cr_sedov.py` | c | cosmic rays removed upstream (0527950c), not ported (PORT_SPEC 3) |
+| `pytests/cosmic_rays/test_cr_shock_finder.py` | c | cosmic rays removed upstream (0527950c), not ported (PORT_SPEC 3) |
+| `pytests/cosmic_rays/test_cr_shock_tube.py` | c | cosmic rays removed upstream (0527950c), not ported (PORT_SPEC 3) |
+| `pytests/differentiability/sensitivity.py` | c | upstream turned it into its pytest suite (8b691170, S10: test_*.py); unchanged on main since 0b40b327, so the merge deletes it |
+| `pytests/differentiability/test_cold_tangent.py` | c | upstream removed the Cas A machinery (7c6e1d84); unchanged on main |
+| `pytests/differentiability/test_entropy_label_sanitize.py` | c | upstream removed the Cas A machinery (7c6e1d84); unchanged on main |
+| `pytests/hydrodynamics/diagnostics_interval.py` | c | superseded by pytests/hydrodynamics/test_diagnostics_interval.py (C5) |
+| `pytests/hydrodynamics/positivity_preserving_weno.py` | c | upstream turned it into its pytest suite (8b691170, S10: test_*.py); unchanged on main since 0b40b327, so the merge deletes it |
+| `pytests/hydrodynamics/shock_tube1D.py` | c | upstream turned it into its pytest suite (8b691170, S10: test_*.py); unchanged on main since 0b40b327, so the merge deletes it |
+| `pytests/hydrodynamics/sound_wave3D.py` | c | upstream turned it into its pytest suite (8b691170, S10: test_*.py); unchanged on main since 0b40b327, so the merge deletes it |
+| `pytests/hydrodynamics/test_turbulent_forcing_layouts.py` | c | upstream removed the old forcing module (d657d37d, S9); unchanged on main |
+| `pytests/mhd/alfven_wave3D.py` | c | upstream turned it into its pytest suite (8b691170, S10: test_*.py); unchanged on main since 0b40b327, so the merge deletes it |
+| `pytests/mhd/positivity_preserving_mhd.py` | c | upstream turned it into its pytest suite (8b691170, S10: test_*.py); unchanged on main since 0b40b327, so the merge deletes it |
+| `pytests/mhd/test_coldcrush_blend_mhd.py` | c | upstream removed the Cas A machinery (7c6e1d84); unchanged on main |
+| `pytests/mhd/vl2_athenapk_regression.py` | c | upstream turned it into its pytest suite (8b691170, S10: test_*.py); unchanged on main since 0b40b327, so the merge deletes it |
+| `pytests/self_gravity/cgols/HANDOVER_2048.md` | b | data / docs / config |
+| `pytests/self_gravity/cgols/_site_env.sh` | a | unchanged: env per site; horeka2/horeka2arm envs = jax 0.10.1 + orbax 0.12.1, inside the port's pins |
+| `pytests/self_gravity/cgols/cgols_analyse.py` | a | unchanged: run on port final state + frames (D=32) OK |
+| `pytests/self_gravity/cgols/cgols_archive_cleanup_plan.py` | a | unchanged: tensorstore `primitive_state`; comparator OK on port-written and converted checkpoints |
+| `pytests/self_gravity/cgols/cgols_b_wind.py` | a | unchanged: run on port model-B checkpoints OK |
+| `pytests/self_gravity/cgols/cgols_b_wind_ladder.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_chemistry.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
+| `pytests/self_gravity/cgols/cgols_chemistry_assessment.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_chemistry_cooling_vs_model_b.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
+| `pytests/self_gravity/cgols/cgols_chemistry_emission_vs_model_b.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_chemistry_figures.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_chemistry_soft_xray.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_chemistry_steps.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
+| `pytests/self_gravity/cgols/cgols_chemistry_vs_model_b.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_cholla_compare.py` | a | adapted: as convergence_3d (`ce.FDSolverConfig`); measure on a port checkpoint OK |
+| `pytests/self_gravity/cgols/cgols_ckpt_io_bench.py` | a | adapted: `save_loop_checkpoint(..., driving_state=None)`, no PRNG key leaf; 4 CPU devices OK |
+| `pytests/self_gravity/cgols/cgols_cluster_n1000_compare.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_cluster_number_scaling.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_column_study.py` | a | unchanged: run OK |
+| `pytests/self_gravity/cgols/cgols_convergence_3d.py` | a | adapted: registry config `solver_config=FDSolverConfig(dual_energy=...)`; run on port checkpoints OK |
+| `pytests/self_gravity/cgols/cgols_cooling_length.py` | a | adapted: as convergence_3d; run OK |
+| `pytests/self_gravity/cgols/cgols_cooling_length_plots.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_cooling_operator_check.py` | a | unchanged: synthetic + port B checkpoint OK (8x8x16 synthetic: NaN gradient, same on main) |
+| `pytests/self_gravity/cgols/cgols_cost_accuracy.py` | b | imports cgols_convergence_3d lazily; import OK on port |
+| `pytests/self_gravity/cgols/cgols_cost_accuracy_extra.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_density_floor.py` | a | unchanged: --help; needs the production A-series data |
+| `pytests/self_gravity/cgols/cgols_diag_analyse.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_emission.py` | a | adapted: as convergence_3d; run OK (maps, L_X) |
+| `pytests/self_gravity/cgols/cgols_fig12_recreation.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_final_to_checkpoint.py` | a | adapted: docstring + note text: writes the port's checkpoint tree; round trip bit for bit (fp32, fp64) + driver resume equal |
+| `pytests/self_gravity/cgols/cgols_fv_fofc_census.py` | a | adapted: counter wraps `_finite_volume._stage._first_order_flux_correction` (new signature, `_flux_correction` helpers); finalize through `cgols.finalize_cgols_config`; run on port FV checkpoints OK |
+| `pytests/self_gravity/cgols/cgols_fv_precision.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_fv_riemann.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_fv_validate_compare.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_fv_vs_fd.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_fvfd_statistics.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_fvfd_synthesis.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_mhd_compare.py` | a | unchanged: import OK (frames only) |
+| `pytests/self_gravity/cgols/cgols_mhd_field_evolution.py` | a | unchanged: --help OK; needs MHD frames |
+| `pytests/self_gravity/cgols/cgols_mhd_initial_field.py` | a | unchanged: CGOLS_MHD=1 D=32 IC + figure OK |
+| `pytests/self_gravity/cgols/cgols_mhd_static.py` | a | unchanged: import OK |
+| `pytests/self_gravity/cgols/cgols_model_c_compare.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_outflow_per_radius.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_outflow_rates.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_paper_slices.py` | a | unchanged: run on port frames OK |
+| `pytests/self_gravity/cgols/cgols_render.py` | a | unchanged: render of a port render_extract volume OK |
+| `pytests/self_gravity/cgols/cgols_render_extract.py` | a | adapted: as convergence_3d; run OK |
+| `pytests/self_gravity/cgols/cgols_render_timeorbit.py` | b | imports cgols_render; import OK |
+| `pytests/self_gravity/cgols/cgols_scaling/cgols_scaling.py` | a | unchanged: --help; parses `Time elapsed` / `Total size`, both printed by the port (2-step bench) |
+| `pytests/self_gravity/cgols/cgols_scaling/cgols_scaling_estimates.csv` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cgols_scaling/cgols_scaling_results.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cgols_scheme_convergence.py` | b | imports cgols_cost_accuracy; import OK |
+| `pytests/self_gravity/cgols/cgols_seed_scatter.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_sensitivity.py` | a | adapted: WENO-Z switch via `config.solver_config` (FDSolverConfig); jvp run D=32 to 6 Myr on CPU OK |
+| `pytests/self_gravity/cgols/cgols_sensitivity_avg.py` | a | adapted: weno_z / weno_ad_frozen_weights via `solver_config`, FD only (FVSolverConfig has none); jvp run D=32 (frozen) OK |
+| `pytests/self_gravity/cgols/cgols_sensitivity_rings.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_shell_fluxes.py` | a | adapted: as convergence_3d; run OK |
+| `pytests/self_gravity/cgols/cgols_structure_3d.py` | a | adapted: as convergence_3d; run OK |
+| `pytests/self_gravity/cgols/cgols_structure_3d_plots.py` | b | imports cgols_structure_3d (adapted); import OK |
+| `pytests/self_gravity/cgols/cgols_subgrid_ranges.py` | a | adapted: as convergence_3d; run OK |
+| `pytests/self_gravity/cgols/cgols_vl2_probe.py` | a | adapted: probes `_finite_volume._integrators._fv_stage_pallas` / `_stage_pallas._fv_stage_pallas_local`; 4 CPU devices FV (1,2,2,1): 4 on-shard builds |
+| `pytests/self_gravity/cgols/cgols_xray_recipe_variants.py` | a | adapted: as convergence_3d; run OK |
+| `pytests/self_gravity/cgols/chemistry_analysis/assessment_jarvis.json` | chem | chemistry (parallel task): chemistry data/analysis/setup |
+| `pytests/self_gravity/cgols/chemistry_analysis/chem_wind.py` | chem | chemistry (parallel task): chemistry data/analysis/setup |
+| `pytests/self_gravity/cgols/chemistry_analysis/run_wind.sh` | chem | chemistry (parallel task): chemistry data/analysis/setup |
+| `pytests/self_gravity/cgols/chemistry_analysis/to_jarvis.sh` | chem | chemistry (parallel task): chemistry data/analysis/setup |
+| `pytests/self_gravity/cgols/ckpt1024_test.sh` | a | adapted: PYTHONPATH=repo |
+| `pytests/self_gravity/cgols/cost/COST_TABLE.md` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/cgols_cost_artifact.html` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/cgols_cost_calc.py` | b | stores env strings, no enum integers; parses console lines the port still prints |
+| `pytests/self_gravity/cgols/cost/cgols_cost_calculator.html` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/cgols_cost_table.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/2026-12-06_C512n128cool_CIE.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/2026-12-07_B2048e_job146546.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/2026-12-10_chem256b200x4t2_job144016.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/2026-12-10_chem512b200x4t1_job144019.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/2026-12-10_chem512b200x4t3_job144040.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/2026-12-14_C1024n1000cool_job159985.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/2026-12-14_hyb_E56_job164490.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/2026-12-14_hyb_H56_job164490.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/2026-12-14_hyb_K56_job164490.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/README.md` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/ingested/2026-12-05_B256b200t1_job143854.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/ingested/2026-12-05_chem256fuv_v3.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/ingested/2026-12-06_C512n128cool.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/ingested/2026-12-09_B2048_job144754.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/ingested/2026-12-10_chem512_job144775.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/ingested/2026-12-11_C256cool_job157864.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/ingested/2026-12-11_C512cool_job157865.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/ingested/2026-12-11_C512n128cool_ks10_job157866.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/ingested/2026-12-11_nbench_n1000a_job154662.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/ingested/2026-12-11_nbench_n1000b_job154662.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/ingested/2026-12-11_nbench_n8000a_job154662.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/ingested/2026-12-11_nbench_n8000b_job154662.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/ingested/2026-12-12_C2048_job134238.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/ingested/2026-12-14_C2048n1000_job148225.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/cost/incoming/ingested/2026-12-15_chem256hyb_job164491.json` | b | data / docs / config |
+| `pytests/self_gravity/cgols/hlo_collectives.py` | b | HLO text only |
+| `pytests/self_gravity/cgols/horeka2_setup.sh` | a | adapted: comment on the pyproject pins updated |
+| `pytests/self_gravity/cgols/merge_b_analysis.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/paper_exports/.gitignore` | b | data / docs / config |
+| `pytests/self_gravity/cgols/paper_exports/export.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/paper_exports/paper1/manifest.yaml` | b | data / docs / config |
+| `pytests/self_gravity/cgols/paper_exports/paper1_numbers.py` | a | unchanged: --help OK (ASGARD export; lazy emission import, D11 unchanged) |
+| `pytests/self_gravity/cgols/paper_exports/paper1_software.yaml` | b | data / docs / config |
+| `pytests/self_gravity/cgols/run_aseries_timing.sh` | a | unchanged: legacy local timing runner; switches OK, not adapted |
+| `pytests/self_gravity/cgols/run_bseries_local.sh` | a | unchanged: legacy local B runner; switches OK, not adapted |
+| `pytests/self_gravity/cgols/run_cgols_bench.sh` | a | unchanged: bash -n + switch check OK |
+| `pytests/self_gravity/cgols/run_cgols_multinode.sh` | a | unchanged: bash -n + switch check OK |
+| `pytests/self_gravity/cgols/run_chemistry_local.sh` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
+| `pytests/self_gravity/cgols/run_ckpt_archiver.sh` | a | unchanged: hardlinks numeric step dirs; checkpoint-format agnostic (5 min poll of Slurm jobs, not a GPU waiter) |
+| `pytests/self_gravity/cgols/run_dev.sh` | a | adapted: HoreKa 2: `_site_env.sh`, dev-gpu-h100, PYTHONPATH=$REPO, workspace check (legacy queue/module gone) |
+| `pytests/self_gravity/cgols/run_dist_probe.sh` | a | adapted: PYTHONPATH=$REPO (imports astronomix); probe itself unchanged, 2 CPU processes PASS |
+| `pytests/self_gravity/cgols/run_dist_sanity.sh` | a | adapted: PYTHONPATH=$REPO (consistency) |
+| `pytests/self_gravity/cgols/run_fv1024_local.sh` | a | adapted: repo added to PYTHONPATH |
+| `pytests/self_gravity/cgols/run_horeka_1024.sh` | a | unchanged: legacy HoreKa (retired 12/2026, 'do not modify'); switches OK, no PYTHONPATH |
+| `pytests/self_gravity/cgols/run_horeka_2048.sh` | a | unchanged: bash -n + switch check OK |
+| `pytests/self_gravity/cgols/run_horeka_b200_2048.sh` | a | unchanged: bash -n + switch check OK |
+| `pytests/self_gravity/cgols/run_horeka_b512_smoke.sh` | a | adapted: SOURCE_CKPT/STEP required: the old B512 checkpoint is refused by the port driver |
+| `pytests/self_gravity/cgols/run_horeka_b_analysis.sh` | a | unchanged: bash -n + switch check OK |
+| `pytests/self_gravity/cgols/run_horeka_c2048_pretest.sh` | a | unchanged: bash -n + switch check OK |
+| `pytests/self_gravity/cgols/run_horeka_ccool.sh` | a | unchanged: bash -n + switch check OK |
+| `pytests/self_gravity/cgols/run_horeka_ccool1024.sh` | a | unchanged: bash -n + switch check OK |
+| `pytests/self_gravity/cgols/run_horeka_chemistry.sh` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
+| `pytests/self_gravity/cgols/run_horeka_cluster_kernel_smoke.sh` | a | unchanged: bash -n + switch check OK |
+| `pytests/self_gravity/cgols/run_horeka_convergence3d.sh` | a | unchanged: bash -n + switch check OK |
+| `pytests/self_gravity/cgols/run_horeka_fv2048.sh` | a | unchanged: bash -n + switch check OK |
+| `pytests/self_gravity/cgols/run_horeka_fv_ablation.sh` | a | unchanged: bash -n + switch check OK |
+| `pytests/self_gravity/cgols/run_horeka_fv_multinode_smoke.sh` | a | unchanged: bash -n + switch check OK |
+| `pytests/self_gravity/cgols/run_horeka_fv_validate.sh` | a | adapted: PPM cases opt-in (`FVVAL_RECONS`, default plm; `# port-note`), compare mode follows |
+| `pytests/self_gravity/cgols/run_horeka_launch_determinism.sh` | a | unchanged: bash -n + switch check OK |
+| `pytests/self_gravity/cgols/run_horeka_render_extract.sh` | a | unchanged: bash -n + switch check OK |
+| `pytests/self_gravity/cgols/run_horeka_restart_determinism.sh` | a | unchanged: bash -n + switch check OK |
+| `pytests/self_gravity/cgols/run_ic_horeka.sh` | a | unchanged: legacy HoreKa (retired), not adapted |
+| `pytests/self_gravity/cgols/run_series_local.sh` | a | adapted: Ccool: + `CGOLS_FUV_CLUSTERS=central` (refused on main too since 11-07); PYTHONPATH=repo |
+| `pytests/self_gravity/cgols/run_with_watchdog.sh` | a | unchanged: stall watchdog (log mtime, 60 s), not a GPU waiter |
+| `pytests/self_gravity/jeans_waves.py` | c | upstream turned it into its pytest suite (8b691170, S10: test_*.py); unchanged on main since 0b40b327, so the merge deletes it |
+| `pytests/self_gravity/slab_advection.py` | c | upstream turned it into its pytest suite (8b691170, S10: test_*.py); unchanged on main since 0b40b327, so the merge deletes it |
+| `pytests/self_gravity/vl2_athenapp_regression.py` | c | upstream turned it into its pytest suite (8b691170, S10: test_*.py); unchanged on main since 0b40b327, so the merge deletes it |
+| `requirements-chemistry.txt` | chem | chemistry (parallel task): chemistry data/analysis/setup |
+
+| folder (figures, frames, npz) | files | class |
+|---|---|---|
+| `examples/gallery/mixing_layers/figures/` | 1 | b |
+| `examples/gallery/stellar_wind/figures/` | 205 | b |
+| `examples/scripts/differentiability/data/` | 1 | b |
+| `examples/scripts/differentiability/figures/` | 11 | b |
+| `examples/scripts/forward/hydro/figures/` | 11 | b |
+| `examples/scripts/forward/hydro/turbulence/figures/` | 3 | b |
+| `examples/scripts/forward/mhd/data/` | 2 | b |
+| `examples/scripts/forward/mhd/figures/` | 28 | b |
+| `examples/scripts/forward/mhd/turbulence/figures/` | 54 | b |
+| `examples/scripts/forward/self_gravity/figures/` | 14 | b |
+| `examples/scripts/output_options/figures/` | 3 | b |
+| `examples/scripts/scaling/figures/` | 19 | b |
+| `examples/scripts/validation/athenapk_vl2/figures/` | 1 | b |
+| `examples/scripts/validation/force_free_layer/figures/` | 2 | b |
+| `pytests/cooling/figures/` | 1 | b |
+| `pytests/cosmic_rays/figures/` | 2 | b |
+| `pytests/differentiability/figures/` | 2 | b |
+| `pytests/hydrodynamics/figures/` | 5 | b |
+| `pytests/mhd/figures/` | 27 | b |
+| `pytests/self_gravity/cgols/cgols_scaling/` | 1 | b |
+| `pytests/self_gravity/cgols/figures/` | 924 | b |
+| `pytests/self_gravity/figures/` | 5 | b |
+| `pytests/viscosity/figures/` | 2 | b |
