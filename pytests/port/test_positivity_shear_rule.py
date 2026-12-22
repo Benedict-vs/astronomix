@@ -472,12 +472,27 @@ def test_pallas_run_equals_native(name, kernel_modes):
     assert _relative_difference(kernel, native) <= LIMITED_RUN_ROUNDING
 
 
-def test_pallas_adjoint_equals_native_gradient():
-    """Reverse mode through the adjoint kernel with the flag equals the gradient of the native flux."""
+def test_pallas_adjoint_equals_native_gradient(monkeypatch):
+    """
+    Reverse mode through the adjoint kernel with the flag equals the gradient of the native flux. The normal velocity
+    gets noise: where it is equal in several cells of a stencil, the kernel and the native flux share the derivative
+    of the stencil maximum differently between them (with and without the flag).
+    """
+    rng = np.random.default_rng(5)
     fields = cases.smooth_fields()
-    cotangent = np.random.default_rng(5).normal(size=(5,) + cases.NUM_CELLS)
+    fields["velocity_y"] = fields["velocity_y"] * (1.0 + 1e-3 * rng.normal(size=cases.NUM_CELLS))
+    cotangent = rng.normal(size=(5,) + cases.NUM_CELLS)
+    adjoint_builds = []
+    build = weno_pallas._weno_flux_hydro_pallas_vjp_local
+
+    def recording_build(*args, **kwargs):
+        adjoint_builds.append(kwargs["axis"])
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(weno_pallas, "_weno_flux_hydro_pallas_vjp_local", recording_build)
+    adjoint_backend = _PALLAS_INTERPRET._replace(pallas_adjoint=True)
     gradients = []
-    for own_speed, backend in ((True, _NATIVE), (True, _PALLAS_INTERPRET), (False, _NATIVE)):
+    for own_speed, backend in ((True, _NATIVE), (True, adjoint_backend), (False, _NATIVE)):
         config, params, registered_variables, _ = _problem(
             fields, own_speed, backend=backend, differentiation_mode=BACKWARDS
         )
@@ -486,6 +501,7 @@ def test_pallas_adjoint_equals_native_gradient():
             return jnp.sum(_weno_flux(state, params, config, registered_variables, axis=1) * cotangent)
 
         gradients.append(np.asarray(jax.grad(projected_flux)(jnp.asarray(cases.conserved(fields)))))
+    assert adjoint_builds == [1]
     native, kernel, common_speed = gradients
     assert _relative_difference(kernel, native) <= 1e-9
     assert _relative_difference(common_speed, native) > 1e-3
