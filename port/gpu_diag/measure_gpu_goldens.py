@@ -18,6 +18,11 @@ defect:
 * ``emission``: every array of ``test_emission_golden.py`` that differs.
 * ``radius``: ``helper_data.r`` built from the axes, from the meshgrid and in the jitted (sharded) build, and what
   its users (the masks and weights of the winds) make of the difference.
+* ``chemistry`` (needs the chemistry interpreter with diffrax; the kernel cases also gradsolve and warp-lang; skipped
+  without them): the goldens of ``test_chemistry_port.py``. The species transport operation by operation against the
+  CPU of the same process, in units of the last place, of the largest value of the species and of the response of the
+  CPU itself to an input that moves by one ulp; the precision of every input and of the compiled program; the
+  reactions in units of the solver's error test, next to the solver's own error; the step and the clock per variable.
 * ``not_run_on_one_gpu``: the one-device parts of bit-for-bit comparisons in tests that need four devices or are
   marked slow, which therefore did not run on the one GPU.
 
@@ -47,6 +52,7 @@ import numpy as np  # noqa: E402
 # jax
 import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
+from jax.extend import core as jax_core  # noqa: E402
 
 FRACTION_LEVELS = (0.0, 1e-6, 1e-5, 2e-5, 1e-4, 1e-3, 1e-2)
 
@@ -619,6 +625,482 @@ def measure_radius():
     return result
 
 
+# -------------------------------------------------------------
+# ====================== ↓ Chemistry ↓ ========================
+# -------------------------------------------------------------
+
+
+def by_row(value, reference):
+    """The difference per row (variable or species) of a state-shaped array: in ulps, relative to the value of the cell
+    and to the largest value of the row, with the cell of the most ulps."""
+    value, reference = np.asarray(value), np.asarray(reference)
+    assert value.shape == reference.shape and value.dtype == reference.dtype, (value.dtype, reference.dtype)
+    rows = []
+    for index in range(value.shape[0]):
+        a, b = value[index].astype(np.float64), reference[index].astype(np.float64)
+        difference = np.abs(a - b)
+        ulps = difference / np.spacing(np.maximum(np.abs(value[index]), np.abs(reference[index])))
+        worst = np.unravel_index(int(np.argmax(ulps)), ulps.shape)
+        largest = float(np.max(np.abs(b)))
+        rows.append(
+            {
+                "max_ulps": float(ulps.max()),
+                "over_largest_of_row": float(difference.max() / largest) if largest else float(difference.max()),
+                "largest_of_row": largest,
+                "at_most_ulps": {
+                    "cell": [int(i) for i in worst],
+                    "value": float(a[worst]),
+                    "reference": float(b[worst]),
+                    "difference_over_largest_of_row": float(difference[worst] / largest) if largest else None,
+                },
+            }
+        )
+    return rows
+
+
+def rows_summary(rows):
+    """The largest ulp count and the largest difference over the largest value of its row."""
+    return {
+        "max_ulps": max(row["max_ulps"] for row in rows),
+        "over_largest_of_row": max(row["over_largest_of_row"] for row in rows),
+    }
+
+
+def _one_ulp_noise(array, seed=5):
+    """The array with every element moved by -1, 0 or 1 ulp (zeros stay)."""
+    array = np.asarray(array)
+    direction = np.where(array == 0.0, 0, np.random.default_rng(seed).integers(-1, 2, array.shape))
+    moved = np.nextafter(array, np.where(direction > 0, np.inf, -np.inf))
+    return jnp.asarray(np.where(direction == 0, array, moved))
+
+
+NOISE_SEEDS = (5, 6, 7, 8)
+
+
+def _worst_response(respond, reference, differences, measure="max_ulps"):
+    """The largest difference to ``reference`` over runs from inputs moved by one ulp with different seeds:
+    ``respond(seed)`` gives a run, ``differences(run, reference)`` its comparison."""
+    runs = [differences(respond(seed), reference) for seed in NOISE_SEEDS]
+    return {**max(runs, key=lambda run: run[measure]), "every_seed": [run[measure] for run in runs]}
+
+
+def _float_leaves(tree):
+    """The dtype of every array leaf of a pytree by its path, floats only."""
+    leaves = jax.tree_util.tree_flatten_with_path(tree)[0]
+    return {
+        jax.tree_util.keystr(path): str(leaf.dtype)
+        for path, leaf in leaves
+        if hasattr(leaf, "dtype") and jnp.issubdtype(leaf.dtype, jnp.floating)
+    }
+
+
+def _single_precision(function, *arguments):
+    """Where a function works in float32: the operations of its jaxpr with a float32 result, and the number of
+    float32 instructions in the program compiled for this backend."""
+    found = {}
+
+    def walk(jaxpr):
+        for equation in jaxpr.eqns:
+            for variable in equation.outvars:
+                if str(getattr(variable.aval, "dtype", "")) == "float32":
+                    found[equation.primitive.name] = found.get(equation.primitive.name, 0) + 1
+            for inner in jax_core.jaxprs_in_params(equation.params):
+                walk(inner)
+
+    walk(jax.make_jaxpr(function)(*arguments).jaxpr)
+    text = jax.jit(function).lower(*arguments).compile().as_text()
+    return {"jaxpr_float32_results": found, "compiled_float32": text.count("f32["), "compiled_float64": text.count("f64[")}
+
+
+def _transport_steps(name):
+    """The operations of ``advect_chemical_species`` in order (the first right-hand side of the Runge-Kutta scheme
+    spelled out along x), then the library's own functions."""
+    import _chemistry_cases as cases
+    from astronomix._fluid_equations import _passive_scalars as advection
+    from astronomix._modules._chemistry import _species_transport as transport
+
+    config, params, registered_variables, state, helper_data = cases.transport_case(name)
+    chemistry_config = config.chemistry_config
+    start = registered_variables.chemistry_species_index
+    reduced = registered_variables._replace(
+        num_vars=start, chemistry_species_index=-1, num_chemical_species=0, chemistry_species_active=False
+    )
+    density_index, velocity_index = registered_variables.density_index, registered_variables.velocity_index
+    dx, dt = config.grid_spacing, cases.TRANSPORT_DT
+    epsilon, omega_weights = advection.WENO_EPSILON, advection._weno_omega_weights_ad
+    shift = advection._shift
+
+    def velocities(q):
+        return [q["state"][index] for index in (velocity_index.x, velocity_index.y, velocity_index.z)]
+
+    def totals(q):
+        element_totals, charge_total = transport.conserved_totals(q["abundances"], chemistry_config)
+        if element_totals is None:
+            return q["abundances"][:0]
+        return jnp.concatenate([element_totals, charge_total[None]])
+
+    def stencil(q, offset):
+        return shift(q["ratios"], -offset, axis=1)
+
+    def smoothness(q, which):
+        a, b, c = [stencil(q, offset) for offset in {0: (-2, -1, 0), 1: (-1, 0, 1), 2: (0, 1, 2)}[which]]
+        slope = {0: a - 4.0 * b + 3.0 * c, 1: a - c, 2: 3.0 * a - 4.0 * b + c}[which]
+        return 13.0 / 12.0 * (a - 2.0 * b + c) ** 2 + 0.25 * slope**2
+
+    def weights(q):
+        return jnp.stack(
+            omega_weights(
+                q["smoothness_0"], q["smoothness_1"], q["smoothness_2"], epsilon, advection._WENO_ALPHA_SUM_FLOOR
+            )
+        )
+
+    steps = [
+        ("abundances", lambda q: q["state"][start:] / q["state"][density_index][None]),
+        ("totals", totals),
+        ("scalars", lambda q: jnp.concatenate([q["abundances"], q["totals"]])),
+        (
+            "conserved_stack",
+            lambda q: jnp.concatenate(
+                [q["state"][density_index][None], q["scalars"] * q["state"][density_index][None]]
+            ),
+        ),
+        ("substeps", lambda q: advection._substep_count(velocities(q), dx, dt, config).astype(jnp.float64)),
+        ("ratios", lambda q: q["conserved_stack"][1:] / q["conserved_stack"][0][None]),
+        *((f"smoothness_{i}", lambda q, i=i: smoothness(q, i)) for i in range(3)),
+        ("weights", weights),
+        ("weight_1", lambda q: 1.0 - q["weights"][0] - q["weights"][1]),
+        ("candidate_0", lambda q: (2.0 * stencil(q, -2) - 7.0 * stencil(q, -1) + 11.0 * stencil(q, 0)) / 6.0),
+        ("candidate_1", lambda q: (-stencil(q, -1) + 5.0 * stencil(q, 0) + 2.0 * stencil(q, 1)) / 6.0),
+        ("candidate_2", lambda q: (2.0 * stencil(q, 0) + 5.0 * stencil(q, 1) - stencil(q, 2)) / 6.0),
+        (
+            "face_value",
+            lambda q: q["weights"][0] * q["candidate_0"]
+            + q["weight_1"] * q["candidate_1"]
+            + q["weights"][1] * q["candidate_2"],
+        ),
+        ("rhs", lambda q: advection._advection_rhs(q["conserved_stack"], velocities(q), dx, epsilon, omega_weights)),
+        ("stage_1", lambda q: q["conserved_stack"] + dt * q["rhs"]),
+        ("ratios_1", lambda q: q["stage_1"][1:] / q["stage_1"][0][None]),
+        (
+            "advected_and_restored",  # the library: the whole advection, compiled, and the restoration of the totals
+            lambda q: transport.advect_chemical_species(
+                q["state"][start:], q["state"][:start], jnp.asarray(dt), config, reduced,
+                reference_abundances=params.chemistry_params.source_abundances,
+            ),
+        ),
+    ]
+    return steps, state, (config, params, helper_data)
+
+
+def _with_input_state(module, case_function, state, function):
+    """``function()`` while the case builder ``module.<case_function>`` returns ``state`` in place of its own."""
+    original = getattr(module, case_function)
+
+    def replaced(*arguments):
+        problem = list(original(*arguments))
+        problem[3] = jnp.asarray(state)
+        return tuple(problem)
+
+    setattr(module, case_function, replaced)
+    try:
+        return function()
+    finally:
+        setattr(module, case_function, original)
+
+
+def _measure_transport(name, golden, cpu):
+    import _chemistry_cases as cases
+
+    def pieces():
+        abundances, source_density, reattached = cases.transport_pieces(name)
+        result = {"abundances": np.asarray(abundances), "reattached": np.asarray(reattached)}
+        if source_density is not None:
+            result["source_density"] = np.asarray(source_density)[None]
+        return result
+
+    steps, state, inputs = _transport_steps(name)
+    entry = {"golden": {}, "input_dtypes": sorted(set(_float_leaves((state, inputs[1], inputs[2])).values()))}
+    entry["input_float32"] = [k for k, v in _float_leaves((state, inputs[1], inputs[2])).items() if v == "float32"]
+    here = pieces()
+    for piece, value in here.items():
+        reference = golden[f"transport/{name}/{piece}"]
+        rows = by_row(value, reference[None] if piece == "source_density" else reference)
+        entry["golden"][piece] = {**rows_summary(rows), "rows": rows}
+
+    def differences(value, reference):
+        rows = by_row(value, reference)
+        return {**rows_summary(rows), "rows": rows}
+
+    # the conditioning: the response of the same code on this backend and on the CPU to an input moved by one ulp
+    def moved(function):
+        return lambda seed: _with_input_state(cases, "transport_case", _one_ulp_noise(state, seed), function)
+
+    transported = lambda: pieces()["abundances"]  # noqa: E731
+    stepped = lambda: np.asarray(cases.evolve_one_step(name))  # noqa: E731
+    entry["response_to_one_ulp_here"] = _worst_response(moved(transported), here["abundances"], differences)
+    if cpu is not None:
+        with jax.default_device(cpu):
+            on_cpu = pieces()
+            entry["response_to_one_ulp_on_the_cpu"] = _worst_response(
+                moved(transported), on_cpu["abundances"], differences
+            )
+        entry["cpu_of_this_process_against_golden"] = rows_summary(
+            by_row(on_cpu["abundances"], golden[f"transport/{name}/abundances"])
+        )
+
+        def chain():
+            quantities = {"state": jnp.asarray(np.asarray(state))}
+            for quantity, function in steps:
+                quantities[quantity] = function(quantities)
+            return {key: np.asarray(value) for key, value in quantities.items()}
+
+        values = chain()
+        with jax.default_device(cpu):
+            reference = chain()
+        first = {"chain": None, "alone": None}
+        entry["steps"] = {}
+        for quantity, function in steps:
+            alone = np.asarray(function({key: jnp.asarray(value) for key, value in reference.items()}))
+            step = {"dtype": str(values[quantity].dtype)}
+            for kind, value in (("chain", values[quantity]), ("alone", alone)):
+                if reference[quantity].size == 0:
+                    step[kind] = None
+                    continue
+                shaped = [np.atleast_1d(array) for array in (value, reference[quantity])]
+                rows = by_row(*[array[None] if array.ndim < 4 else array for array in shaped])
+                step[kind] = {**rows_summary(rows), "worst": max(rows, key=lambda row: row["max_ulps"])["at_most_ulps"]}
+                if first[kind] is None and step[kind]["max_ulps"] > 100:
+                    first[kind] = quantity
+            entry["steps"][quantity] = step
+        entry["first_above_100_ulp"] = first
+
+    def compiled(state):
+        return _with_traced_state(cases, "transport_case", state, lambda: cases.transport_pieces(name)[2])
+
+    entry["single_precision"] = _single_precision(compiled, state)
+    entry["one_step"] = differences(stepped(), golden[f"evolve/{name}"])
+    if cpu is not None:
+        with jax.default_device(cpu):
+            entry["one_step_response_to_one_ulp_on_the_cpu"] = _worst_response(moved(stepped), stepped(), differences)
+    return entry
+
+
+def _with_traced_state(module, case_function, state, function):
+    """As ``_with_input_state`` with a tracer: the case is built outside the trace, its state is replaced."""
+    original = getattr(module, case_function)
+
+    def replaced(*arguments):
+        with jax.ensure_compile_time_eval():
+            problem = list(original(*arguments))
+        problem[3] = state
+        return tuple(problem)
+
+    setattr(module, case_function, replaced)
+    try:
+        return function()
+    finally:
+        setattr(module, case_function, original)
+
+
+def _measure_reaction(name, golden, cpu, scratch):
+    import _chemistry_cases as cases
+
+    problem = cases.reaction_case(scratch, name)
+    config, params, registered_variables, state = problem[:4]
+    chemistry_params = params.chemistry_params
+    rtol, atol = float(chemistry_params.rtol), float(chemistry_params.atol)
+    start, pressure = registered_variables.chemistry_species_index, registered_variables.pressure_index
+    golden_output = golden[f"reaction/{name}/output"]
+
+    def solver_state(output):
+        """What the solver integrates, per cell: the species and the temperature (code units = CGS and Kelvin)."""
+        output = np.asarray(output)
+        species = output[start:]
+        return np.concatenate([species, (output[pressure] / species.sum(axis=0))[None]])
+
+    def differences(value, reference):
+        """Ulps and the difference in units of the solver's error test, ``atol + rtol |y|`` per component (the root
+        mean square over the components of a cell is what a step may be wrong by)."""
+        rows = by_row(value, reference)
+        a, b = solver_state(value), solver_state(reference)
+        scaled = np.abs(a - b) / (atol + rtol * np.maximum(np.abs(a), np.abs(b)))
+        worst = np.unravel_index(int(np.argmax(scaled)), scaled.shape)
+        return {
+            **rows_summary(rows),
+            "rows": rows,
+            "in_units_of_the_tolerance": float(scaled.max()),
+            "rms_of_a_cell_in_units_of_the_tolerance": float(np.sqrt(np.mean(scaled**2, axis=0)).max()),
+            "per_component": [float(v) for v in scaled.reshape(scaled.shape[0], -1).max(axis=1)],
+            "worst": {"component": int(worst[0]), "cell": [int(i) for i in worst[1:]],
+                      "value": float(a[worst]), "reference": float(b[worst])},
+        }
+
+    def react(state=None, chemistry=None):
+        """The per-step update of the case, from another state or with other chemistry parameters."""
+        original = cases.reaction_case
+
+        def replaced(*arguments):
+            changed = list(problem_here)
+            if state is not None:
+                changed[3] = jnp.asarray(state)
+            if chemistry is not None:
+                changed[1] = changed[1]._replace(chemistry_params=changed[1].chemistry_params._replace(**chemistry))
+            return tuple(changed)
+
+        problem_here = original(scratch, name)
+        cases.reaction_case = replaced
+        try:
+            return np.asarray(cases.per_step_reaction(scratch, name))
+        finally:
+            cases.reaction_case = original
+
+    here = react()
+    entry = {
+        "rtol": rtol,
+        "atol": atol,
+        "input_identical": bool(np.array_equal(np.asarray(state), golden[f"reaction/{name}/input"])),
+        "input_float32": [k for k, v in _float_leaves((state, params, problem[4])).items() if v == "float32"],
+        "golden": differences(here, golden_output),
+        "again_here_identical": bool(np.array_equal(react(), here)),
+        "response_to_one_ulp_here": _worst_response(
+            lambda seed: react(state=_one_ulp_noise(state, seed)), here, differences, "in_units_of_the_tolerance"
+        ),
+    }
+    if name.startswith("kvaerno5"):
+        # the solver's own error at the tolerance of the case, and what is left of the difference to the CPU at a
+        # hundred times tighter one: a difference of the equations stays, one of the step sizes goes
+        tight = dict(rtol=rtol * 1e-2, atol=atol * 1e-2)
+        tight_here = react(chemistry=tight)
+        entry["golden_against_tight_here"] = differences(golden_output, tight_here)
+    if cpu is not None:
+        try:
+            with jax.default_device(cpu):
+                on_cpu = react()
+                entry["response_to_one_ulp_on_the_cpu"] = _worst_response(
+                    lambda seed: react(state=_one_ulp_noise(state, seed)), on_cpu, differences,
+                    "in_units_of_the_tolerance",
+                )
+                tight_cpu = react(chemistry=tight) if name.startswith("kvaerno5") else None
+            entry["cpu_of_this_process_against_golden"] = differences(on_cpu, golden_output)
+            if tight_cpu is not None:
+                entry["tight_here_against_tight_on_the_cpu"] = differences(tight_here, tight_cpu)
+        except Exception:  # the Warp kernel is compiled for the devices of the default backend only
+            entry["on_the_cpu_error"] = traceback.format_exc()[-1500:]
+
+    # the right-hand side itself at the input state, against the CPU
+    from astronomix._modules._chemistry._chemistry import chemistry_temperature_kelvin
+
+    network = chemistry_params.network
+
+    def right_hand_side():
+        fields = jnp.asarray(np.asarray(state))
+        temperature = chemistry_temperature_kelvin(
+            fields, registered_variables, config.chemistry_config, chemistry_params
+        )
+        cells = fields[start:].reshape(fields.shape[0] - start, -1).T
+        kelvin = temperature.reshape(-1)
+        species_rate = jax.vmap(
+            lambda n, t: network(
+                0.0, n, t, chemistry_params.cosmic_ray_rate, chemistry_params.fuv_field,
+                chemistry_params.visual_extinction, chemistry_params.rate_modifier_a, chemistry_params.rate_modifier_b,
+            )
+        )(cells, kelvin)
+        temperature_rate = jax.vmap(
+            lambda n, t: network.temperature_derivative(
+                n, t, cases.GAMMA, chemistry_params.cosmic_ray_rate, chemistry_params.fuv_field
+            )
+        )(cells, kelvin)
+        return np.concatenate([np.asarray(species_rate).T, np.asarray(temperature_rate)[None], np.asarray(kelvin)[None]])
+
+    if cpu is not None and name == "kvaerno5":
+        value = right_hand_side()
+        with jax.default_device(cpu):
+            reference = right_hand_side()
+        rows = by_row(value, reference)
+        entry["right_hand_side"] = {**rows_summary(rows), "rows": rows, "dtype": str(value.dtype)}
+    if name in ("kvaerno5", "emulator"):
+        from astronomix._modules._chemistry._chemistry import update_chemistry
+
+        entry["single_precision"] = _single_precision(
+            lambda s: update_chemistry(
+                s, registered_variables, config.chemistry_config, params, jnp.asarray(cases.REACTION_DT)
+            ),
+            state,
+        )
+    return entry
+
+
+def _measure_clock(golden, cpu):
+    import _chemistry_cases as cases
+    from astronomix import time_integration
+    from astronomix._modules._chemistry import _reaction_step
+
+    original = _reaction_step.update_chemistry
+
+    def run(seed=None):
+        _reaction_step.update_chemistry = original
+        calls = cases.record_reactions()
+        try:
+            state, config, params, registered_variables = cases.clock_problem()
+            if seed is not None:
+                state = _one_ulp_noise(state, seed)
+            final = np.asarray(time_integration(state, config, params, registered_variables))
+            jax.effects_barrier()
+            return final, np.asarray(calls)
+        finally:
+            _reaction_step.update_chemistry = original
+            jax.clear_caches()
+
+    def differences(result, reference):
+        rows = by_row(result[0], reference[0])
+        entry = {**rows_summary(rows), "rows": rows, "num_reactions": [len(result[1]), len(reference[1])]}
+        if len(result[1]) == len(reference[1]):
+            entry["reaction_steps"] = compare(result[1], reference[1])
+        return entry
+
+    stored = (golden["clock/final"], golden["clock/reaction_steps"])
+    here = run()
+    entry = {"golden": differences(here, stored), "response_to_one_ulp_here": _worst_response(run, here, differences)}
+    if cpu is not None:
+        with jax.default_device(cpu):
+            on_cpu = run()
+            entry["cpu_of_this_process_against_golden"] = differences(on_cpu, stored)
+            entry["response_to_one_ulp_on_the_cpu"] = _worst_response(run, on_cpu, differences)
+    return entry
+
+
+def measure_chemistry():
+    import importlib.util
+    import tempfile
+
+    missing = [module for module in ("diffrax", "gradsolve", "warp") if importlib.util.find_spec(module) is None]
+    if missing:
+        return {"skipped": f"this interpreter has no {', '.join(missing)}"}
+    import _chemistry_cases as cases
+
+    with np.load(os.path.join(TESTS, "golden", "chemistry_main.npz")) as data:
+        golden = {key: data[key] for key in data.files}
+    cpu = cpu_device()
+    result = {"transport": {}, "reaction": {}}
+
+    def attempt(group, name, function, *arguments):
+        start = clock.time()
+        try:
+            group[name] = function(*arguments)
+        except Exception:
+            group[name] = {"error": traceback.format_exc()}
+            print(group[name]["error"], flush=True)
+        print(f"  chemistry {name}: {clock.time() - start:.0f} s", flush=True)
+
+    with jax.enable_x64(True), tempfile.TemporaryDirectory() as scratch:
+        for name in cases.TRANSPORT_CASES:
+            attempt(result["transport"], name, _measure_transport, name, golden, cpu)
+        for name in cases.REACTION_CASES:
+            attempt(result["reaction"], name, _measure_reaction, name, golden, cpu, scratch)
+        attempt(result, "clock", _measure_clock, golden, cpu)
+    return result
+
+
 def _per_variable(value, reference):
     """The largest difference of a variable relative to its largest magnitude, and the comparison of the arrays."""
     scale = np.max(np.abs(reference), axis=tuple(range(1, reference.ndim)))
@@ -688,6 +1170,7 @@ SECTIONS = {
     "emission": measure_emission,
     "radius": measure_radius,
     "not_run_on_one_gpu": measure_not_run_on_one_gpu,
+    "chemistry": measure_chemistry,
 }
 
 
