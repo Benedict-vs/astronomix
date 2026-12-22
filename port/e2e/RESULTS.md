@@ -12,13 +12,18 @@ agree to rounding (float64). Two processes of the same source are bit-identical 
 right yardstick here. What this does not show is in section 8; most important, main and the port have not been
 compared with compiled GPU kernels.
 
+Since `b0e979ec` the port has a fourth named difference, U4, which is ours and not upstream's: the FUV gas columns
+count the cells of the box only. It acts in B and Ccool. The runs of B and Ccool in sections 5.1 to 7 were made before
+it, with main's column in the port; section 5.5 has the pairs with it. There, "pp1r" is U1-U4 reverted.
+
 Raw data (scratch, not backed up), each run with its states, `steps.json`, diag log, driver log and `meta.json`:
 
 | folder below `/export/scratch/bschuber/port_tools/` | what | port commit |
 |---|---|---|
 | `e1/{prep,runs,bisect}` | the first matrix (sections 6 and 7) | `68b778bb` |
 | `review_e1/{runs,neg,prodloop,prodshard,onset}` | the reviewer's runs; commands in `jobs_e1.py`, `prep_jobs.py`, `shard_jobs.py`, `onset_jobs.py` | `6c0c5f0b` (and `68b778bb`) |
-| `e1b/{prep,runs,onset,limits,loop,loop_control}` | the runs of section 5; commands in `q_*.sh` | `21b19ea2` |
+| `e1b/{prep,runs,onset,limits,loop,loop_control}` | the runs of sections 5.1 to 5.4; commands in `q_*.sh` | `21b19ea2` |
+| `bcol/e2e/runs` | the runs of section 5.5 | `2972f6cc` |
 
 `astronomix/` is the same in `6c0c5f0b` and `21b19ea2`; `cgols.py` differs in the restart record only. The reviewer
 found the default and pp1m runs of `68b778bb` and `6c0c5f0b` bit-identical for A, B, C and Clocal, so the first matrix
@@ -87,6 +92,12 @@ What the strict comparison changed in the table of the first version (same raw d
 | U1 | `4d597c6f` (2026-11-11, "Carry over the uncommitted working tree of main"): `mass_free_modes(config)` in `_finite_difference/_interface_fluxes/_weno_positivity.py` | PP-WENO, ideal-gas hydro: the shear characteristic fields are split with the common speed max(abs(v_n)+c) instead of their own max(abs(v_n)) (more shear dissipation; closes a positivity hole) | every FD case with the driver default: 4e-3 to 1e-1 of a variable's maximum after one step, 5e-2 to 5e-1 after 50 steps, dt from step 2 (4e-4 to 6e-3); same size in float64 and at D=64. The port's switch `CGOLS_PP_SHEAR=own` turns it off |
 | U2 | `4d597c6f`, same file: `face_scaling(..., neighbour_shift)`, inflow state `owner - neighbour_shift` (native) / `inflow_base` (Pallas `positivity_preserving_flux_local`) | the PP limiter's inflow state carries the neighbour's shift | inert on the port as it is (all shifts are zero under U1). Active with main's shear rule (pp1m, own), where the limiter acts: B and Ccool (cold disc, 1e-3 after step 1), C and Clocal (from step ~13-17, after the clusters steepen the flow): up to 9e-2 at step 50 |
 | U3 | `d35d087f` + `0d16ecac` ("Single precision: ... a compensated clock"): `_time_loop.integrate` | float32 runs carry a Kahan-compensated clock; main's clock is the plain sum `t + dt` | float32 only: the clock differs by 1 ulp after a few steps; the time-dependent sources then differ at rounding: 1e-7 to 4e-6 after 50 steps in stable runs. Amplified where the flow is sensitive: B fixed pp0 6e-3, PP-off adaptive runs (retry counts differ, O(1) at step 50). float64: no effect (plain sum on both) |
+
+One more difference is our own (`port/PORT_SPEC.md` D4; reverted by `run_short.py --fuv-column main`):
+
+| id | our change | what it does | effect here |
+|---|---|---|---|
+| U4 | `b0e979ec`: `gas_column_ghost_cells`, `_gas_column` in `_modules/_cooling/_cooling.py` | the gas columns of the FUV field (disk term, slab attenuation) hold the cells of the box only; main summed the ghost cells of the padded grid too | B and Ccool only: section 5.5 |
 
 Inherited upstream numerics that showed **no** effect in these runs: ghost-layer counts (4 FD, 2 FV on both sides), FV
 wave speeds / HLLC (FV float64 bit-identical), the SSPRK difference form (LSRK4 is used), the masked ghost fills
@@ -264,6 +275,28 @@ confirms it), repeated here with the same result.
   uninterrupted runs only.
 - At 6 Myr, D=32, the X-ray maps of the `cgols` band are zero everywhere in B and Ccool (no gas hot enough yet), so
   for these two the X-ray agreement rests on the faint AtomDB bands; A and FV have non-zero maps in every band.
+
+### 5.5 U4: the FUV gas column
+
+What it is: main's column counts the edge cell of every (x, y) column once more per ghost layer and side, so its FUV
+field is too high outside the disk. Size at t = 0 with four layers (review of the chemistry's column; table in
+PORT_SPEC D4): the field up to 11.5 % (D=32), 5.6 % (D=64), 1.4 % (D=256) in a quarter of the box area; within 4 kpc of
+the axis the disk term at most 1.0e-3, 4.9e-4, 1.2e-4; the heating of the box 7.9e-4, 4.3e-4, 5.3e-5.
+
+Pairs at D=32, 50 steps, float32, wind-on start, adaptive (port `2972f6cc`; start states of `e1b/prep`):
+
+| case | pp1 (driver default) | pp1r (U1-U4 reverted) | u4 (U1-U3 reverted, U4 not) |
+|---|---|---|---|
+| B d32 f32 wind adaptive | 3e-02 / 2e-01 / 5e-01; 50 steps, dt s2 4e-03 | bit-identical (50 steps) | 6e-04 / 1e-03 / 8e-02; 50 steps, dt s3 8e-08 |
+| Ccool d32 f32 wind adaptive | 2e-02 / 3e-01 / 5e-01; 50 steps, dt s2 4e-03 | bit-identical (50 steps) | 6e-04 / 3e-04 / 1e-03; 50 steps, dt s3 7e-06 |
+
+- With U4 reverted as well the port is still main, bit for bit.
+- U4 alone changes only the pressure in the first step, by up to 6e-4 of its maximum (at R = 2.7 kpc in the disk plane
+  in B). In B the largest difference at step 50 (29 Myr) is 8e-2, in one velocity component beside the disk at R = 1.5
+  kpc; the density differs by up to 2e-2, by more than 1e-3 in 178 of 65536 cells, all within R = 2.1 kpc, and by
+  6e-12 in the median cell. The gas mass of the box agrees to 6e-7 and its thermal energy to 3e-5. The error of main's
+  field is smallest there (at most 1e-3), so this is the flow amplifying a small change, as it does with U2 (9e-2 in the
+  same case); that reading is inferred, not tested with a perturbed run of main.
 
 ## 6. Bisection runs of the first matrix (D=32, float32, `e1/bisect/`)
 

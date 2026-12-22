@@ -1125,6 +1125,8 @@ FUV_JEANS_TCAP = float(os.environ.get("CGOLS_FUV_JEANS_TCAP", "40"))
 # OML10 geometry). Default FUV model ("disk-SF + line-of-sight") =
 # CGOLS_FUV_DISK=1 CGOLS_FUV_ATTENUATION=los; the earlier unattenuated point
 # source alone = CGOLS_FUV_DISK=0 CGOLS_FUV_ATTENUATION=none.
+# The gas columns (this term, "slab") hold the cells of the box only; the fork's old main
+# summed the ghost cells too (port/PORT_SPEC.md D4).
 FUV_DISK = os.environ.get("CGOLS_FUV_DISK", "1") == "1"
 # CGOLS_FUV_CACHE=1: evaluate the static line-of-sight attenuation factor once
 # per segment instead of every step (CoolingConfig.cache_fuv_geometry; one

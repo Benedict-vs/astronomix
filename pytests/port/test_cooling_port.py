@@ -5,9 +5,10 @@ The cooling module on the port (``port/PORT_SPEC.md`` D2, D3, D4, F6, F25; task 
   results (``make_golden_cooling.py main``, main checkout in a separate process) on the fixed model-B problems of
   ``_cooling_cases.py``: KI02 + GF12 with FUV heating (line of sight + disk, with and without the cached factor,
   slab, Jeans, none), uniform heating, implicit, tabulated, the CGOLS CIE curve; float32, three cases also float64;
-  5 % of the cells start below the floor. The time-step limit reaches the step through ``source_time_step_limit``
-  with the same value. Bit for bit on the CPU, where the references were made; on other hardware XLA rounds
-  differently, see ``GOLDEN_OFF_CPU``.
+  5 % of the cells start below the floor. The state is given as a grid without ghost cells, where the FUV gas columns
+  of the port are main's; on ghost cells they differ on purpose (``test_fuv_gas_column.py``). The time-step limit
+  reaches the step through ``source_time_step_limit`` with the same value. Bit for bit on the CPU, where the
+  references were made; on other hardware XLA rounds differently, see ``GOLDEN_OFF_CPU``.
 * ``test_upstream_options_*``: upstream's own curves and methods against upstream's module
   (``make_golden_cooling.py upstream``, 4096 cells). The port keeps the fork's rate formula (the cooling term with
   the precomputed density-convention prefactor, which model B and the Pallas kernel use), a few ulp from upstream's

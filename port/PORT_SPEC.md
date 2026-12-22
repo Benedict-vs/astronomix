@@ -86,6 +86,32 @@ unpadded ones.
 - Helper data: `cell_centers_x/y/z` when `fuv_point_source_heating`.
 - Upstream's own cooling options are reproduced to solver tolerance, not cell by cell (our rate formula; see the
   known exception under principle 2).
+- **Deliberate deviation from main: the FUV gas columns hold the cells of the box only** (lead's decision, 12-22; review
+  of the chemistry's column, O1). The field J / J_0 that scales the heating of model B sums the gas along z twice: for
+  the disk's star formation (`fuv_disk_field`, the CGOLS default) and for the slab attenuation
+  (`fuv_attenuation_factor`). Main summed the ghost cells of the padded grid too; on open boundaries they repeat the edge
+  cell, so the column was too large, and more so with more layers. The port has upstream's 12 layers in MHD where main
+  has 4, which would have tripled the error. Now every caller of the field (operator-split cooling, cooling in the
+  stages, the reaction of the chemistry) hands on `gas_column_ghost_cells(config)`, and `_gas_column` leaves these cells
+  out: the field does not depend on the number of layers, and it is the one of the frames and the analysis scripts,
+  which use unpadded columns. Unaffected: the point source and its line of sight, cached or not (they read the geometry
+  and a table of the analytic initial gas), the Jeans factor (local), and every run without ghost cells or without FUV
+  heating (the traced program is the same).
+  Size, main's rule against the port's on the initial state of model B (t = 0; `heating`: of the whole box; D = 32, 64,
+  256 with 4 layers from the review, the first and the MHD row at D = 32 pinned by `test_fuv_gas_column.py`):
+
+  | D | layers | disk term, max | total field, max | area with the disk term > 1 % too high | disk term at R < 4 kpc | heating |
+  |---|---|---|---|---|---|---|
+  | 32 | 4 | +15.6 % | +11.5 % | 21 % | <= 1.0e-3 | +7.9e-4 |
+  | 64 | 4 | +7.7 % | +5.6 % | 24 % | <= 4.9e-4 | +4.3e-4 |
+  | 256 | 4 | +1.9 % | +1.4 % | 26 % | <= 1.2e-4 | +5.3e-5 |
+  | 32 | 12 (MHD) | +49 % | +36 % | 33 % | <= 3.1e-3 | +6.2e-4 |
+  | 64 | 12 (MHD) | +23.7 % | +17.3 % | | | +5.7e-4 |
+
+  Main's field is never lower, and the excess lies in the columns outside the disk (R > 4.5 to 5 kpc, a quarter of the
+  box area). Main's rule is put back by `port/e2e/revert_fuv_column.py` only, a function that the tests and the
+  old-vs-new harness (U4) call in their own process; no option and no driver switch leads to it. With it the cooling
+  gives main's golden pressures and whole runs of B and of C with cooling main's states, bit for bit.
 
 ### D5. CGOLS wind and clusters
 - Files: `_modules/_cgols_wind/` = ours (drop the stale notes string at the end of `_cgols_wind.py`).
@@ -157,9 +183,9 @@ upstream's code, and the four golden default runs are bit-identical to upstream 
   with 4 layers forced it is main bit for bit. In the CGOLS chemistry driver (D=32, 20 Myr) this error of main stays at
   2e-10 of the hydrogen in the cells at the box faces and does not grow (without reactions; the gas is the same).
   The larger error of main on ghost cells is the radiation field per cell: its gas columns along z (disk field, slab
-  attenuation) summed the ghost cells too, so the field near the box edge was up to 16 % too high at D=32 and up to 2 %
-  at D=256. The columns of the reaction now hold the cells of the box only; those of the cooling curve (model B) still
-  count the ghost cells, as on main.
+  attenuation) summed the ghost cells too, so the field the reaction was given was up to 11.4 % (D=32) and 5.6 % (D=64)
+  too high (the disk term alone 15.6 % and 7.7 %, at D=256 1.9 %), in all columns beyond R of about 4.5 to 5 kpc, a
+  quarter of the box area. The columns hold the cells of the box only, by the same function as for model B (D4).
 - FV: not our job (Benedict 12-13). `chemistry` with `FINITE_VOLUME` raises in `finalize_config`. Whether and how
   chemistry is attached to upstream's new FV schemes is decided after Lorenzo answers (possible route M3b: the same
   species block and transport in `_finite_volume/_evolve_state.py`). The species reconstruction inside the old FV

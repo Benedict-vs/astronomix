@@ -16,6 +16,8 @@ Files:
   (`pytests/port/test_e2e_compare.py` has one case per failure). Exit code 0 only for bit-identical. `--tree` compares
   every array file of two runs of the driver's own loop.
 - `summary.py`: the tables of `RESULTS.md`.
+- `revert_fuv_column.py`: main's FUV gas column (U4), for `run_short.py --fuv-column main` and for
+  `pytests/port/test_fuv_gas_column.py`.
 - `matrix.py`: `prep` (main's driver to 6 Myr: the wind-on start states), `run` (the case matrix), `onset` (cases in
   which the wind's onset limit binds in the FD scheme), `loop` (the driver's own loop with frames, TO_DISK,
   checkpoints), `table`.
@@ -41,13 +43,18 @@ directory, so its `data/`, `cgols_logs/`, `figures/`, checkpoints and frames lan
 
 ## Variants (`E1_VARIANTS`, default `pp1 pp0 pp1m own pp1r`)
 
+U1-U3 are upstream's changes, U4 (the FUV gas column counts the cells of the box only) is ours; it acts in the models
+with FUV heating, B and Ccool. Every variant but `pp1` and `u4` has U4 reverted in the port process
+(`--fuv-column main`), so that it shows what it is named for.
+
 | variant | the port's side | what a correct port gives |
 |---|---|---|
-| `pp1` | the driver default | differs by U1 (RESULTS.md section 3) in FD; FV: rounding in float32 |
+| `pp1` | the driver default | differs by U1 (RESULTS.md section 3) in FD, B and Ccool also by U4; FV: rounding in float32 |
 | `pp0`, `pp0plain` | `CGOLS_PP_WENO=0` on both sides; `plain`: and main's clock on the port | float64 / `plain`: bit-identical |
 | `pp1m` | main's PP shear rule patched into the port process | rounding for A, U2-sized for B, C, Clocal, Ccool |
 | `own` | the same rule through the port's switch `CGOLS_PP_SHEAR=own` | bit-identical to `pp1m` |
-| `pp1r` | U1, U2, U3 reverted in the port process (FV: the plain clock) | **bit-identical to main on the CPU** |
+| `pp1r` | U1, U2, U3, U4 reverted in the port process (FV: the plain clock) | **bit-identical to main on the CPU** |
+| `u4` | U1, U2, U3 reverted, U4 not (B, Ccool) | the size of U4 alone (RESULTS.md section 5.5); A, C: bit-identical |
 | `nolimit` | `pp1r` with the onset limit off: a deliberate error | differs where the limit binds (used by `onset`) |
 | `main-main`, `port-port` | controls: two processes of the same source | bit-identical on the CPU; on a GPU: the reference |
 
