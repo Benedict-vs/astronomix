@@ -15,7 +15,7 @@
 #
 # Environment (defaults for the CPU):
 #   SMOKE_ONLY       names of the runs to do, space-separated (default: all, in this order):
-#                    A A_restart A_restart3 A_latest A_done A_oldckpt mp2 mp2_restart sharded4 sharded4_restart
+#                    A A_restart A_restart3 A_latest A_done A_oldckpt own mp2 mp2_restart sharded4 sharded4_restart
 #                    sharded4_resume B B_restart C C_restart Clocal FV FV_restart3 FV_sharded4 FV_ppm FV_ppm_sharded4
 #                    FV_ppm_sharded4_restart chem chem_restart chem_sharded4 chem_sharded4_restart chem_step
 #                    chem_step_restart chem_refused (the A_* runs, mp2, sharded4 and sharded4_restart compare with A;
@@ -76,7 +76,7 @@ DIM=${DIM:-32}
 END=${END:-0.08}
 NSNAP=${NSNAP:-4}
 DEVICE=${SMOKE_DEVICE:-cpu}
-ONLY=${SMOKE_ONLY:-A A_restart A_restart3 A_latest A_done A_oldckpt mp2 mp2_restart sharded4 sharded4_restart sharded4_resume B B_restart C C_restart Clocal FV FV_restart3 FV_sharded4 FV_ppm FV_ppm_sharded4 FV_ppm_sharded4_restart chem chem_restart chem_sharded4 chem_sharded4_restart chem_step chem_step_restart chem_refused}
+ONLY=${SMOKE_ONLY:-A A_restart A_restart3 A_latest A_done A_oldckpt own mp2 mp2_restart sharded4 sharded4_restart sharded4_resume B B_restart C C_restart Clocal FV FV_restart3 FV_sharded4 FV_ppm FV_ppm_sharded4 FV_ppm_sharded4_restart chem chem_restart chem_sharded4 chem_sharded4_restart chem_step chem_step_restart chem_refused}
 # Sharded against one device: the in-situ IC built in a jit with out_shardings differs from the one-device build by
 # rounding (4e-8), and the wind onset amplifies it to ~1e-6 of the largest density / pressure and ~1e-3 of the largest
 # velocity at 6 Myr (main itself: 1.2e-6 and 8.5e-4 on the same run). SHARDED_RTOL bounds max |diff| / max |value| per
@@ -304,6 +304,26 @@ elif wants A_oldckpt; then
         echo "PASS A_oldckpt: old checkpoint refused with a message" | tee -a "$OUT/SUMMARY"
     else
         fail "A_oldckpt: no format message in $OUT/A_oldckpt.log"
+    fi
+fi
+# The own-speed shear waves (CGOLS_PP_SHEAR=own): a run and its restart, bit for bit; a restart of its checkpoint with
+# the default rule is refused (other numerics than recorded), and so is the rule without the dual energy.
+if wants own && run own CGOLS_RUN_TAG=_portown CGOLS_PP_SHEAR=own; then
+    OWN_CKPT=(CGOLS_RESTART_FROM="$OUT/own/data/cgols_checkpoints_portown" CGOLS_RESTART_STEP=2)
+    check_run "$OUT/own" _portown "$FRAMES" --checkpoints "$KEPT"
+    [ -e "$(final A _portA)" ] && check differs "$(final A _portA)" "$(final own _portown)" --rtol 1e-6
+    if run own_restart CGOLS_RUN_TAG=_portown_r CGOLS_PP_SHEAR=own "${OWN_CKPT[@]}"; then
+        check same "$(final own _portown)" "$(final own_restart _portown_r)"
+        check_frames "$OUT/own/cgols_snapshots_portown" "$OUT/own_restart/cgols_snapshots_portown_r"
+    fi
+    EXPECT_EXIT=1 run own_changed CGOLS_RUN_TAG=_portown_c "${OWN_CKPT[@]}"
+    EXPECT_EXIT=1 run own_nodual CGOLS_RUN_TAG=_portown_n CGOLS_PP_SHEAR=own CGOLS_DUAL_ENERGY=0
+    if grep -q "written with other numerics: CGOLS_PP_SHEAR 'own' -> 'common'" "$OUT/own_changed.log" \
+            && grep -q "requires CGOLS_DUAL_ENERGY=1" "$OUT/own_nodual.log" \
+            && [ ! -e "$OUT/own_changed/cgols_snapshots_portown_c" ]; then
+        echo "PASS own: changed rule at a restart and missing dual energy refused" | tee -a "$OUT/SUMMARY"
+    else
+        fail "own: not refused as expected (logs $OUT/own_changed.log, $OUT/own_nodual.log)"
     fi
 fi
 # Two processes, one device each, x split in two: completes, frames from rank 0 only, final equal to one device to

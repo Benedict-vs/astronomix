@@ -76,6 +76,7 @@ import ast
 import contextlib
 import faulthandler
 import io
+import json
 import math
 import os
 import re
@@ -3070,6 +3071,58 @@ def _checkpoint_tree_keys(step_dir):
     return set(tree.keys())
 
 
+# The numerics of every leg, recorded beside its checkpoints and compared at a
+# restart: a checkpoint holds the state only, so a leg continued with another
+# scheme would give another result without a word. Not here: switches that move
+# the result by rounding only (CGOLS_COOLING_PALLAS, CGOLS_CLUSTER_KERNEL, the
+# device split ...) and the physics of the model. To go on with other numerics
+# on purpose, set CGOLS_RESTART_CHANGE_NUMERICS=1. The file is a sibling of the
+# checkpoint directory (copy it along), which holds step directories only.
+_NUMERICS_SWITCHES = (
+    "X64 SOLVER CFL BOUNDARY STEP_RETRY WIND_DT_LIMIT PP_WENO PP_SHEAR DUAL_ENERGY WENO_Z CT_UPWIND RIEMANN FV_RECON "
+    "COOLING_METHOD COOLING_SUBCYCLES COOLING_DT_LIMIT COOLING_DT_FRACTION COOLING_TAB_PSI COOLING_TAB_REFINE "
+    "CHEM_SOLVER CHEM_RTOL CHEM_ATOL CHEM_STEP_MYR CHEM_FIRST_STEP CHEM_COOLING_COURANT CHEM_ELEMENTS"
+).split()
+NUMERICS = {f"CGOLS_{name}": globals()[name] for name in _NUMERICS_SWITCHES}
+
+
+def _recorded_numerics(ckpt_dir):
+    """``(path, legs)`` of the record of ``ckpt_dir``: ``legs`` maps the first step a leg writes to its NUMERICS."""
+    path = os.path.normpath(ckpt_dir) + ".numerics.json"
+    if not os.path.exists(path):
+        return path, {}
+    with open(path) as record:
+        return path, {int(first): numerics for first, numerics in json.load(record).items()}
+
+
+def _record_numerics(ckpt_dir):
+    """Add this leg to the record of ``ckpt_dir`` (a cold start begins a new one). A collective."""
+    first = (latest_checkpoint_step(ckpt_dir) or 0) + 1
+    if RANK0:
+        path, legs = _recorded_numerics(ckpt_dir)
+        legs = {leg: numerics for leg, numerics in legs.items() if leg < first}
+        with open(path + ".tmp", "w") as record:
+            json.dump({**legs, first: NUMERICS}, record, indent=1)
+        os.replace(path + ".tmp", path)
+
+
+def _check_restart_numerics(ckpt_dir, step):
+    """Stop if checkpoint ``step`` was written with other numerics than this run's; warn if that is not known."""
+    path, legs = _recorded_numerics(ckpt_dir)
+    written = legs.get(max((first for first in legs if first <= step), default=None))
+    if written is None:
+        rprint(f"WARNING: no record of the numerics of checkpoint {step} ({path}): check that this run's are the same")
+        return
+    changed = [f"{k} {written[k]!r} -> {v!r}" for k, v in NUMERICS.items() if k in written and written[k] != v]
+    if changed and os.environ.get("CGOLS_RESTART_CHANGE_NUMERICS", "0") != "1":
+        raise SystemExit(
+            f"Checkpoint {step} of {ckpt_dir} was written with other numerics: {', '.join(changed)}. Restart with "
+            "the same switches, or set CGOLS_RESTART_CHANGE_NUMERICS=1 to continue with the new ones."
+        )
+    if changed:
+        rprint(f"WARNING: continuing checkpoint {step} with other numerics: {', '.join(changed)}")
+
+
 def _restart_step(ckpt_dir):
     """The checkpoint step a restart resumes from, after checking its format.
 
@@ -3101,6 +3154,7 @@ def _restart_step(ckpt_dir):
             + "This astronomix (upstream API) does not restart from it: resume the run "
             "with the code that wrote it, or start a new run (new CGOLS_RUN_TAG)."
         )
+    _check_restart_numerics(ckpt_dir, step)
     return step
 
 
@@ -5024,6 +5078,8 @@ if __name__ == "__main__":
                 config, registered_variables, sharding=sharding
             )
         )
+        if config.snapshot_storage_mode == TO_DISK:
+            _record_numerics(config.snapshot_storage_path)
 
         # Wall-clock timing of the full run (includes JAX compile time). JAX
         # dispatches asynchronously, so block_until_ready forces the device to
