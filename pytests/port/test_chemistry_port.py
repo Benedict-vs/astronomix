@@ -18,18 +18,28 @@ The chemistry module on the port (``port/PORT_SPEC.md`` D2, D3, D8, D9; task M3)
   from the middle checkpoint equals the uninterrupted run; every loop backend starts each call with an empty clock
   and returns it flushed; the flush of the last step holds in single precision.
 * ``test_density_floor_scales_the_species``: the hard floor gives added mass the composition of its cell.
+* ``test_species_ghost_cells_are_filled``, ``test_stellar_wind_gas_has_the_source_composition``,
+  ``test_chemistry_before_the_user_update``: the ghost cells of the species after a step, the mass of the stellar
+  wind in the composition of a cell, the order of the once-per-step updates.
 * ``test_sharded_equals_one_device``: on four devices (``chemistry_multidevice.py --solver fd`` of the fork) the
   run equals the one-device run, and the atoms of every element per unit mass stay what they were.
+  ``test_sharded_options_equal_one_device``: the same with a radiation field per cell, the density gate and the
+  sub-cycling, for both stiff solvers of the runs, and no all-gather in the compiled program;
+  ``test_sharded_to_disk_equals_one_device``: a TO_DISK run.
+* ``test_co_cooling_table_errors``: ``co_cooling=True`` without a table.
 * ``test_element_totals_with_the_wind``: element totals in a short run with the CGOLS wind and reactions.
 
 The golden tests need the reaction solvers of the case (diffrax; the kernel also gradsolve and warp-lang) and skip
-without them; the transport, the registry and the emulator need none.
+without them; the transport, the registry and the emulator need none. A merge gate runs this file with the chemistry
+environment (``port/PORT_SPEC.md``, section 5).
 
     JAX_PLATFORMS=cpu python -m pytest pytests/port/test_chemistry_port.py
 """
 
 # general
+import importlib
 import os
+import re
 import shutil
 import sys
 
@@ -52,8 +62,13 @@ from astronomix import (
     get_registered_variables,
     time_integration,
 )
+from astronomix._finite_difference._evolve_state import _evolve_state_fd
+from astronomix._modules._chemistry._krome_photo import photo_spectrum
 from astronomix._modules._chemistry.chemistry_options import SOURCE_COMPOSITION_FIXED
-from astronomix._modules._per_step_updates import _apply_density_floor
+from astronomix._modules._per_step_updates import _apply_density_floor, per_step_updates
+from astronomix._modules._cooling.cooling_options import FUV_ATTENUATION_LINE_OF_SIGHT, FUVSourceParams
+from astronomix._pallas_helpers import pallas_mesh_context
+from astronomix.data_classes.simulation_helper_data import _helper_data_requirements, get_helper_data
 from astronomix.option_classes.simulation_config import (
     BACKWARDS,
     OPEN_BOUNDARY,
@@ -66,10 +81,15 @@ from astronomix.option_classes.simulation_config import (
 from astronomix.time_stepping._chemistry_clock import chemistry_schedule
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-if _HERE not in sys.path:
-    sys.path.insert(0, _HERE)
+for _directory in (_HERE, os.path.join(os.path.dirname(_HERE), "chemistry")):
+    if _directory not in sys.path:
+        sys.path.insert(0, _directory)
 
 import _chemistry_cases as cases  # noqa: E402
+from _requirements import needs as _needs  # noqa: E402
+
+# the module: the package exports a function of the same name
+time_integration_module = importlib.import_module("astronomix.time_stepping.time_integration")
 
 pytestmark = pytest.mark.x64
 
@@ -104,11 +124,6 @@ def golden():
 @pytest.fixture(scope="module")
 def scratch(tmp_path_factory):
     return str(tmp_path_factory.mktemp("chemistry_port"))
-
-
-def _needs(*modules):
-    for module in modules:
-        pytest.importorskip(module)
 
 
 def _solver_modules(case):
@@ -172,7 +187,6 @@ def test_radiation_at_the_middle_of_the_step(scratch):
     _needs("diffrax")
     from astronomix._modules._chemistry._chemistry import update_chemistry
     from astronomix._modules._cooling._cooling import fuv_radiation_field
-    from astronomix._modules._per_step_updates import per_step_updates
 
     config, params, registered_variables, state, helper_data, dt, current_time, _ = cases.reaction_case(
         scratch, "kvaerno5_radiation"
@@ -189,6 +203,23 @@ def test_radiation_at_the_middle_of_the_step(scratch):
 
     np.testing.assert_array_equal(np.asarray(reacted), np.asarray(at(current_time - 0.5 * dt)))
     assert np.abs(np.asarray(reacted) - np.asarray(at(current_time))).max() > 1e-3 * np.abs(np.asarray(reacted)).max()
+
+
+def test_chemistry_before_the_user_update():
+    """The reaction runs before ``config.per_step_update``, which sees the reacted species."""
+    _needs("diffrax")
+
+    def double_the_first_species(primitive_state, dt, current_time, config, params, helper_data, registered_variables):
+        return primitive_state.at[registered_variables.chemistry_species_index].multiply(2.0)
+
+    state, config, params, registered_variables = cases.clock_problem(step_target=0.0)
+    config = config._replace(per_step_update=double_the_first_species)
+    dt = 0.1
+    updated = per_step_updates(state, jnp.asarray(dt), config, params, None, registered_variables, jnp.asarray(dt))
+    start = registered_variables.chemistry_species_index
+    # the species grows by rate * dt, then the callable doubles it; the other order gives 2 A + rate * dt
+    expected = 2.0 * (np.asarray(state[start]) + cases.COUNTER_RATE * dt)
+    np.testing.assert_allclose(np.asarray(updated[start]), expected, rtol=1e-11)
 
 
 # -------------------------------------------------------------
@@ -217,8 +248,6 @@ def test_step_equals_main(golden, case):
 
 def test_species_reattached_last():
     """The species leave the step as the last block, as number densities with the density at the end of the step."""
-    from astronomix._finite_difference._evolve_state import _evolve_state_fd
-
     config, params, registered_variables, state, helper_data = cases.transport_case("restored")
     stepped = _evolve_state_fd(state, jnp.asarray(cases.TRANSPORT_DT), cases.GAMMA, config, params, helper_data,
                                registered_variables)  # fmt: skip
@@ -229,6 +258,69 @@ def test_species_reattached_last():
     # cell carry the rounding of its totals)
     expected = np.asarray(abundances * stepped[registered_variables.density_index][None])
     np.testing.assert_allclose(np.asarray(stepped[start:]), expected, rtol=1e-12, atol=1e-15 * np.abs(expected).max())
+
+
+def test_species_ghost_cells_are_filled():
+    """After a step with open boundaries every ghost cell holds the species of the box cell next to it: the next
+    advection, which has no boundary fill of its own, starts from filled layers."""
+    state, config, params, registered_variables = cases.boundary_problem("inflow")
+    config = finalize_config(config, state.shape)
+    helper_data = get_helper_data(config, None, padded=True, requirements=_helper_data_requirements(config))
+    padded = time_integration_module._prepare_padded_state(state, config, params, registered_variables)
+    before = np.asarray(padded)[registered_variables.chemistry_species_index :]  # the step consumes its input
+    stepped = np.asarray(_evolve_state_fd(padded, jnp.asarray(0.01), cases.GAMMA, config, params, helper_data,
+                                          registered_variables))  # fmt: skip
+    layers, cells = config.num_ghost_cells, cases.BOUNDARY_CELLS
+    nearest = np.clip(np.arange(cells + 2 * layers), layers, layers + cells - 1)
+    species = stepped[registered_variables.chemistry_species_index :]
+    np.testing.assert_array_equal(species, species[:, nearest][:, :, nearest][:, :, :, nearest])
+    # the step moved the species of the cells at the boundary
+    assert np.abs(species - before)[:, layers].max() > 1e-3
+
+
+@pytest.mark.parametrize("lsrk4", [True, False], ids=["lsrk4", "ssprk54"])
+def test_stellar_wind_gas_has_the_source_composition(lsrk4):
+    """The 3D stellar wind is a mass source of the stages: ``_density_added_by_sources`` is the mass it adds in a
+    step, and with ``SOURCE_COMPOSITION_FIXED`` that mass brings the atoms and the charge of the source."""
+    from astronomix._modules._chemistry._species_transport import _density_added_by_sources
+    from astronomix._modules._stellar_wind.stellar_wind_options import WindConfig, WindParams
+
+    cells = cases.TRANSPORT_CELLS
+    gas = np.array([0.35, 0.35, 0.025, 0.025, 0.025, 0.35 + 0.025 + 0.05])
+    source = np.array([0.1, 0.6, 0.02, 0.03, 0.05, 0.6 + 0.03 + 0.1])  # other hydrogen and helium abundances
+    chemistry_config, chemistry_params = cases.toy_chemistry(
+        cases.HYDROGEN_HELIUM, cases.Frozen(), source_composition=SOURCE_COMPOSITION_FIXED
+    )
+    config = cases.simulation_config(
+        num_cells=cells, box_size=1.0, boundary_settings=cases.periodic_boundaries(),
+        chemistry_config=chemistry_config, lsrk4=lsrk4,
+        wind_config=WindConfig(stellar_wind=True, num_injection_cells=2),
+    )  # fmt: skip
+    registered_variables = get_registered_variables(config)
+    config = finalize_config(config, (registered_variables.num_vars,) + (cells,) * 3)
+    params = SimulationParams(
+        gamma=cases.GAMMA, t_end=1.0,
+        chemistry_params=chemistry_params._replace(source_abundances=jnp.asarray(source)),
+        wind_params=WindParams(wind_mass_loss_rate=0.5, wind_final_velocity=3.0),
+    )  # fmt: skip
+    helper_data = get_helper_data(config, None, padded=False, requirements=_helper_data_requirements(config))
+    start = registered_variables.chemistry_species_index
+    state = np.zeros((registered_variables.num_vars,) + (cells,) * 3)
+    state[registered_variables.density_index] = 1.0
+    state[registered_variables.pressure_index] = 1.0
+    state[start:] = gas[:, None, None, None]
+    state, dt = jnp.asarray(state), jnp.asarray(1.0e-3)
+
+    added = float(_density_added_by_sources(state, dt, config, params, helper_data, registered_variables).sum())
+    stepped = np.asarray(_evolve_state_fd(state, dt, cases.GAMMA, config, params, helper_data, registered_variables))
+    assert added > 0.1
+    np.testing.assert_allclose((stepped[registered_variables.density_index] - 1.0).sum(), added, rtol=1e-9)
+    # hydrogen and helium nuclei and the charge in the box: those of the gas plus those of the added mass
+    species = stepped[start:].reshape(len(gas), -1).sum(axis=1)
+    for weights in ([1, 1, 0, 0, 0, 0], [0, 0, 1, 1, 1, 0], [0, 1, 0, 1, 2, -1]):
+        weights = np.asarray(weights, dtype=float)
+        expected = cells**3 * (weights @ gas) + added * (weights @ source)
+        np.testing.assert_allclose(weights @ species, expected, rtol=1e-9, atol=1e-9)
 
 
 # -------------------------------------------------------------
@@ -326,10 +418,6 @@ def test_clock_in_every_loop_backend(options):
     """``_integrate_core`` starts with an empty clock whatever the carry holds, carries it through every loop backend
     and returns it flushed (0): the reactions add up to the time of the call."""
     _needs("diffrax")
-    import importlib
-
-    time_integration_module = importlib.import_module("astronomix.time_stepping.time_integration")
-
     state, config, params, registered_variables = _gas_at_rest(cases.clock_problem(step_target=0.01, t_end=0.03))
     config = config._replace(**options)
     padded = time_integration_module._prepare_padded_state(state, config, params, registered_variables)
@@ -464,22 +552,57 @@ def test_density_floor_in_a_run_keeps_the_composition():
 MULTIDEVICE_CELLS = 8
 
 
-def _multidevice_problem(scratch, kernel, fixed_steps, t_end):
-    """``chemistry_multidevice.py --solver fd`` of the fork on the KROME test network: a periodic 8^3 box, an
-    over-dense moving blob off the centre (the devices hold different gas), thermochemistry."""
+#: The options of the reaction that take their own way through the ``shard_map`` over the devices: a radiation field
+#: per cell (travels as one more row of the state), the density gate (hands the accumulated clock over), the
+#: sub-cycling (hands over the clock instead of the step). Radiation with the gate is not implemented.
+SHARDED_OPTIONS = {
+    "radiation": dict(radiation=True),
+    "density_gate": dict(gate=300.0, step_target=0.0035),
+    "subcycling": dict(step_target=0.0035),
+    "radiation_subcycling_open": dict(radiation=True, step_target=0.0035, open_boundaries=True),
+}
+
+
+def _cgols_like_fuv_sources():
+    """A point source in the box whose luminosity rises during the run, its light absorbed along the line of sight
+    (a small table of optical depths), and the field of the disk's own star formation from the gas columns: the
+    default radiation of the CGOLS chemistry runs."""
+    return FUVSourceParams(
+        source_positions=jnp.asarray([[0.3, 0.4, 0.5]]), source_weights=jnp.ones((1,)), softening_length=0.2,
+        luminosity_times=jnp.asarray([0.0, 0.01]), luminosity_values=jnp.asarray([3.0, 30.0]), background=0.0024,
+        dust_opacity=1.0e-3, disk_sfr_coefficient=1.0e-3, disk_sfr_index=1.4,
+        los_tau_table=jnp.asarray(np.linspace(0.0, 1.5, 6)[:, None] * np.asarray([0.2, 1.0, 0.2])[None, :]),
+        los_r_spacing=0.2, los_z_min=-0.5, los_z_spacing=0.5,
+    )  # fmt: skip
+
+
+def _multidevice_problem(
+    scratch, kernel, fixed_steps, t_end, radiation=False, gate=0.0, step_target=0.0, open_boundaries=False
+):
+    """``chemistry_multidevice.py --solver fd`` of the fork on the KROME test network: a periodic (or open) 8^3 box,
+    an over-dense moving blob off the centre (the devices hold different gas), thermochemistry; optionally with
+    radiation per cell, sub-cycling and the density gate [cm^-3]."""
     from astronomix._modules._cooling._cooling import get_pressure_from_temperature
 
-    chemistry_config, chemistry_params, species = cases.krome_chemistry(scratch)
+    overrides = dict(chemistry_step_target=step_target, chemistry_subcycle_density_threshold_cgs=gate)
+    if radiation:
+        overrides.update(radiation_field_per_cell=True, radiation_attenuation=FUV_ATTENUATION_LINE_OF_SIGHT,
+                         radiation_disk_source=True)  # fmt: skip
+    chemistry_config, chemistry_params, species = cases.krome_chemistry(scratch, **overrides)
+    if radiation:
+        chemistry_params = chemistry_params._replace(fuv_source_params=_cgols_like_fuv_sources())
     if kernel:
         from astronomix.setup_helpers import attach_per_cell_kernel
 
         chemistry_config = attach_per_cell_kernel(chemistry_config, chemistry_params, cases.GAMMA,
-                                                  cache_key=("chemistry-port-multidevice",))  # fmt: skip
+                                                  cache_key=("chemistry-port-multidevice", radiation))  # fmt: skip
     cells = MULTIDEVICE_CELLS
     options = dict(fixed_timestep=True, num_timesteps=fixed_steps) if fixed_steps else {}
+    edge = BoundarySettings1D(OPEN_BOUNDARY, OPEN_BOUNDARY)
     config = cases.simulation_config(
-        num_cells=cells, box_size=1.0, boundary_settings=cases.periodic_boundaries(), chemistry_config=chemistry_config,
-        lsrk4=True, **options,
+        num_cells=cells, box_size=1.0, chemistry_config=chemistry_config, lsrk4=True,
+        boundary_settings=BoundarySettings(edge, edge, edge) if open_boundaries else cases.periodic_boundaries(),
+        **options,
     )  # fmt: skip
     params = SimulationParams(t_end=t_end, gamma=cases.GAMMA, chemistry_params=chemistry_params)
     registered_variables = get_registered_variables(config)
@@ -518,6 +641,28 @@ def _element_ratios(final, registered_variables, chemistry_config):
     return np.asarray(totals), np.asarray(charge)
 
 
+def _four_device_sharding():
+    """A 2 x 2 split along x and y."""
+    names = ("variable", "x", "y", "z")
+    mesh = jax.make_mesh((1, 2, 2, 1), names, axis_types=(AxisType.Auto,) * 4, devices=jax.devices()[:4])
+    return NamedSharding(mesh, PartitionSpec(*names))
+
+
+def _assert_same_run(four, one, state, params, registered_variables, species, tolerance):
+    """The final states on four devices and on one: the chemistry acted, and the species (above 1e-10 of the
+    hydrogen, in dex), the density and the pressure (relative, ten times as much) agree to ``tolerance``."""
+    assert np.isfinite(one).all() and np.isfinite(four).all()
+    start = registered_variables.chemistry_species_index
+    # the chemistry acted: H2 and the pressure changed
+    assert np.abs(one[start + species.index("H2")] / np.asarray(state)[start + species.index("H2")] - 1.0).max() > 1e-3
+    hydrogen = one[registered_variables.density_index] * params.chemistry_params.hydrogen_mass_fraction
+    significant = one[start:] > 1e-10 * hydrogen[None]
+    dex = np.abs(np.log10(np.maximum(four[start:], 1e-300)) - np.log10(np.maximum(one[start:], 1e-300)))
+    assert dex[significant].max() < tolerance, dex[significant].max()
+    for index in (registered_variables.density_index, registered_variables.pressure_index):
+        np.testing.assert_allclose(four[index], one[index], rtol=10 * tolerance)
+
+
 @pytest.mark.devices(4)
 @pytest.mark.parametrize("kernel", [False, True], ids=["kvaerno5", "kernel"])
 @pytest.mark.parametrize("fixed_steps,t_end", [(1, 0.004), (0, 0.012)], ids=["one_step", "short_run"])
@@ -525,24 +670,12 @@ def test_sharded_equals_one_device(scratch, kernel, fixed_steps, t_end):
     _needs("diffrax", *(("gradsolve", "warp") if kernel else ()))
     state, config, params, registered_variables, species = _multidevice_problem(scratch, kernel, fixed_steps, t_end)
     one = np.asarray(time_integration(jax.device_put(state, jax.devices()[0]), config, params, registered_variables))
-    names = ("variable", "x", "y", "z")
-    mesh = jax.make_mesh((1, 2, 2, 1), names, axis_types=(AxisType.Auto,) * 4, devices=jax.devices()[:4])
-    sharding = NamedSharding(mesh, PartitionSpec(*names))
+    sharding = _four_device_sharding()
     four = time_integration(jax.device_put(state, sharding), config, params, registered_variables, sharding=sharding)
     assert four.sharding.is_equivalent_to(sharding, 4)
     four = np.asarray(four)
-    assert np.isfinite(one).all() and np.isfinite(four).all()
-    start = registered_variables.chemistry_species_index
-    # the chemistry acted: H2 and the pressure changed
-    assert np.abs(one[start + species.index("H2")] / np.asarray(state)[start + species.index("H2")] - 1.0).max() > 1e-3
-    # one device against four: the species (above 1e-10 of the hydrogen), the density and the pressure
-    hydrogen = one[registered_variables.density_index] * params.chemistry_params.hydrogen_mass_fraction
-    significant = one[start:] > 1e-10 * hydrogen[None]
-    dex = np.abs(np.log10(np.maximum(four[start:], 1e-300)) - np.log10(np.maximum(one[start:], 1e-300)))
-    tolerance = 1e-12 if (kernel or fixed_steps) else 1e-7
-    assert dex[significant].max() < tolerance, dex[significant].max()
-    for index in (registered_variables.density_index, registered_variables.pressure_index):
-        np.testing.assert_allclose(four[index], one[index], rtol=10 * tolerance)
+    _assert_same_run(four, one, state, params, registered_variables, species,
+                     tolerance=1e-12 if (kernel or fixed_steps) else 1e-7)  # fmt: skip
     # the atoms of every element per unit mass and the charge: those of the start, in every cell
     chemistry_config = config.chemistry_config
     before, _ = _element_ratios(np.asarray(state), registered_variables, chemistry_config)
@@ -550,6 +683,74 @@ def test_sharded_equals_one_device(scratch, kernel, fixed_steps, t_end):
         after, charge = _element_ratios(final, registered_variables, chemistry_config)
         np.testing.assert_allclose(after, before, rtol=1e-10)
         assert np.abs(charge).max() < 1e-10 * after.max()
+
+
+@pytest.mark.devices(4)
+@pytest.mark.parametrize(
+    "option,kernel",
+    [
+        pytest.param(option, kernel, id=f"{option}-{'kernel' if kernel else 'kvaerno5'}")
+        for option in ("radiation", "density_gate", "subcycling")
+        for kernel in (False, True)
+    ]
+    # the ghost cells make 32^3 cells of the 8^3 box: with the kernel only
+    + [pytest.param("radiation_subcycling_open", True, id="radiation_subcycling_open-kernel", marks=pytest.mark.slow)],
+)
+def test_sharded_options_equal_one_device(scratch, option, kernel):
+    """Radiation per cell (the default of the CGOLS chemistry runs), the density gate and the sub-cycling, on a
+    periodic box and with ghost cells: three steps on four devices equal those on one device, and the compiled
+    program of the four devices holds no all-gather. (With the reaction outside its ``shard_map`` the results are the
+    same, but every device reacts the whole grid.)"""
+    _needs("diffrax", *(("gradsolve", "warp") if kernel else ()))
+    state, config, params, registered_variables, species = _multidevice_problem(
+        scratch, kernel, 3, 0.006, **SHARDED_OPTIONS[option]
+    )
+    one = np.asarray(time_integration(jax.device_put(state, jax.devices()[0]), config, params, registered_variables))
+
+    # the jitted integration of ``time_integration``, compiled once for its text and for the run
+    sharding = _four_device_sharding()
+    params_on_mesh = time_integration_module._place_params_on_mesh(params, sharding, config)
+    helper_data = get_helper_data(
+        config, sharding, padded=bool(config.num_ghost_cells), requirements=_helper_data_requirements(config)
+    )
+    integration = jax.jit(
+        time_integration_module._time_integration,
+        static_argnames=["config", "registered_variables", "snapshot_callable"],
+    )
+    sharded_state = jax.device_put(state, sharding)
+    with sharding.mesh, pallas_mesh_context(sharding.mesh, sharding.spec, config.backend_config.halo_exchange):
+        compiled = integration.lower(
+            sharded_state, config, params_on_mesh, registered_variables, helper_data, None
+        ).compile()
+    collectives = set(re.findall(r" (all-gather|all-reduce|collective-permute)(?:-start)?\(", compiled.as_text()))
+    assert "collective-permute" in collectives  # the halos: the text is that of the split program
+    assert "all-gather" not in collectives
+    four = compiled(sharded_state, params_on_mesh, helper_data)
+    assert four.sharding.is_equivalent_to(sharding, 4)
+    _assert_same_run(np.asarray(four), one, state, params, registered_variables, species, tolerance=1e-11)
+
+
+@pytest.mark.devices(4)
+def test_sharded_to_disk_equals_one_device(scratch, tmp_path):
+    """A TO_DISK run in two segments with radiation per cell and sub-cycling on four devices equals the one on one
+    device: the clock is flushed at every segment end, and the state keeps its sharding."""
+    _needs("diffrax", "gradsolve", "warp", "orbax.checkpoint")
+    state, config, params, registered_variables, species = _multidevice_problem(
+        scratch, True, 0, 0.012, radiation=True, step_target=0.004
+    )
+    config = config._replace(snapshot_storage_mode=TO_DISK, num_snapshots=2)
+    one = time_integration(
+        jax.device_put(state, jax.devices()[0]), config._replace(snapshot_storage_path=str(tmp_path / "one")), params,
+        registered_variables,
+    )  # fmt: skip
+    sharding = _four_device_sharding()
+    four = time_integration(
+        jax.device_put(state, sharding), config._replace(snapshot_storage_path=str(tmp_path / "four")), params,
+        registered_variables, sharding=sharding,
+    )  # fmt: skip
+    assert sorted(entry.name for entry in (tmp_path / "four").iterdir() if entry.name.isdigit()) == ["1", "2"]
+    assert four.sharding.is_equivalent_to(sharding, 4)
+    _assert_same_run(np.asarray(four), np.asarray(one), state, params, registered_variables, species, tolerance=1e-11)
 
 
 # -------------------------------------------------------------
@@ -592,3 +793,49 @@ def test_element_totals_with_the_wind(scratch):
     assert np.abs(charge).max() < 1e-10 * after.max()
     totals = (after * density[None]).sum(axis=(1, 2, 3))
     np.testing.assert_allclose(totals, before[:, 0, 0, 0] * density.sum(), rtol=1e-10)
+
+
+# -------------------------------------------------------------
+# ================== the CO cooling table =====================
+# -------------------------------------------------------------
+
+
+def _build_with_co_cooling(scratch, **options):
+    from astronomix.setup_helpers import build_chemistry_from_network_file
+
+    return build_chemistry_from_network_file(
+        cases.network_file(scratch), "krome", number_density_unit_cgs=1.0, temperature_unit_kelvin=1.0,
+        time_unit_seconds=cases.TIME_UNIT_SECONDS, krome_user_variables={"user_myfluxLW": 1.0},
+        krome_photo_bins=photo_spectrum("draine", 5.0, 13.6, 10), co_cooling=True, **options,
+    )  # fmt: skip
+
+
+def test_co_cooling_table_errors(scratch, tmp_path, monkeypatch):
+    """``co_cooling=True`` needs KROME's table: named neither by the argument nor by the environment variable it
+    raises an error that says so, and a path that does not exist is a FileNotFoundError; the argument and the
+    variable load the same table, the argument first."""
+    from astronomix.setup_helpers.chemistry_setup import CO_COOLING_TABLE_ENVIRONMENT_VARIABLE
+
+    assert CO_COOLING_TABLE_ENVIRONMENT_VARIABLE == "ASTRONOMIX_CO_COOLING_TABLE"
+    monkeypatch.delenv("ASTRONOMIX_CO_COOLING_TABLE", raising=False)
+    with pytest.raises(ValueError, match="co_cooling_table_path.*ASTRONOMIX_CO_COOLING_TABLE"):
+        _build_with_co_cooling(scratch)
+    missing = str(tmp_path / "nowhere" / "coolCO.dat")
+    with pytest.raises(FileNotFoundError, match="nowhere"):
+        _build_with_co_cooling(scratch, co_cooling_table_path=missing)
+    monkeypatch.setenv("ASTRONOMIX_CO_COOLING_TABLE", missing)
+    with pytest.raises(FileNotFoundError, match="nowhere"):
+        _build_with_co_cooling(scratch)
+
+    # a table of 2 x 2 x 2 points in the layout of coolCO.dat: indices, log10 of T, n and N_CO, log10 of the rate
+    table = tmp_path / "coolCO.dat"
+    points = [(i, j, k) for i in (1, 2) for j in (1, 2) for k in (1, 2)]
+    rows = [f"{i} {j} {k} {i} {2 * j} {10 + k} {-20 - i - 2 * j - 4 * k}" for i, j, k in points]
+    table.write_text("# test table\n" + "\n".join(rows) + "\n")
+    chemistry_config, by_argument, _ = _build_with_co_cooling(scratch, co_cooling_table_path=str(table))
+    monkeypatch.setenv("ASTRONOMIX_CO_COOLING_TABLE", str(table))
+    _, by_variable, _ = _build_with_co_cooling(scratch)
+    assert chemistry_config.co_cooling
+    np.testing.assert_array_equal(by_argument.co_cooling_bounds, [1.0, 2.0, 2.0, 4.0, 11.0, 12.0])
+    assert by_argument.co_cooling_table.shape == (2, 2, 2) and float(by_argument.co_cooling_table[1, 0, 1]) == -32.0
+    np.testing.assert_array_equal(by_argument.co_cooling_table, by_variable.co_cooling_table)

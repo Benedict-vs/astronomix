@@ -41,6 +41,8 @@ import pytest
 #: 64-bit floats for this module (the fork set jax_enable_x64 globally at import).
 pytestmark = pytest.mark.x64
 
+from _requirements import needs
+
 from astronomix._modules._chemistry._krome_network import (
     ELECTRON_VOLT_TO_ERG,
     KELVIN_TO_ELECTRON_VOLT,
@@ -279,7 +281,7 @@ def test_single_precision_constants(network_file):
 
 def test_update_chemistry_matches_scipy(network_file):
     scipy_integrate = pytest.importorskip("scipy.integrate")
-    pytest.importorskip("diffrax")  # port: update_chemistry reacts with Kvaerno5
+    needs("diffrax")  # port: update_chemistry reacts with Kvaerno5
     from astronomix import (
         SimulationConfig,
         SimulationParams,
@@ -560,7 +562,7 @@ def test_metal_table_without_lookup(network_file, data_folder, temperature):
 def test_update_chemistry_with_heating_and_cooling(network_file, data_folder):
     """The temperature equation of a KROME network through the module, against SciPy on the same right-hand side."""
     scipy_integrate = pytest.importorskip("scipy.integrate")
-    pytest.importorskip("diffrax")  # port: update_chemistry reacts with Kvaerno5
+    needs("diffrax")  # port: update_chemistry reacts with Kvaerno5
     from astronomix import (
         SimulationConfig,
         SimulationParams,

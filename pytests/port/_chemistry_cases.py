@@ -40,6 +40,7 @@ from astronomix.data_classes.simulation_helper_data import HelperData
 from astronomix.option_classes.simulation_config import (
     FINITE_DIFFERENCE,
     NATIVE_JAX,
+    OPEN_BOUNDARY,
     PERIODIC_BOUNDARY,
     BackendConfig,
     BoundarySettings,
@@ -526,6 +527,73 @@ def evolve_one_step(name):
         state, jnp.asarray(TRANSPORT_DT), GAMMA, config, params, helper_data, registered_variables,
         TRANSPORT_START_TIME,
     )  # fmt: skip
+
+
+# -------------------------------------------------------------
+# ================ ↓ open boundaries (golden d) ↓ ==============
+# -------------------------------------------------------------
+
+#: The runs with ghost cells: open boundaries on every axis, the flow along x into the box on the left and out of it
+#: on the right (``inflow``), or out of the box on every side (``outflow``).
+BOUNDARY_CASES = ("inflow", "outflow")
+BOUNDARY_CELLS = 12
+BOUNDARY_STEPS = 3
+#: The ghost layers of the fork in 3D (the port sets the larger number the species transport reads).
+MAIN_GHOST_LAYERS = 4
+
+
+def boundary_problem(name):
+    """``(state, config, params, registered_variables)`` of a run with open boundaries (not finalized: the caller
+    calls ``finalize_config``): hydrogen and helium without reactions, whose composition and ionisation differ from
+    cell to cell, also in the cells next to the boundaries, in ``BOUNDARY_STEPS`` fixed LSRK4 steps."""
+    from astronomix import construct_primitive_state
+
+    chemistry_config, chemistry_params = toy_chemistry(HYDROGEN_HELIUM, Frozen(), chemistry_step_target=1.0e30)
+    cells = BOUNDARY_CELLS
+    edge = BoundarySettings1D(OPEN_BOUNDARY, OPEN_BOUNDARY)
+    config = simulation_config(
+        num_cells=cells, box_size=1.0, boundary_settings=BoundarySettings(edge, edge, edge),
+        chemistry_config=chemistry_config, lsrk4=True, fixed_timestep=True, num_timesteps=BOUNDARY_STEPS,
+    )  # fmt: skip
+    registered_variables = get_registered_variables(config)
+    axis = (np.arange(cells) + 0.5) / cells
+    x, y, z = np.meshgrid(axis, axis, axis, indexing="ij")
+    density = 1.0 + 0.5 * np.sin(5.0 * x + 3.0 * y) * np.cos(4.0 * z)
+    velocities = [np.full(x.shape, 0.8), 0.8 * (y - 0.5), 0.8 * (z - 0.5)]
+    if name == "outflow":
+        velocities[0] = 0.8 * (x - 0.5)
+    state = construct_primitive_state(
+        config=config, registered_variables=registered_variables, density=jnp.asarray(density),
+        velocity_x=jnp.asarray(velocities[0]), velocity_y=jnp.asarray(velocities[1]),
+        velocity_z=jnp.asarray(velocities[2]), gas_pressure=jnp.ones(density.shape),
+    )  # fmt: skip
+    # neutral gas on the left, ionised gas on the right, a cell-to-cell variation on top
+    rng = np.random.default_rng(5)
+    ionised = 0.8 * x + 0.2 * rng.uniform(0.0, 1.0, x.shape)
+    doubly = ionised * rng.uniform(0.2, 0.8, x.shape)
+    hydrogen = 0.7 + 0.1 * np.sin(6.0 * x)
+    per_mass = np.stack([
+        hydrogen * (1.0 - ionised), hydrogen * ionised,
+        0.1 * (1.0 - ionised), 0.1 * (ionised - doubly), 0.1 * doubly,
+        hydrogen * ionised + 0.1 * (ionised - doubly) + 0.2 * doubly,
+    ])  # fmt: skip
+    state = state.at[registered_variables.chemistry_species_index :].set(jnp.asarray(per_mass * density[None]))
+    # a sound speed of 1.6 and a flow of at most 0.9: well inside the stability limit
+    params = SimulationParams(t_end=BOUNDARY_STEPS * 0.15 / cells, gamma=GAMMA, chemistry_params=chemistry_params)
+    return state, config, params, registered_variables
+
+
+def boundary_run(name, ghost_layers=None):
+    """The final state of a run with open boundaries; ``ghost_layers`` replaces the number ``finalize_config`` set."""
+    from astronomix import finalize_config, time_integration
+
+    state, config, params, registered_variables = boundary_problem(name)
+    config = finalize_config(config, state.shape)
+    if ghost_layers is not None:
+        config = config._replace(num_ghost_cells=ghost_layers)
+    elif not IS_PORT:
+        assert config.num_ghost_cells == MAIN_GHOST_LAYERS
+    return time_integration(state, config, params, registered_variables)
 
 
 # -------------------------------------------------------------

@@ -21,6 +21,8 @@ The scratch directory takes the network file and the emulator of the cases. In 6
   one step of the species transport, each from a fixed input; ``evolve/<case>``: one whole LSRK4 step of
   ``_evolve_state_fd``;
 * (c) ``registry/<case>``: the registry fields of ``REGISTRY_FIELDS`` for the layouts of ``REGISTRY_CASES``;
+* (d) ``boundary/<case>``: the final state of a short run with open boundaries (ghost cells), with inflow and with
+  outflow on every side, on the fork's four ghost layers;
 * ``clock/...``: a short run with chemistry sub-cycling, its final state and the time steps of its reactions.
 
 Recorded with the commit and the path of the library (``meta/...``). Output: ``golden/chemistry_main.npz``.
@@ -95,6 +97,10 @@ def main(scratch):
     for name in cases.REGISTRY_CASES:
         results[f"registry/{name}"] = cases.registry_layout(name)
     results["registry/fields"] = np.asarray(cases.REGISTRY_FIELDS)
+
+    for name in cases.BOUNDARY_CASES:
+        print(f"boundary {name}")
+        results[f"boundary/{name}"] = np.asarray(cases.boundary_run(name))
 
     print("clock")
     final, calls = cases.clock_run()

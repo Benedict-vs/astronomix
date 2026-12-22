@@ -19,7 +19,9 @@ import pytest
 #: 64-bit floats for this module (the fork set jax_enable_x64 globally at import).
 pytestmark = pytest.mark.x64
 
-pytest.importorskip("diffrax")
+from _requirements import needs
+
+needs("diffrax")
 
 import test_radiation_field as radiation
 from test_radiation_field import _row_of_cells, network_file  # noqa: F401  (fixture)
@@ -45,8 +47,7 @@ def _chemistry(path, kernel, max_steps, per_cell=False, count=False):
 
 def _skip_without_kernel(kernel):
     if kernel:
-        pytest.importorskip("gradsolve")
-        pytest.importorskip("warp")
+        needs("gradsolve", "warp")
 
 
 @pytest.mark.parametrize("kernel", [False, True], ids=["kvaerno5", "kernel"])

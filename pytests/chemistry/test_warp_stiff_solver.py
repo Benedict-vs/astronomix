@@ -36,9 +36,11 @@ import pytest
 #: 64-bit floats for this module (the fork set jax_enable_x64 globally at import).
 pytestmark = pytest.mark.x64
 
-pytest.importorskip("gradsolve")
-pytest.importorskip("warp")
-dx = pytest.importorskip("diffrax")
+from _requirements import needs
+
+needs("gradsolve", "warp", "diffrax")
+
+import diffrax as dx
 
 import jax
 

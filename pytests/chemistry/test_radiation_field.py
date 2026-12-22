@@ -24,7 +24,9 @@ import pytest
 #: 64-bit floats for this module (the fork set jax_enable_x64 globally at import).
 pytestmark = pytest.mark.x64
 
-pytest.importorskip("diffrax")
+from _requirements import needs
+
+needs("diffrax")
 
 from astronomix._modules._chemistry import _krome_photo as photo
 from astronomix._modules._chemistry._krome_network import build_krome_network
@@ -191,8 +193,7 @@ def test_every_cell_reacts_in_its_own_field(network_file, kernel):
     from astronomix._modules._chemistry._chemistry import update_chemistry
 
     if kernel:
-        pytest.importorskip("gradsolve")
-        pytest.importorskip("warp")
+        needs("gradsolve", "warp")
     chemistry_config, chemistry_params, species = _chemistry(network_file, 1.0, per_cell=True, kernel=kernel)
     state, registered_variables, params = _row_of_cells(chemistry_config, chemistry_params, species, len(FIELDS))
     reacted = np.asarray(update_chemistry(state, registered_variables, chemistry_config, params, 1.0, radiation_scale=jnp.asarray(FIELDS)))
@@ -217,8 +218,7 @@ def test_every_cell_reacts_in_its_own_field(network_file, kernel):
 
 def test_a_kernel_is_built_with_or_without_the_field_of_the_cell(network_file):
     """A kernel built for a field per cell cannot be called without one, and the other way round."""
-    pytest.importorskip("gradsolve")
-    pytest.importorskip("warp")
+    needs("gradsolve", "warp")
     from astronomix._modules._chemistry._chemistry import update_chemistry
 
     with_field, params_with, species = _chemistry(network_file, 1.0, per_cell=True, kernel=True)

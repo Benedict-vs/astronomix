@@ -32,7 +32,9 @@ of main) onto the port's API; the module runs in 64-bit floats (``pytest.mark.x6
 import numpy as np
 import pytest
 
-pytest.importorskip("diffrax")
+from _requirements import needs
+
+needs("diffrax")
 
 import jax
 import equinox as eqx

@@ -21,6 +21,17 @@ traceability, typed containers, test setups, the docs site) stay valid.
    > with `JAX_PLATFORMS=cpu python -m pytest -p no:cacheprovider -q` (or one file / `-k` expression). A few
    > scripts are still standalone (no `test_` prefix: `pytests/_dist_sanity.py`, `pytests/_dist_callback_probe.py`,
    > `pytests/parallel/_*.py` helpers driven by their `run_*.sh`, and everything in `pytests/self_gravity/cgols/`).
+   >
+   > The chemistry tests need diffrax, gradsolve and warp-lang, which the default environment does not have: there most
+   > of them skip, and a green suite does not cover the reactions. After a change to `_modules/_chemistry/`, the
+   > species transport or the per-step updates, run them with the chemistry environment:
+   >
+   > ```bash
+   > JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= WARP_CACHE_PATH=<scratch>/warp_cache \
+   >     PYTHONPATH=$PWD:/export/scratch/bschuber/port_tools/pytest_site \
+   >     /export/scratch/bschuber/envs/chemenv/bin/python -m pytest -p no:cacheprovider -q -m "" \
+   >     pytests/chemistry pytests/port/test_chemistry_port.py
+   > ```
 
 2. "Everything test-related lives under `pytests/`, organized by physics (`hydrodynamics/`, `mhd/`, `self_gravity/`,
    `viscosity/`, `differentiability/`)". Incomplete: the port adds `cooling/`, `emission/`, `parallel/`,

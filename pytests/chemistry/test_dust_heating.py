@@ -18,7 +18,9 @@ import pytest
 #: 64-bit floats for this module (the fork set jax_enable_x64 globally at import).
 pytestmark = pytest.mark.x64
 
-pytest.importorskip("diffrax")
+from _requirements import needs
+
+needs("diffrax")
 
 import test_radiation_field as radiation
 from test_radiation_field import network_file  # noqa: F401  (fixture)
@@ -84,8 +86,7 @@ def _chemistry(path, neutral_only, kernel):
 def test_the_kernel_has_the_option_too(network_file):  # noqa: F811
     """Gas of 30 nuclei per cm^3 at 300 K, 0.1 % ionised, in 100 Draine fields: the kernel and Kvaerno5 agree with the
     option, and the option changes the result (a little: the gas is nearly neutral)."""
-    pytest.importorskip("gradsolve")
-    pytest.importorskip("warp")
+    needs("gradsolve", "warp")
     reacted = {}
     for neutral_only in (False, True):
         for kernel in (False, True):

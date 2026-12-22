@@ -289,6 +289,18 @@ Hard rule: a port run never uses an existing run tag. Tags are `_port<name>` (fr
   chemistry cases on one free GPU (`CHEM_PYTHON` as in `run_chemistry_local.sh`; the `chem_sharded4*` cases need four):
   `CUDA_VISIBLE_DEVICES=<gpu> SMOKE_DEVICE=gpu DIM=64 SMOKE_ONLY="chem chem_restart chem_restart2 chem_step
   chem_step_restart chem_refused" pytests/self_gravity/cgols/port_smoke.sh <fresh directory>`.
+- L0, CPU and one GPU: all module acceptance tests above, upstream suite, gpu-marked tests.
+  The chemistry tests are part of the gate only when they run with the chemistry environment (diffrax, gradsolve,
+  warp-lang): the default python skips most of them (the skip reason names the missing packages), so a green suite
+  there says nothing about the reactions. From the repository root, slow tests included:
+
+      JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= WARP_CACHE_PATH=<scratch>/warp_cache \
+          PYTHONPATH=$PWD:/export/scratch/bschuber/port_tools/pytest_site nice -n 10 taskset -c <32 free cores> \
+          /export/scratch/bschuber/envs/chemenv/bin/python -m pytest -p no:cacheprovider -q -m "" \
+          --basetemp=<scratch>/<fresh name> pytests/chemistry pytests/port/test_chemistry_port.py
+
+  No test may be skipped for a missing package; the only skips left are those of a full KROME network and of the
+  carbox network, which need data files (see the skip reasons).
 - L1, wiring test: E1 (same short run on main and on the port, N fixed steps with the wind on). For the FD path
   Leonard changed almost nothing, so agreement at rounding level is expected; every larger difference is traced to a
   named upstream change and listed. This is the test that finds mistakes of the port.
