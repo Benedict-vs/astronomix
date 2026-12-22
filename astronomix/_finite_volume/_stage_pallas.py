@@ -171,9 +171,41 @@ def _fv_stage_pallas_supported(state, config: SimulationConfig) -> bool:
     for extent, block in zip(_interior_spatial_shape(state, config), block_shape[:ndim], strict=True):
         if extent % block != 0:
             return False
+    if not _shards_hold_the_stencil(state, config):  # fork: F12
+        return False
     if ghost_cells_on_mesh:  # fork: F15
         return _ghost_cell_shards_supported(state, config)
     return _shards_tiled_by_block(state, config)
+
+
+# fork: F12
+def _shards_hold_the_stencil(state, config: SimulationConfig) -> bool:
+    """
+    Whether every shard of the active device mesh is at least as thick as the
+    stencil reach of the reconstruction along every split axis (always without
+    a mesh). The halo exchange takes the halo from the next shard only, so a
+    thinner shard cannot serve its neighbour. Otherwise the stages run
+    natively, with a warning.
+
+    Args:
+        state: The (padded) primitive state.
+        config: The simulation configuration.
+
+    Returns:
+        True if the halo of the stages comes from the next shard.
+    """
+    stencil_reach = STENCIL_REACH[config.solver_config.reconstruction]
+    for axis, num_devices in _mesh_split_axes(state):
+        shard_extent = int(state.shape[axis + 1]) // num_devices
+        if shard_extent < stencil_reach:
+            warnings.warn(
+                f"Finite-volume Pallas stage: the shards of {shard_extent} cells along spatial axis {axis} "
+                f"({num_devices} devices) are thinner than the stencil reach {stencil_reach} of the reconstruction; "
+                "the stages run on the native backend.",
+                stacklevel=2,
+            )
+            return False
+    return True
 
 
 # fork: F15

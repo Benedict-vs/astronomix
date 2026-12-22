@@ -12,6 +12,9 @@ device mesh: four CPU devices, Pallas interpret mode, float64, the problem and t
   PPM kernel on the shards with their layout (not the native stages) and exchanges a halo of three cells; the final
   state equals the one-device run to rounding. The same on the periodic-roll layout (a periodic box of 16 x 16 x 8
   cells).
+* ``test_shards_thinner_than_the_stencil_run_natively``: shards of two cells cannot serve the halo of three cells, so
+  the stages run natively, with a warning, on both layouts; the result equals one device, and PLM (a halo of two)
+  keeps the kernel. The ghost-cell case needs eight devices (see ``test_vl2_sharded_ghost_cells.py``).
 
     JAX_PLATFORMS=cpu python -m pytest -m "" pytests/port/test_vl2_ppm_sharded.py
 """
@@ -19,6 +22,8 @@ device mesh: four CPU devices, Pallas interpret mode, float64, the problem and t
 # general
 import os
 import sys
+
+import warnings
 
 # testing
 import pytest
@@ -32,6 +37,7 @@ import numpy as np
 # astronomix constants
 from astronomix import (
     PERIODIC_BOUNDARY,
+    PIECEWISE_LINEAR,
     PIECEWISE_PARABOLIC,
     VL2,
 )
@@ -180,3 +186,42 @@ def test_sharded_run_equals_one_device(run, split, without_shardy, kernel_builds
     print(f"PPM {run} {split}: largest relative difference four devices vs one {difference:.3e}")
     assert difference < ROUNDING
     assert halos[PIECEWISE_PARABOLIC] == {(3, 3, 3)}, f"the PPM kernel exchanged halos {halos[PIECEWISE_PARABOLIC]}"
+
+
+@pytest.mark.parametrize(
+    "num_cells, boundary, num_ghost_cells, split",
+    [
+        pytest.param((8, 16, 8), _PERIODIC, None, (1, 4, 1, 1), id="periodic"),
+        pytest.param((8, 8, 8), _DIODE, 4, (1, 8, 1, 1), id="diode", marks=pytest.mark.devices(8)),
+    ],
+)
+def test_shards_thinner_than_the_stencil_run_natively(
+    num_cells, boundary, num_ghost_cells, split, without_shardy, kernel_builds  # noqa: F811
+):
+    """Shards of two cells along x: with PPM (a halo of three cells) the stages run natively, with a warning, and the
+    result equals one device; with PLM (a halo of two) the kernel runs, without the warning."""
+    _, _, stages = kernel_builds
+
+    def problem(reconstruction):
+        return _problem(
+            num_cells, boundary, True, num_ghost_cells=num_ghost_cells, reconstruction=reconstruction
+        )
+
+    expected = _run(problem(PIECEWISE_PARABOLIC))
+    assert PIECEWISE_PARABOLIC in stages
+    stages.clear()
+    with pytest.warns(UserWarning, match="shards of 2 cells along spatial axis 0 .* thinner than the stencil reach 3"):
+        result = _run(problem(PIECEWISE_PARABOLIC), _sharding(split))
+    assert not stages
+    difference = _relative_difference(result, expected)
+    print(f"PPM on two-cell shards: largest relative difference to one device {difference:.3e}")
+    assert difference < ROUNDING
+
+    expected = _run(problem(PIECEWISE_LINEAR))
+    stages.clear()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = _run(problem(PIECEWISE_LINEAR), _sharding(split))
+    assert not [warning for warning in caught if "Finite-volume Pallas stage" in str(warning.message)]
+    assert PIECEWISE_LINEAR in stages
+    assert _relative_difference(result, expected) < ROUNDING
