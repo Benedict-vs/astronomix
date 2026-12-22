@@ -113,6 +113,8 @@ unpadded ones.
   box area). Main's rule is put back by `port/e2e/revert_fuv_column.py` only, a function that the tests and the
   old-vs-new harness (U4) call in their own process; no option and no driver switch leads to it. With it the cooling
   gives main's golden pressures and whole runs of B and of C with cooling main's states, bit for bit.
+  The columns are added with `fixed_order_sum`, not `jnp.sum`: with a reduction the column differed from process to
+  process on a GPU, and with it the cooling (D14).
 
 ### D5. CGOLS wind and clusters
 - Files: `_modules/_cgols_wind/` = ours (drop the stale notes string at the end of `_cgols_wind.py`).
@@ -186,7 +188,8 @@ upstream's code, and the four golden default runs are bit-identical to upstream 
   The larger error of main on ghost cells is the radiation field per cell: its gas columns along z (disk field, slab
   attenuation) summed the ghost cells too, so the field the reaction was given was up to 11.4 % (D=32) and 5.6 % (D=64)
   too high (the disk term alone 15.6 % and 7.7 %, at D=256 1.9 %), in all columns beyond R of about 4.5 to 5 kpc, a
-  quarter of the box area. The columns hold the cells of the box only, by the same function as for model B (D4).
+  quarter of the box area. The columns hold the cells of the box only, by the same function as for model B (D4),
+  added in a fixed order (D14).
 - FV: not our job (Benedict 12-13). `chemistry` with `FINITE_VOLUME` raises in `finalize_config`. Whether and how
   chemistry is attached to upstream's new FV schemes is decided after Lorenzo answers (possible route M3b: the same
   species block and transport in `_finite_volume/_evolve_state.py`). The species reconstruction inside the old FV
@@ -284,6 +287,59 @@ parse it).
   derivatives that are not finite, with PLM and on upstream as well (`_finite_volume/_discarded_faces.py`).
 - Not inherited, but decided with the above: `finalize_config` rejects PPM for a barotropic gas (new combination of the
   port, not on main, NaN states on strong problems, no run needs it).
+
+### D14. The same result in every process on a GPU
+**Finding** (12-22, one H200): with the box-only column written as slice, then `jnp.sum`, a restarted model-B run was not
+bit-identical to the uninterrupted one in 2 of 3 repeats of the driver smoke (3.7e-9 to 0.13 at 6 Myr; the smaller
+differences grow with the flow). Cause: XLA times two code generators for every fusion that holds a reduction and keeps
+the faster one, anew in every process, and the two add in a different order (known from HoreKa job 134433).
+`port/gpu_diag/gas_column_determinism.py`, 10 fresh processes with XLA's default options:
+
+| quantity | written with | results (processes) | largest difference |
+|---|---|---|---|
+| gas column, float32 | slice + `jnp.sum` | 2 (9 + 1) | 2.0e-7 |
+| pressure after one cooling update | the same | 2 (6 + 4) | 3.2e-8 |
+| a short driver run | the same | 2 (7 + 3) | 2.0e-10 |
+| gas column | main's sum over the whole axis | 2 (9 + 1) | 2.0e-7 |
+| cooling, short driver run | the same | 1 (10) | 0 |
+| gas column | mask, whole minus ghosts, matrix product | 2 | 2.0e-7 |
+| all of these | halves added elementwise, a loop over z, `jnp.cumsum` | 1 (10) | 0 |
+| optical-depth table of the driver | `jnp.mean` | 2 (9 + 1) | not recorded |
+| everything | any form, `--xla_gpu_autotune_level=0` | 1 (3) | 0 |
+
+Main's column is no exception: its cooling only came out the same in this sample.
+
+**Fix.** `_cooling.fixed_order_sum` adds the two halves of the axis elementwise until one element is left; the program
+holds no reduction, so nothing is chosen. It serves the gas column (disk term, slab factor, chemistry) and the two sums
+of `build_fuv_los_tau_table`, which a restarted leg builds again. Chosen over the loop (one small kernel per z layer) and
+`jnp.cumsum` (writes the whole field) for its cost, a temporary of half a scalar field. On a mesh split along z (no run
+does that) it gathers nothing. On the CPU the column moves by 2e-7, the golden pressures by up to 4.0e-7 (float32) and
+5e-16 (float64), exp(-tau) by 1.1e-7. Checked by `test_fuv_gas_column.py` (no reduction in the compiled cooling; on a GPU
+two fresh processes).
+
+**The setting.** `_xla_reproducible.sh` sets `--xla_gpu_autotune_level=0` unless the caller sets a level; `_site_env.sh`
+(every cluster runner, as before) and the local runners `run_series_local.sh`, `run_bseries_local.sh`,
+`run_chemistry_local.sh` and `port_smoke.sh` on a GPU source it. Cost: at most 1 % per step (512^3, 4 x H100, HoreKa job
+134545). It is not XLA's optimisation level, whose level 0 faults on a GPU (`port/gpu_diag/xla_level0_fault.py`).
+
+**The other sums that feed back** (from the traced programs of A, B, B with MHD, C with both kernels, the smooth
+limit, C with cooling, FV and the chemistry). With XLA's default options each of them can differ between processes;
+all are covered by the setting. None of them is rewritten.
+
+| where | what | measured with default options | proposal |
+|---|---|---|---|
+| `_cgols_wind.py:134`, `:890` | volume of the central sphere (source, onset limit): A, B, FV, chemistry | the same: model A in 6 of 6 launches (H100, job 134545), model B with main's column in 6 of 6 (H200 smoke) | leave: a sum over the whole grid, split over the devices |
+| `_cgols_wind.py:383` | volume per cluster, full-grid kernel | differs: 5 states in 8 launches (H100, job 134433) | leave: production runs use the local box |
+| `_cgols_wind.py:518` | volume per cluster, local box | the same in 6 of 6 launches (job 134545) | `fixed_order_sum` over the small cubes would be cheap |
+| `_cgols_wind.py:320` | sum of the rates of the clusters | as `:518` with it | `fixed_order_sum` would be cheap |
+| `_cgols_wind.py:412`; `:212`, `:216`, `:227` | union overlap; smooth limit | not measured | leave: no production run |
+| `_species_transport.py:165`, `:169`, `:208`, `:223`, `:238` | atoms and charge per cell, over 16 species (float64) | three restarts bit-identical in one smoke (H200) | leave: halves would cost 8 fields of memory |
+| `_chemistry.py:613`, `:637` | particles per cell, over the species | the same smoke | leave, as above. The reaction itself is a Warp kernel, not compiled by XLA |
+| `cgols.py` `_build_ic_fields` (`integral`), `_gaussian_smooth_3d` (kernel sum, convolution) | initial state | differs: 4.4e-7 at t = 0 in 1 of 6 launches of model A (H200, D=64), the same in 10 of 10 others | leave: a restart does not build it |
+
+Not fed back: the total mass of the [diag] line (`_diagnostics_monitor.py:159`), which differs between launches, and the
+sums of frames and emission maps. Maxima and minima (time step, limits) do not depend on the order. Upstream's code adds
+no sum to the step of these models.
 
 ## 3. Not ported
 

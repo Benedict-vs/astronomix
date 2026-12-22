@@ -23,7 +23,7 @@ replaces the column function of the library in this process. No configuration an
   where a column enters, and only there.
 * ``test_on_four_devices``: equal to one device, and the compiled cooling communicates as with main's column.
 * ``test_fixed_order_sum``, ``test_no_reduction_in_the_program``: the columns are summed in an order that the program
-  fixes, without a reduction, for which XLA picks one of two orders per process on a GPU (PORT_SPEC D4); also on a mesh
+  fixes, without a reduction, for which XLA picks one of two orders per process on a GPU (PORT_SPEC D14); also on a mesh
   split along z, where nothing is gathered.
 * ``test_two_processes_agree`` (GPU): two fresh processes give the same bytes, with XLA's default options.
 * ``test_driver_against_mains_column``: on the initial state of ``cgols.py`` main's field is never lower, the excess is

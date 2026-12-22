@@ -1158,7 +1158,8 @@ def fixed_order_sum(values: FIELD_TYPE) -> FIELD_TYPE:
     faster one, anew in every process; the two add in a different order, so the same sum comes out in two variants
     that differ by rounding (2e-7 of the gas column in float32, measured on an H200 by
     ``port/gpu_diag/gas_column_determinism.py``). A sum that feeds back into the gas then makes a restarted run differ
-    from the uninterrupted one. This form holds no reduction, so there is nothing to choose.
+    from the uninterrupted one. This form holds no reduction, so there is nothing to choose (``port/PORT_SPEC.md``,
+    D14).
     """
     while values.shape[-1] > 1:
         half = values.shape[-1] // 2

@@ -19,7 +19,7 @@
 # (port/gpu_diag/gas_column_determinism.py, 2026-12-22): the gas column of model B, the cooling with it and the
 # table of the FUV optical depth gave two results in 10 launches without it and one in 3 launches with it.
 # The sums of the FUV field are written without a reduction since (fixed_order_sum), so model B does not depend
-# on the option; what still does is listed in port/PORT_SPEC.md D4.
+# on the option; what still does is listed in port/PORT_SPEC.md D14.
 #
 # A caller that sets the level itself keeps it (XLA's default is --xla_gpu_autotune_level=4).
 case " ${XLA_FLAGS:-} " in

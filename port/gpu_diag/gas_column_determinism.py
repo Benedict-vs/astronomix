@@ -3,16 +3,16 @@ Does the FUV gas column come out the same in every process on a GPU, and which w
 
 Why: with the box-only column written as slice off the ghost cells, then ``jnp.sum``, a model-B restart was no longer
 bit-identical to the uninterrupted run in 2 of 3 repeats of the driver smoke on one H200. The cause, known from
-``run_horeka_launch_determinism.sh`` (job 134433) and measured here: XLA times two code generators for every fusion that
-holds a reduction and keeps the faster one, anew in every process; the two add in a different order.
+``run_horeka_launch_determinism.sh`` (job 134433) and measured here: XLA times two code generators for every fusion
+that holds a reduction and keeps the faster one, anew in every process; the two add in a different order.
 
-Result (one H200, 2026-12-22, commit 8ee1dafb, 10 processes with default options): every form with a reduction gave two
-results, up to 2.0e-7 apart in the column and 3.2e-8 in the pressure after one cooling update (slice_sum: column 9 + 1
-processes, cooling 6 + 4, a short driver run 7 + 3), main's whole_sum as well (column 9 + 1; its cooling and its
+Result (one H200, 2026-12-22, commit 98ea70f1, 10 processes with default options): every form with a reduction gave
+two results, up to 2.0e-7 apart in the column and 3.2e-8 in the pressure after one cooling update (slice_sum: column 9
++ 1 processes, cooling 6 + 4, a short driver run 7 + 3), main's whole_sum as well (column 9 + 1; its cooling and its
 driver run were the same in this sample); the programs hold one of two generators accordingly. ``pairwise``, ``scan``
-and ``cumsum`` gave one result everywhere. The driver's table of the optical depth, built with ``jnp.mean``, came out in
-two variants (9 + 1). With ``--xla_gpu_autotune_level=0`` (3 processes) everything was the same. The library therefore
-sums with ``_cooling.fixed_order_sum`` (``pairwise``) since; ``library`` is the present state.
+and ``cumsum`` gave one result everywhere. The driver's table of the optical depth, built with ``jnp.mean``, came out
+in two variants (9 + 1). With ``--xla_gpu_autotune_level=0`` (3 processes) everything was the same. The library
+therefore sums with ``_cooling.fixed_order_sum`` (``pairwise``) since; ``library`` is the present state.
 
 It starts fresh processes one after the other (``--processes`` with the caller's XLA_FLAGS, then ``--controls`` with
 ``--xla_gpu_autotune_level=0`` added), all on the same input, and compares the bytes of their results. For every way of
@@ -67,7 +67,7 @@ _CGOLS = os.path.join(_ROOT, "pytests", "self_gravity", "cgols")
 #: The candidates and what they are (the functions: ``_candidates``).
 CANDIDATES = {
     "library": "the library now: the ghost cells sliced off, then fixed_order_sum",
-    "slice_sum": "(a) the ghost cells sliced off, then jnp.sum (the library until 8ee1dafb)",
+    "slice_sum": "(a) the ghost cells sliced off, then jnp.sum (the library until 98ea70f1)",
     "whole_sum": "(b) our main: jnp.sum of the whole axis, ghost cells included (revert_fuv_column.py)",
     "mask_sum": "(c) jnp.sum of the whole axis of density * mask",
     "minus_ghosts": "(d) sum of the whole axis minus the sums of the two ghost layers",

@@ -43,9 +43,9 @@ directory, so its `data/`, `cgols_logs/`, `figures/`, checkpoints and frames lan
 
 ## Variants (`E1_VARIANTS`, default `pp1 pp0 pp1m own pp1r`)
 
-U1-U3 are upstream's changes, U4 (the FUV gas column counts the cells of the box only) is ours; it acts in the models
-with FUV heating, B and Ccool. Every variant but `pp1` and `u4` has U4 reverted in the port process
-(`--fuv-column main`), so that it shows what it is named for.
+U1-U3 are upstream's changes, U4 (the FUV gas column counts the cells of the box only, and its sums are added in a
+fixed order) is ours; it acts in the models with FUV heating, B and Ccool. Every variant but `pp1` and `u4` has U4
+reverted in the port process (`--fuv-column main`), so that it shows what it is named for.
 
 | variant | the port's side | what a correct port gives |
 |---|---|---|

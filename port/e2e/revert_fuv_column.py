@@ -5,14 +5,14 @@ star formation and for the slab attenuation. Our main summed the ghost cells of 
 them out (``astronomix/_modules/_cooling/_cooling.py``: ``gas_column_ghost_cells``, ``_gas_column``;
 ``port/PORT_SPEC.md`` D4). This change is ours, not upstream's (U1-U3 are).
 
-With it goes the way these sums are written: ``fixed_order_sum`` in place of ``jnp.sum``, for the column and for the two
-sums in the driver's table of the optical depth (``cgols.py``: ``build_fuv_los_tau_table``). On the CPU the two differ by
-rounding.
+With it goes the way these sums are written: ``fixed_order_sum`` in place of ``jnp.sum``, for the column and for the
+two sums in the driver's table of the optical depth (``cgols.py``: ``build_fuv_los_tau_table``). On the CPU the two
+differ by rounding.
 
-``revert_fuv_column()`` puts main's rule and main's sums back in the calling process, by replacing the one function every
-column goes through and the one function of the sums. Call it before ``cgols.py`` is imported, which takes the second
-by name. No option of a configuration and no switch of the driver leads here: a run uses it only if its process calls
-this function before the first trace, as the old-vs-new harness (``run_short.py``) and
+``revert_fuv_column()`` puts main's rule and main's sums back in the calling process, by replacing the one function
+every column goes through and the one function of the sums. Call it before ``cgols.py`` is imported, which takes the
+second by name. No option of a configuration and no switch of the driver leads here: a run uses it only if its process
+calls this function before the first trace, as the old-vs-new harness (``run_short.py``) and
 ``pytests/port/test_fuv_gas_column.py`` do.
 """
 
