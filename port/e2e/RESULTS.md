@@ -1,159 +1,366 @@
 # E1 results: main vs port, end-to-end through the production driver (CPU, 2026-12-22)
 
-How to rerun: `README.md`. Raw data (every run: states, steps.json, diag log, driver log):
-`/export/scratch/bschuber/port_tools/e1/{prep,runs,bisect}` (scratch; not backed up).
+How to rerun: `README.md`. This version replaces the first one after the independent review
+(`/export/scratch/bschuber/port_tools/review_e1/REVIEW.md`): the tables come from the same raw data, compared strictly
+(section 2), the text is corrected, and the gaps the review named were closed with new runs where the CPU allows it.
+
+**Result in one paragraph.** With three named upstream changes (U1, U2, U3, section 3) reverted in the port process,
+the port is bit-identical to main in every one-device pair that was run, for models A, B, C (both cluster kernels), C
+with cooling and FV-A, on the paths listed in section 4.3. That includes the wind onset limit in a case where it
+binds, and the driver's own loop with frames, TO_DISK segments and checkpoints. On four CPU devices main and port
+agree to rounding (float64). Two processes of the same source are bit-identical on the CPU, so bit-identity is the
+right yardstick here. What this does not show is in section 8; most important, main and the port have not been
+compared with compiled GPU kernels.
+
+Raw data (scratch, not backed up), each run with its states, `steps.json`, diag log, driver log and `meta.json`:
+
+| folder below `/export/scratch/bschuber/port_tools/` | what | port commit |
+|---|---|---|
+| `e1/{prep,runs,bisect}` | the first matrix (sections 6 and 7) | `68b778bb` |
+| `review_e1/{runs,neg,prodloop,prodshard,onset}` | the reviewer's runs; commands in `jobs_e1.py`, `prep_jobs.py`, `shard_jobs.py`, `onset_jobs.py` | `6c0c5f0b` (and `68b778bb`) |
+| `e1b/{prep,runs,onset,limits,loop,loop_control}` | the runs of section 5; commands in `q_*.sh` | `21b19ea2` |
+
+`astronomix/` is the same in `6c0c5f0b` and `21b19ea2`; `cgols.py` differs in the restart record only. The reviewer
+found the default and pp1m runs of `68b778bb` and `6c0c5f0b` bit-identical for A, B, C and Clocal, so the first matrix
+holds for the current head. The later runs of `e1b` record `3ba3fad2` or `f2aa291b`: harness commits on top of
+`21b19ea2`, with the same `astronomix/` and `cgols.py`.
 
 ## 1. Setup
 
-- **main** = our fork's main `3f5b3df4` (library = `e876fe23`), as a `git archive` copy in
-  `/export/scratch/bschuber/port_tools/e1/main_src`. **port** = `port/e1` = `port-upstream` `68b778bb` (this branch).
-  Every child process prints and checks the astronomix it imported (`[e1] astronomix imported from ...`).
+- **main** = our fork's main `3f5b3df4` (library = `e876fe23`), a `git archive` copy in
+  `/export/scratch/bschuber/port_tools/e1/main_src`. Every child process checks the astronomix it imported.
 - Driver: each side's own `pytests/self_gravity/cgols/cgols.py`, unmodified, its switches as in production
-  (run_series_local.sh / run_fv1024_local.sh): A = default; B = `CGOLS_COOLING=1 CGOLS_COOLING_DT_LIMIT=0
-  CGOLS_COOLING_SUBCYCLES=32` (KI02 + FUV point-source heating with LOS attenuation, operator split); C =
-  `CGOLS_FEEDBACK=clusters` (full-grid kernel); Clocal = `+ CGOLS_CLUSTER_KERNEL=local CGOLS_CLUSTER_OVERLAP=sum`;
-  FV = `CGOLS_SOLVER=fv` (VL2 + HLLC + PLM + FOFC, SIMPLE_SOURCE external gravity, hard floor). In-situ IC,
-  `CGOLS_IC_MODE=insitu`, no checkpoints, no frames, no emission.
-- CPU only (`JAX_PLATFORMS=cpu`, jax 0.10.1), cores 224-239 in slots of 2-4, `nice 10`. **Backend: the driver's
-  PALLAS backend in interpret mode** (`CGOLS_PALLAS_INTERPRET=1`) in every run; the native backend was not needed
-  for the bisection (every difference had its cause without it) and was not run.
-- Grid D=32 (32x32x64 cells): N = 50 steps, states compared after steps 1, 10, 50. D=64: N = 20 steps, steps 1, 10,
-  20 (wind-on adaptive, float32 only; CPU time: ~3 min per step per run in interpret mode).
-- Starts: **cold** = the driver's t=0 IC (equal bit for bit on both sides in every run: `state_0000`, `driver_ic`);
-  the cold adaptive runs cross the wind onset at 5 Myr near step 11 (onset dt limit active), the cold fixed runs stay
-  in the quiet phase. **wind** = main's driver run to 6 Myr (t = 0.6136 code units, wind on since 5 Myr; for B the
-  disc is cold and dense: 8168 cells with P/rho < 0.01, rho up to 207), injected as the same array on both sides.
-- Modes: **adaptive** (the library's own dt chain: CFL, wind onset limit, step retry); **fixed** (the driver's bench
-  switch, `fixed_timestep`, no step retry; dt = half the smallest dt of main's adaptive run of the same case).
-- Variants of the FD cases: **pp1** = driver default (`CGOLS_PP_WENO=1`); **pp0** = `CGOLS_PP_WENO=0`; **pp1m** =
-  pp1 with our main's `mass_free_modes` patched into the port process (lead's request; tracer
-  `port_tools/pp_trace/REPORT.md`); **pp1r** = every named upstream change below reverted in the port process
-  (main's `mass_free_modes`, main's limiter inflow state without the neighbour shift, the plain clock `t + dt` of
-  main's loop). Main's side of pp1m / pp1r is main's pp1 run.
-- Metric per variable: `max |a - b| / max |a|` (a = main) and the median cell-wise relative difference; "0" =
-  bit-identical. Retries = evolve attempts - 1 (harness hook); floor cells = cells under the density floor before
-  the FV per-step hard floor (harness hook). The diag log has no retry or floor field; its [diag] line counts were
-  equal in every run.
+  (run_series_local.sh, run_fv1024_local.sh, run_horeka_ccool.sh): A = default; B = `CGOLS_COOLING=1
+  CGOLS_COOLING_DT_LIMIT=0 CGOLS_COOLING_SUBCYCLES=32` (KI02 + FUV point-source heating with LOS attenuation, operator
+  split); C = `CGOLS_FEEDBACK=clusters` (full-grid kernel); Clocal = `+ CGOLS_CLUSTER_KERNEL=local
+  CGOLS_CLUSTER_OVERLAP=sum`; Ccool = Clocal + B's cooling with `CGOLS_COOLING_PALLAS=1 CGOLS_FUV_CLUSTERS=central
+  CGOLS_FUV_KS_A=2.5e-4`; FV = `CGOLS_SOLVER=fv` (VL2 + HLLC + PLM + FOFC, SIMPLE_SOURCE external gravity, hard
+  floor). In-situ IC. No checkpoints, frames or emission maps except in section 5.4.
+- CPU only (`JAX_PLATFORMS=cpu`, jax 0.10.1). **Backend: the driver's PALLAS backend in interpret mode**
+  (`CGOLS_PALLAS_INTERPRET=1`), except the two native cases of section 5.2.
+- Grid D=32 (32x32x64 cells): 50 steps, states compared after steps 1, 10, 50. D=64: 20 steps, steps 1, 10, 20
+  (wind-on adaptive, float32 only).
+- Starts: **cold** = the driver's t=0 IC (equal bit for bit on both sides in every run); the cold adaptive runs cross
+  the wind onset at 5 Myr near step 11, the cold fixed runs stay in the quiet phase. The onset time-step limit is
+  computed in all of them but **binds in none of the FD runs** of the matrix; it binds in the FV cold adaptive runs at
+  D=32 (step 10, dt 0.0449 instead of 0.0629). FD: section 5.2. **wind** = main's driver run to 6 Myr (t = 0.6136 code
+  units, wind on since 5 Myr; for B the disc is cold and dense: 8168 cells with P/rho < 0.01, rho up to 207), injected
+  as the same array on both sides.
+- Modes: **adaptive** (the library's own dt chain); **fixed** (the driver's bench switch, no step retry; dt = half the
+  smallest dt of main's adaptive run of the same case, which is tiny where that run collapses, see section 7).
+- Variants: **pp1** = driver default (`CGOLS_PP_WENO=1`); **pp0** = `CGOLS_PP_WENO=0`; **pp1m** = pp1 with our main's
+  `mass_free_modes` patched into the port process; **own** = the same rule through the port's switch
+  `CGOLS_PP_SHEAR=own`; **pp1r** = U1, U2 and U3 reverted in the port process; **pp0plain** = pp0 with main's clock on
+  the port. FV has no PP-WENO; its pp1r is main's clock alone.
+- The harness replaces the driver's loop by exactly N steps (and in pp1r / pp0plain the library's loop by a plain `t +
+  dt` loop), so the adaptive while loop, the end-time clamp, snapshots and TO_DISK are tested by section 5.4 only.
+- Retries = evolve attempts - 1, floor cells = cells under the density floor before the FV per-step hard floor
+  (harness hooks).
 
-## 2. The named upstream changes (every difference found has one of these causes)
+## 2. How pairs are compared
+
+`compare.py` calls a pair **bit-identical** only if every variable of every dumped state is equal byte for byte, the
+dumps and the number of steps are the same (and the requested one), and clock, dt, attempts and floor cells are equal
+at every step. NaN cells on one side, different NaN cells, short runs, missing variables, another dtype or shape and
+empty (all-NaN, all-zero) states are named; `pytests/port/test_e2e_compare.py` has a case for each. Numbers are `max
+|a - b| / max |a|` of the worst variable (a = main) over the cells that are finite on both sides, after step 1 / 10 /
+N.
+
+What the strict comparison changed in the table of the first version (same raw data):
+
+- **A f32 pp0 cold adaptive**: the NaN cells at step 50 differ (1214 on main, 603 on the port, 670 on one side only).
+  The first version said "NaN both".
+- **Three B pp0 rows end in states that are NaN in every cell on both sides** and are no agreement at step 50: f32
+  cold and f64 cold (NaN from step 11, before the wind onset) and f64 wind (NaN from step 44). What they show is steps
+  1 and 10 and the equal dt chain up to there.
+- **Float32 rows that were "0; dt ="** without the plain clock have equal fields and equal dt, but the clock differs
+  in the last place (U3) from step 3 to 9 on: the cold fixed runs of A, C, Clocal (pp0, pp1m) and FV, and C pp0 wind
+  fixed. They are not bit-identical runs.
+- Rows whose run advances less than 0.1 Myr are marked "tiny steps".
+- Every other entry is unchanged, and no entry that was called identical in a pp1r, float64 or plain-clock pair
+  changed, apart from the two float64 B rows above.
+
+## 3. The named upstream changes (every difference found is attributed to one of them)
 
 | id | upstream change | what it does | effect here |
 |---|---|---|---|
-| U1 | `4d597c6f` (2026-11-11, "Carry over the uncommitted working tree of main"): `mass_free_modes(config)` in `_finite_difference/_interface_fluxes/_weno_positivity.py` | PP-WENO, ideal-gas hydro: the shear characteristic fields are split with the common speed max(abs(v_n)+c) instead of their own max(abs(v_n)) (more shear dissipation; closes a positivity hole) | every FD case with the driver default: 2e-3 to 1e-1 of a variable's maximum after one step (median cell-wise 1e-7 to 1e-2; most cells differ), 1e-1 to 5e-1 after 50 steps, dt from step 2 (4e-4 to 6e-3); same size in float64 and at D=64 |
-| U2 | `4d597c6f`, same file: `face_scaling(..., neighbour_shift)`, inflow state `owner - neighbour_shift` (native) / `inflow_base` (Pallas `positivity_preserving_flux_local`) | the PP limiter's inflow state carries the neighbour's shift | inert on the port as it is (all shifts are zero under U1). Active only in the pp1m variant, where the limiter acts: B (cold disc, 1e-3 after step 1), C and Clocal (from step ~13-17, after the clusters steepen the flow): up to 1e-1 at step 50 |
-| U3 | `d35d087f` + `0d16ecac` ("Single precision: ... a compensated clock"): `_time_loop.integrate` | float32 runs carry a Kahan-compensated clock; main's clock is the plain sum `t + dt` | float32 only: the clock differs by 1 ulp after a few steps; the time-dependent sources (wind schedule, cluster schedule, FUV SFR) then differ at rounding: 1e-7 to 4e-6 after 50 steps in stable runs. Amplified where the flow is sensitive: B fixed pp0 6e-3 (cooling of dense disc cells), PP-off adaptive runs (retry counts differ, O(1) at step 50). float64: no effect (plain sum on both) |
+| U1 | `4d597c6f` (2026-11-11, "Carry over the uncommitted working tree of main"): `mass_free_modes(config)` in `_finite_difference/_interface_fluxes/_weno_positivity.py` | PP-WENO, ideal-gas hydro: the shear characteristic fields are split with the common speed max(abs(v_n)+c) instead of their own max(abs(v_n)) (more shear dissipation; closes a positivity hole) | every FD case with the driver default: 4e-3 to 1e-1 of a variable's maximum after one step, 5e-2 to 5e-1 after 50 steps, dt from step 2 (4e-4 to 6e-3); same size in float64 and at D=64. The port's switch `CGOLS_PP_SHEAR=own` turns it off |
+| U2 | `4d597c6f`, same file: `face_scaling(..., neighbour_shift)`, inflow state `owner - neighbour_shift` (native) / `inflow_base` (Pallas `positivity_preserving_flux_local`) | the PP limiter's inflow state carries the neighbour's shift | inert on the port as it is (all shifts are zero under U1). Active with main's shear rule (pp1m, own), where the limiter acts: B and Ccool (cold disc, 1e-3 after step 1), C and Clocal (from step ~13-17, after the clusters steepen the flow): up to 9e-2 at step 50 |
+| U3 | `d35d087f` + `0d16ecac` ("Single precision: ... a compensated clock"): `_time_loop.integrate` | float32 runs carry a Kahan-compensated clock; main's clock is the plain sum `t + dt` | float32 only: the clock differs by 1 ulp after a few steps; the time-dependent sources then differ at rounding: 1e-7 to 4e-6 after 50 steps in stable runs. Amplified where the flow is sensitive: B fixed pp0 6e-3, PP-off adaptive runs (retry counts differ, O(1) at step 50). float64: no effect (plain sum on both) |
 
-Inherited upstream numerics that showed **no** effect in these runs: ghost-layer counts (4 FD, 2 FV on both sides),
-FV wave speeds / HLLC (FV float64 bit-identical), the SSPRK difference form (LSRK4 is used), the masked ghost fills
-(`0c434c18`), the upstream FD estimator. Not exercised: TO_DISK segments and their 1-ulp segment-end clock (the
-harness runs one segment, no frames), so it does not shift the step counts here.
+Inherited upstream numerics that showed **no** effect in these runs: ghost-layer counts (4 FD, 2 FV on both sides), FV
+wave speeds / HLLC (FV float64 bit-identical), the SSPRK difference form (LSRK4 is used), the masked ghost fills
+(`0c434c18`), the upstream FD estimator.
 
-## 3. Classification
+## 4. Classification
 
-Class (a) = bit-identical; (b) = rounding (float32: at most 4e-6 after 50 steps unless the run is unstable);
-(c) = larger, cause named.
+(a) = bit-identical; (b) = rounding (float32: at most 4e-6 after 50 steps unless the run is unstable); (c) = larger,
+cause named. A cause is **measured** if reverting it gives bit-identity in that very case, and **inferred** if it
+rests on the other cases.
 
-| case | pp1 (driver default) | pp0 | pp1m | pp1r | FV |
+### 4.1 By model
+
+| case | pp1 (driver default) | pp0 | pp1m, own | pp1r | FV |
 |---|---|---|---|---|---|
-| A (FD, central wind) | (c) U1 | f64 (a); f32 (a) to step 10, then (b) U3 (unstable PP-off runs amplify it) | (b) U3 | (a) | |
-| B (FD + cooling + FUV) | (c) U1 | f64 (a); f32 (b)/(amplified) U3 | (c) U2 (+U3) | (a) | |
-| C (clusters, full kernel) | (c) U1 | f64 (a); f32 (b)/(amplified) U3 | (c) U2 (+U3) | (a) | |
-| Clocal (local-box kernel) | (c) U1 | f64 (a); f32 (b)/(amplified) U3 | (c) U2 (+U3) | (a) | |
-| FV-A (VL2, SIMPLE_SOURCE) | | | | | f64 (a); f32 (b) U3, (a) with the plain clock |
+| A (FD, central wind) | (c) U1 | f64 (a). f32: cold fixed (a) but for the clock; cold adaptive (a) at step 10, then dies (NaN cells differ); wind (b) already at step 10 (8e-7 adaptive, 2e-7 fixed), O(1) at step 50 adaptive | f64 (a); f32 (b) U3 | (a) | |
+| B (FD + cooling + FUV) | (c) U1 | f64 (a) at steps 1 and 10; at 50 only the fixed runs count (adaptive: all NaN on both sides). f32 (b), amplified | (c) U2 (+U3) | (a) | |
+| C (clusters, full kernel) | (c) U1 | f64 (a). f32 (b), O(1) at step 50 adaptive | (c) U2 (+U3) | (a) | |
+| Clocal (local-box kernel) | (c) U1 | f64 (a). f32 (b), O(1) at step 50 adaptive | (c) U2 (+U3) | (a) | |
+| Ccool (C with cooling, as in production) | (c) U1 | not run | (c) U2 (+U3) | (a) | |
+| FV-A (VL2, SIMPLE_SOURCE) | | | | | f64 (a); f32 (b) U3 |
 
-**OPEN differences: none.** With U1, U2 and U3 reverted in the port process (pp1r), every case that was run is
-bit-identical to main over 50 steps at D=32 (A cold/wind x adaptive/fixed; B, C, Clocal wind adaptive; B cold
-adaptive) and over 20 steps at D=64 (section 5), including the wind onset limit, the cluster schedule of both
-kernels, the operator-split cooling with FUV heating, and the step retries.
+### 4.2 Where the cause U3 is measured and where it is inferred
 
-**Suspected port mistakes: none.** In particular: the wind is injected with the step-start time in every stage, the
-onset limit acts at the same steps, the cooling runs after the evolve at mid-step with the same FUV time, the local
-box kernel equals main's, the VL2 stage keeps SIMPLE_SOURCE gravity, the step retry halves at the same steps
-(PP-off float64 runs with 6 to 258 retries are bit-identical, as are the float32 plain-clock pairs with 1 and 17
-retries), and the driver's config survives `finalize_cgols_config` unchanged.
+Pairs of float32 runs with a residual after U1 and U2 are out of the way:
 
-## 4. Bisection runs (D=32, float32, `bisect/`)
+| case (float32) | cause U3 | evidence |
+|---|---|---|
+| pp0 adaptive: A, C, Clocal cold and wind, B wind | **measured** | with main's clock on the port bit-identical over 50 steps, equal retries (A 6 and 1, C 9 and 152, Clocal 6 and 4, B 17), in A cold also the same NaN cells (section 5.1; A and B wind first in `e1/bisect`) |
+| pp0 fixed: B wind | **measured** | the same (`e1/bisect`) |
+| pp0 fixed: A, C, Clocal | inferred | not run with the plain clock |
+| pp0 adaptive: B cold | measured to step 10 only | with the plain clock the clock difference at step 9 is gone and the whole step record is equal, but the final state is NaN in every cell on both sides |
+| pp1m: A (all four), B, C and Ccool wind, B and C cold, Clocal wind, adaptive | **measured** (U3 for A, U2 + U3 for the others) | their pp1r runs are bit-identical (Ccool cold: pp1 and pp1r only) |
+| pp1m: B, C, Clocal fixed, Clocal cold adaptive | inferred | no pp1r run |
+| FV adaptive, cold and wind, D=32 | **measured** | bit-identical with the plain clock |
+| FV fixed, and FV at D=64 | inferred | not run with the plain clock |
+
+### 4.3 What the evidence covers
+
+**No open difference and no sign of a port mistake in the paths these runs exercise.** Those paths are:
+
+- the FD step (Pallas kernels interpreted on the CPU; native in two runs) and the VL2 step, adaptive and with a fixed
+  dt, at D=32 and D=64 on one device (two steps at D=256);
+- the central wind with its step-start time, the cluster schedule with both kernels, the wind onset limit (section
+  5.2);
+- the operator-split cooling with FUV heating and LOS attenuation in B and in C with cooling (Pallas cooling, central
+  FUV source);
+- the step retry, with PP off only: the port halves the same steps in A float64 (6 retries), C and Clocal float64 (70
+  cold, 11 wind) and in the float32 plain-clock pairs (A 6 and 1, B 17, C 9 and 152, Clocal 6 and 4). The larger
+  counts of B float64 (258, 78) are not evidence: most of them are attempts at a state that is already NaN. No run
+  with PP on retried a step;
+- the driver's own loop, frames with emission maps, TO_DISK segments, checkpoints and the final state file (section
+  5.4), at D=32 in float64, also on four CPU devices (there equal to rounding, not to the bit).
+
+Only the bit-identical variants (pp1r, float64, plain clock) carry this. A "(b)" entry alone does not exclude an error
+of its own size: the reviewer's test with the wind energy multiplied by 1 + 1e-6 gave differences of 4e-7 to 1e-6.
+
+**The comparison detects mistakes** (deliberate errors in a copy of the port, otherwise pp1r; after step 1 / 10 / 50
+unless noted; first four: reviewer, `review_e1/neg`):
+
+| mistake | run | result |
+|---|---|---|
+| wind schedule read at t + dt | A wind | 3e-2 / 2e-2 / 1e-2 |
+| wind energy x (1 + 1e-6) | A wind; FV wind | 4e-7 / 1e-6 / 1e-6; 5e-7 / 7e-7 / 1e-6 |
+| cooling and FUV time at the start of the step instead of its middle | B wind | 1e-2 / 1e-2 / 7e-2 |
+| onset limit removed | A wind, A cold at D=32 | **not detected**: the limit does not bind there |
+| onset limit removed (switch `CGOLS_WIND_DT_LIMIT=0` on the port) | the FD cases of section 5.2; FV cold at D=32 | detected at the onset step (4e+0, 2e-1, 5e+0; FV 1e+0 after step 10) |
+
+## 5. New runs after the review (port `21b19ea2`, D=32 and 50 steps unless noted)
+
+### 5.1 Controls and the switch CGOLS_PP_SHEAR=own
+
+| case | pp1 (driver default) | pp0, plain clock | pp1m (main's shear rule) | own (CGOLS_PP_SHEAR=own) | pp1r (U1-U3 reverted; FV: plain clock) | pp1r, onset limit off on the port (negative control) | main against main (control) | port against port (control) |
+|---|---|---|---|---|---|---|---|---|
+| A d32 f32 cold adaptive | - | bit-identical (50 steps); retries 6/6; the same 1214 cells NaN | - | - | - | - | - | - |
+| A d32 f32 wind adaptive | 6e-02 / 1e-01 / 2e-01; 50 steps, dt s2 6e-03 | bit-identical (50 steps); retries 1/1 | 0 / 4e-07 / 9e-07; 50 steps, dt s16 9e-08 | 0 / 4e-07 / 9e-07; 50 steps, dt s16 9e-08 | bit-identical (50 steps) | - | bit-identical (50 steps) | bit-identical (50 steps) |
+| B d32 f32 cold adaptive | - | EMPTY: 0 / 0 / all cells NaN on both sides; 50 steps, dt =; retries 258/258 (30/30 before dt fails) | - | - | - | - | - | - |
+| B d32 f32 wind adaptive | 3e-02 / 2e-01 / 5e-01; 50 steps, dt s2 4e-03 | - | 1e-03 / 6e-03 / 9e-02; 50 steps, dt s3 8e-08 | 1e-03 / 6e-03 / 9e-02; 50 steps, dt s3 8e-08 | bit-identical (50 steps) | - | bit-identical (50 steps) | bit-identical (50 steps) |
+| C d32 f32 cold adaptive | - | bit-identical (50 steps); retries 9/9 | - | - | - | - | - | - |
+| C d32 f32 wind adaptive | 1e-01 / 2e-01 / 3e-01; 50 steps, dt s2 2e-03 | bit-identical (50 steps); retries 152/152 | 0 / 8e-07 / 2e-02; 50 steps, dt s4 2e-07 | 0 / 8e-07 / 2e-02; 50 steps, dt s4 2e-07 | bit-identical (50 steps) | - | bit-identical (50 steps) | bit-identical (50 steps) |
+| Clocal d32 f32 cold adaptive | - | bit-identical (50 steps); retries 6/6 | - | - | - | - | - | - |
+| Clocal d32 f32 wind adaptive | 1e-01 / 2e-01 / 3e-01; 50 steps, dt s2 2e-03 | bit-identical (50 steps); retries 4/4 | 0 / 9e-07 / 2e-02; 50 steps, dt s7 3e-07 | 0 / 9e-07 / 2e-02; 50 steps, dt s7 3e-07 | bit-identical (50 steps) | - | bit-identical (50 steps) | bit-identical (50 steps) |
+| Ccool d32 f32 cold adaptive | 2e-02 / 9e-02 / 4e-01; 50 steps, dt s2 4e-03 | - | - | - | bit-identical (50 steps) | - | - | - |
+| Ccool d32 f32 wind adaptive | 2e-02 / 3e-01 / 5e-01; 50 steps, dt s2 4e-03 | - | 2e-03 / 2e-02 / 9e-02; 50 steps, dt s3 9e-04 | 2e-03 / 2e-02 / 9e-02; 50 steps, dt s3 9e-04 | bit-identical (50 steps) | - | bit-identical (50 steps) | bit-identical (50 steps) |
+| FV d32 f32 cold adaptive | 0 / 0 / 8e-07; 50 steps, dt s13 8e-08 | - | - | - | bit-identical (50 steps) | 0 / 1e+00 / 8e-02; 50 steps, dt s10 4e-01 | - | - |
+| FV d32 f32 wind adaptive | 0 / 5e-07 / 7e-07; 50 steps, dt s8 1e-07 | - | - | - | bit-identical (50 steps) | - | bit-identical (50 steps) | bit-identical (50 steps) |
+
+- **Controls:** two processes of main, and two of the port, are bit-identical in all six models. Main's 6 Myr start
+  states and main's runs of this section also equal those of the first matrix, made hours earlier in other processes.
+  So on this CPU any difference between main and port is a difference of the code. On a GPU this must be measured
+  again (`README.md`).
+- **own = pp1m:** the port's switch and the monkeypatch give bit-identical runs for A, B, C, Clocal and Ccool
+  (compared with each other, all dumps and the whole step record; the reviewer found the same for the first four).
+- **The first matrix holds for the current head:** the 20 runs of main and of the port that exist in both sets (pp1,
+  pp1m, pp1r, FV) are bit-identical between `e1/runs` (port `68b778bb`) and `e1b/runs` (port `21b19ea2`).
+
+Main's side of the pp0 rows is the run of the first matrix.
+
+### 5.2 The wind onset limit in the FD scheme
+
+The limit (`CGOLSWindConfig.timestep_limit`) must bind on production grids (B512 went NaN without it) but binds in
+none of the FD runs of the matrix. Main's two limits on the driver's IC just after the onset (`run_short.py --mode
+limits`; ratio = onset limit / CFL step, below 1 = binds):
+
+| D | A | B | C (16 clusters) | FV-A |
+|---|---|---|---|---|
+| 32 | 1.77 | 1.76 | 2.03 | 0.79 |
+| 64 | 2.49 | 2.44 | 2.15 | 1.11 |
+| 128 | 2.21 | 2.15 | 2.85 | 0.99 |
+| 192 | 0.92 | | | |
+| 256 | **0.27** | **0.26** | 1.58 | 0.12 |
+
+Below D of about 190 the injection sphere holds only dense disk gas; from there on it reaches the thin gas above the
+disk. The IC is only a guide, because the quiet phase changes the density in the sphere. In main's production run A256
+the onset step was 2.9e-3 against a CFL step of 5.0e-3 before it (`cgols_logs/cgols_diag_A256.log`), so the limit very
+likely acts there, for one step. In the wind-on runs of section 5.1 it stays at least 1.5 times above the CFL step (B,
+Ccool). Three cheaper configurations bind on the CPU, through driver switches only:
+
+| pair | result | onset limit binds at steps (main; port) |
+|---|---|---|
+| A256_onset_native_nolimit | 4e+00 / 2e+00; 2 steps, dt s1 3e+00; tiny steps: 2e-03 in all | 1; none |
+| A256_onset_native_pp1 | 3e-02 / 5e-02; 2 steps, dt s2 4e-04; tiny steps: 2e-03 in all | 1; 1 |
+| A256_onset_native_pp1r | bit-identical (2 steps); tiny steps: 2e-03 in all | 1; 1 |
+| A64sharp_native_cold_pp1r | bit-identical (45 steps) | none; none |
+| A64sharp_onset_nolimit | 5e+00 / 4e-01; 5 steps, dt s1 6e+00 | 1; none |
+| A64sharp_onset_pp1 | 9e-03 / 8e-02; 5 steps, dt s2 6e-04 | 1; 1 |
+| A64sharp_onset_pp1r | bit-identical (5 steps) | 1; 1 |
+| A64sharp_pp1r | bit-identical (8 steps) | none; none |
+| C32halo_cold_nolimit | 0 / 2e-01; 40 steps, dt s12 1e+00; retries 0/1 | 12; none |
+| C32halo_cold_pp1 | 2e-02 / 3e-01; 40 steps, dt s2 5e-04 | 12; 12 |
+| C32halo_cold_pp1r | bit-identical (40 steps) | 12; 12 |
+
+- `C32halo_cold`: clusters up to 2 kpc above the disk (`CGOLS_CLUSTER_VERTICAL=uniform CGOLS_CLUSTER_ZMAX_PC=2000`),
+  D=32 from t=0. The limit binds at step 12, the onset step: dt 0.0105 instead of 0.0497. This is the cluster branch
+  of the limit.
+- `A64sharp_onset`: the central sphere at D=64 without the smoothing of the IC (`CGOLS_SMOOTHING_SIGMA=0`), started
+  from the IC just after the onset. It binds at step 1: dt 0.0031 instead of 0.0201. Started before the onset instead,
+  the sphere fills up within a step and the limit no longer binds (`A64sharp`, 8 steps, and `A64sharp_native_cold`, 45
+  steps from t=0 with the native backend: both bit-identical, neither binds).
+- `A256_onset_native`: the production IC at D=256, started just after the onset, two steps, native backend (Pallas
+  interpret mode is too slow at this size). The limit binds at step 1: dt 0.00132 instead of 0.00482.
+- (i) In all three the limit binds at the same steps on both sides and pp1r is bit-identical; the recorded CFL
+  estimates and onset limits are equal at every step, too. (ii) The negative control, the port with the limit off,
+  **is detected** at the onset step in all three. In `C32halo_cold` it also needs a step retry that main does not
+  need.
+
+Not covered on the CPU: the onset at D=256 from t=0 (106 quiet steps first). It is step 3 of the GPU list in
+`README.md`.
+
+### 5.3 C with cooling
+
+Ccool is now a regular model of `matrix.py`. Wind adaptive: section 5.1. Cold adaptive (through the onset): the same
+table. The reviewer's float32 run from model C's start state agrees (`review_e1/runs/Ccool_*`). All C runs here have
+16 clusters; the production runs with 1000 and 8000 are not covered (section 8).
+
+### 5.4 The driver's own loop
+
+Cold start to 6 Myr, D=32, float64 (the clock is the plain sum on both sides), U1 and U2 reverted for FD, no loop
+hooks: the adaptive while loop with the end-time clamp, 4 TO_DISK segments, a checkpoint per segment, 5 frames with
+emission maps. Every array of every `.npz` / `.npy` file and every [diag] line is compared (`matrix.py loop`,
+`compare.py --tree`). First run by the reviewer (`review_e1/prodloop`, `prodshard`; the strict tree comparison
+confirms it), repeated here with the same result.
+
+| model | steps | one device | four CPU devices, split (1, 2, 2, 1), final state |
+|---|---|---|---|
+| A | 16 | bit-identical (107 arrays) | 3.0e-15 |
+| B | 16 | bit-identical (107 arrays) | 2.7e-11 |
+| Ccool | 16 | bit-identical (115 arrays, cluster schedule included) | 3.5e-11 |
+| FV | 13 | bit-identical (105 arrays) | 6.4e-15 |
+
+- Four devices: the difference is reproducible, not noise between processes. Two processes of main, and two of the
+  port, are bit-identical there, too (A and B, `loop_control/`). It is smaller than what main itself changes between
+  one and four devices (A 8.5e-13, B 6.1e-11). The cause was not bisected.
+- The checkpoints themselves are not compared (the two formats differ); the port's restarts are tested against its own
+  uninterrupted runs only.
+- At 6 Myr, D=32, the X-ray maps of the `cgols` band are zero everywhere in B and Ccool (no gas hot enough yet), so
+  for these two the X-ray agreement rests on the faint AtomDB bands; A and FV have non-zero maps in every band.
+
+## 6. Bisection runs of the first matrix (D=32, float32, `e1/bisect/`)
 
 | run | result |
 |---|---|
 | A wind adaptive, pp1m + plain clock (both sides) | (a) 50 steps |
-| B wind adaptive, pp1m + plain clock | 7e-4 after step 1, 9e-2 at 50: localized (304 cells > 1e-4 relative, dense disc cells, symmetric about the midplane) |
+| B wind adaptive, pp1m + plain clock | 1e-3 / 5e-3 / 9e-2: localized (304 cells > 1e-4 relative in density, dense disc cells, symmetric about the midplane) |
 | B wind adaptive, pp1m + main's limiter (no neighbour shift) + plain clock | (a) 50 steps: the B residual is U2 |
-| C wind adaptive, pp1m + plain clock | (a) to step 10, dt from step 17 (8.6e-3), 7e-3 at 50 |
+| C wind adaptive, pp1m + plain clock | (a) to step 10, dt from step 17 (8.6e-3), 2e-2 at 50 |
 | C wind adaptive, pp1m + no neighbour shift + plain clock | (a) 50 steps: the C residual is U2 |
 | Clocal wind adaptive, pp1m + plain clock | as C (U2) |
-| FV wind adaptive, plain clock | (a) 50 steps: the FV float32 difference is U3 |
-| A wind adaptive, pp0 + plain clock | (a) 50 steps, retries 1/1 |
+| FV wind adaptive, plain clock | (a) 50 steps: the FV float32 difference is U3 (the only FV case run with the plain clock in this matrix) |
+| A wind adaptive, pp0 + plain clock | (a) 50 steps, retries 1/1 (the only pp0 case of A with the plain clock in this matrix) |
 | B wind adaptive, pp0 + plain clock | (a) 50 steps, retries 17/17 |
 | B wind fixed, pp0 + plain clock | (a) 50 steps: the 6e-3 of the float32 pp0 fixed run is U3 alone |
 | B wind adaptive, port only: model A (no cooling) from B's start vs port B | pressure differs by 3e2 x after one step: cooling and heating act strongly in the compared steps |
 
-## 5. Tables
+## 7. The first matrix, compared strictly
 
-Cells: worst variable's `max |a-b| / max |a|` after step 1 / 10 / N; dt: `=` identical, else the first step that
-differs and its relative difference; retries main/port when non-zero. "not run": see section 6.
+Generated by `python port/e2e/summary.py --root /export/scratch/bschuber/port_tools/e1 --dims 32 64`. How to read a
+cell: section 2 and the docstring of `summary.py`. "clock differs, fields 0": every field is equal byte for byte, the
+float32 clock is not (U3). "-": not run.
 
-Generated by `python port/e2e/summary.py --dims 32 64` (D=32: N = 50; D=64: N = 20).
-
-| case | PP on (driver default) | PP off | PP on, main's shear rule | all named changes reverted |
+| case | pp1 (driver default) | pp0 (PP off) | pp1m (main's shear rule) | pp1r (U1-U3 reverted; FV: plain clock) |
 |---|---|---|---|---|
-| A d32 f32 cold adaptive | 2e-02 / 1e-01 / 5e-02; dt s2 5e-04 | 0 / 0 / nan; dt s18 7e-08; retries 6/6; NaN both | 0 / 0 / 1e-06; dt s21 1e-07 | 0 / 0 / 0; dt = |
-| A d32 f32 cold fixed | 5e-03 / 2e-02 / 6e-02; dt = | 0 / 0 / 0; dt = | 0 / 0 / 0; dt = | 0 / 0 / 0; dt = |
-| A d32 f32 wind adaptive | 6e-02 / 1e-01 / 2e-01; dt s2 6e-03 | 0 / 8e-07 / 7e-01; dt s6 8e-08; retries 1/0 | 0 / 4e-07 / 9e-07; dt s16 9e-08 | 0 / 0 / 0; dt = |
-| A d32 f32 wind fixed | 2e-02 / 7e-02 / 1e-01; dt = | 0 / 2e-07 / 2e-06; dt = | 0 / 5e-07 / 4e-06; dt = | 0 / 0 / 0; dt = |
-| A d32 f64 cold adaptive | 2e-02 / 1e-01 / 5e-02; dt s2 5e-04 | 0 / 0 / 0; dt =; retries 6/6 | 0 / 0 / 0; dt = | not run |
-| A d32 f64 cold fixed | 5e-03 / 2e-02 / 6e-02; dt = | 0 / 0 / 0; dt = | 0 / 0 / 0; dt = | not run |
-| A d32 f64 wind adaptive | 6e-02 / 1e-01 / 2e-01; dt s2 6e-03 | 0 / 0 / 0; dt = | 0 / 0 / 0; dt = | not run |
-| A d32 f64 wind fixed | 2e-02 / 7e-02 / 1e-01; dt = | 0 / 0 / 0; dt = | 0 / 0 / 0; dt = | not run |
-| B d32 f32 cold adaptive | 2e-02 / 9e-02 / 4e-01; dt s2 4e-03 | 0 / 0 / 0; dt =; retries 258/258; NaN both | 0 / 7e-03 / 7e-02; dt s6 7e-08 | 0 / 0 / 0; dt = |
-| B d32 f32 cold fixed | 9e-03 / 5e-02 / 1e-01; dt = | not run | 0 / 2e-03 / 1e-02; dt = | not run |
-| B d32 f32 wind adaptive | 3e-02 / 2e-01 / 5e-01; dt s2 4e-03 | 0 / 0 / 7e-01; dt s15 5e-06; retries 17/33 | 1e-03 / 6e-03 / 9e-02; dt s3 8e-08 | 0 / 0 / 0; dt = |
-| B d32 f32 wind fixed | 1e-02 / 6e-02 / 1e-01; dt = | 0 / 2e-04 / 6e-03; dt = | 2e-03 / 2e-03 / 9e-02; dt = | not run |
-| B d32 f64 cold adaptive | not run | 0 / 0 / 0; dt =; retries 258/258; NaN both | not run | not run |
-| B d32 f64 cold fixed | not run | 0 / 0 / 0; dt = | not run | not run |
-| B d32 f64 wind adaptive | not run | 0 / 0 / 0; dt =; retries 78/78; NaN both | not run | not run |
-| B d32 f64 wind fixed | not run | 0 / 0 / 0; dt = | not run | not run |
-| C d32 f32 cold adaptive | 2e-02 / 1e-01 / 2e-01; dt s2 5e-04 | 0 / 0 / 1e+00; dt s22 4e-07; retries 9/14 | 0 / 0 / 3e-02; dt s13 3e-07 | 0 / 0 / 0; dt = |
-| C d32 f32 cold fixed | 4e-03 / 2e-02 / 6e-02; dt = | 0 / 0 / 0; dt = | 0 / 0 / 0; dt = | not run |
-| C d32 f32 wind adaptive | 1e-01 / 2e-01 / 3e-01; dt s2 2e-03 | 0 / 5e-07 / 5e+00; dt s10 2e-07; retries 152/6 | 0 / 8e-07 / 2e-02; dt s4 2e-07 | 0 / 0 / 0; dt = |
-| C d32 f32 wind fixed | 2e-02 / 1e-01 / 2e-01; dt = | 0 / 0 / 0; dt = | 0 / 6e-07 / 3e-06; dt = | not run |
-| C d32 f64 cold adaptive | not run | 0 / 0 / 0; dt =; retries 70/70 | not run | not run |
-| C d32 f64 cold fixed | not run | 0 / 0 / 0; dt = | not run | not run |
-| C d32 f64 wind adaptive | not run | 0 / 0 / 0; dt =; retries 11/11 | not run | not run |
-| C d32 f64 wind fixed | not run | 0 / 0 / 0; dt = | not run | not run |
-| Clocal d32 f32 cold adaptive | 2e-02 / 1e-01 / 2e-01; dt s2 5e-04 | 0 / 0 / 1e+00; dt s22 9e-08; retries 6/15 | 0 / 0 / 3e-02; dt s13 3e-07 | not run |
-| Clocal d32 f32 cold fixed | 4e-03 / 2e-02 / 6e-02; dt = | 0 / 0 / 0; dt = | 0 / 0 / 0; dt = | not run |
-| Clocal d32 f32 wind adaptive | 1e-01 / 2e-01 / 3e-01; dt s2 2e-03 | 0 / 9e-07 / 6e+00; dt s11 5e-07; retries 4/7 | 0 / 9e-07 / 2e-02; dt s7 3e-07 | 0 / 0 / 0; dt = |
-| Clocal d32 f32 wind fixed | 2e-02 / 1e-01 / 2e-01; dt = | 0 / 2e-07 / 1e-06; dt = | 0 / 6e-07 / 3e-06; dt = | not run |
-| Clocal d32 f64 cold adaptive | not run | 0 / 0 / 0; dt =; retries 70/70 | not run | not run |
-| Clocal d32 f64 cold fixed | not run | 0 / 0 / 0; dt = | not run | not run |
-| Clocal d32 f64 wind adaptive | not run | 0 / 0 / 0; dt =; retries 11/11 | not run | not run |
-| Clocal d32 f64 wind fixed | not run | 0 / 0 / 0; dt = | not run | not run |
-| FV d32 f32 cold adaptive | 0 / 0 / 8e-07; dt s13 8e-08 | (no PP-WENO) |  |  |
-| FV d32 f32 cold fixed | 0 / 0 / 0; dt = | (no PP-WENO) |  |  |
-| FV d32 f32 wind adaptive | 0 / 5e-07 / 7e-07; dt s8 1e-07 | (no PP-WENO) |  |  |
-| FV d32 f32 wind fixed | 0 / 6e-07 / 2e-06; dt = | (no PP-WENO) |  |  |
-| FV d32 f64 cold adaptive | 0 / 0 / 0; dt = | (no PP-WENO) |  |  |
-| FV d32 f64 cold fixed | 0 / 0 / 0; dt = | (no PP-WENO) |  |  |
-| FV d32 f64 wind adaptive | 0 / 0 / 0; dt = | (no PP-WENO) |  |  |
-| FV d32 f64 wind fixed | 0 / 0 / 0; dt = | (no PP-WENO) |  |  |
-| A d64 f32 wind adaptive | 3e-02 / 9e-02 / 2e-01; dt s2 4e-04 | not run | not run | 0 / 0 / 0; dt = |
-| B d64 f32 wind adaptive | 2e-02 / 1e-01 / 2e-01; dt s2 1e-03 | not run | 1e-03 / 1e-02 / 9e-03; dt s5 2e-06 | 0 / 0 / 0; dt = |
-| C d64 f32 wind adaptive | 5e-02 / 2e-01 / 2e-01; dt s2 6e-03 | not run | 0 / 1e-06 / 1e-02; dt s10 9e-08 | 0 / 0 / 0; dt = |
-| Clocal d64 f32 wind adaptive | 5e-02 / 2e-01 / 2e-01; dt s2 6e-03 | not run | 0 / 1e-06 / 2e-02; dt s10 9e-08 | 0 / 0 / 0; dt = |
-| FV d64 f32 wind adaptive | 0 / 4e-07 / 8e-07; dt s10 1e-07 | (no PP-WENO) |  |  |
+| A d32 f32 cold adaptive | 2e-02 / 1e-01 / 5e-02; 50 steps, dt s2 5e-04 | 0 / 0 / 3e+13 (NaN CELLS DIFFER: 1214 main, 603 port, 670 on one side only); 50 steps, dt s18 7e-08; retries 6/6 | 0 / 0 / 1e-06; 50 steps, dt s21 1e-07 | bit-identical (50 steps) |
+| A d32 f32 cold fixed | 5e-03 / 2e-02 / 6e-02; 50 steps, dt = but t from s7 | 0 / 0 / clock differs, fields 0; 50 steps, dt = but t from s7; tiny steps: 8e-07 in all | 0 / 0 / clock differs, fields 0; 50 steps, dt = but t from s7 | bit-identical (50 steps) |
+| A d32 f32 wind adaptive | 6e-02 / 1e-01 / 2e-01; 50 steps, dt s2 6e-03 | 0 / 8e-07 / 7e-01; 50 steps, dt s6 8e-08; retries 1/0 | 0 / 4e-07 / 9e-07; 50 steps, dt s16 9e-08 | bit-identical (50 steps) |
+| A d32 f32 wind fixed | 2e-02 / 7e-02 / 1e-01; 50 steps, dt = but t from s3 | 0 / 2e-07 / 2e-06; 50 steps, dt = but t from s3 | 0 / 5e-07 / 4e-06; 50 steps, dt = but t from s3 | bit-identical (50 steps) |
+| A d32 f64 cold adaptive | 2e-02 / 1e-01 / 5e-02; 50 steps, dt s2 5e-04 | bit-identical (50 steps); retries 6/6 | bit-identical (50 steps) | - |
+| A d32 f64 cold fixed | 5e-03 / 2e-02 / 6e-02; 50 steps, dt = | bit-identical (50 steps); tiny steps: 8e-07 in all | bit-identical (50 steps) | - |
+| A d32 f64 wind adaptive | 6e-02 / 1e-01 / 2e-01; 50 steps, dt s2 6e-03 | bit-identical (50 steps) | bit-identical (50 steps) | - |
+| A d32 f64 wind fixed | 2e-02 / 7e-02 / 1e-01; 50 steps, dt = | bit-identical (50 steps) | bit-identical (50 steps) | - |
+| B d32 f32 cold adaptive | 2e-02 / 9e-02 / 4e-01; 50 steps, dt s2 4e-03 | 0 / clock differs, fields 0 / all cells NaN on both sides; 50 steps, dt = but t from s9; retries 258/258 (30/30 before dt fails) | 0 / 7e-03 / 7e-02; 50 steps, dt s6 7e-08 | bit-identical (50 steps) |
+| B d32 f32 cold fixed | 9e-03 / 5e-02 / 1e-01; 50 steps, dt = but t from s7 | FAILED: main: no steps.json (run failed? see e1/runs/B_d32_f32_pp0_cold_fixed/main/run.log) | 0 / 2e-03 / 1e-02; 50 steps, dt = but t from s7 | - |
+| B d32 f32 wind adaptive | 3e-02 / 2e-01 / 5e-01; 50 steps, dt s2 4e-03 | 0 / 0 / 7e-01; 50 steps, dt s15 5e-06; retries 17/33 | 1e-03 / 6e-03 / 9e-02; 50 steps, dt s3 8e-08 | bit-identical (50 steps) |
+| B d32 f32 wind fixed | 1e-02 / 6e-02 / 1e-01; 50 steps, dt = but t from s18 | 0 / 2e-04 / 6e-03; 50 steps, dt = but t from s3 | 2e-03 / 2e-03 / 9e-02; 50 steps, dt = but t from s18 | - |
+| B d32 f64 cold adaptive | - | EMPTY: 0 / 0 / all cells NaN on both sides; 50 steps, dt =; retries 258/258 (24/24 before dt fails) | - | - |
+| B d32 f64 cold fixed | - | bit-identical (50 steps); tiny steps: 2e-04 in all | - | - |
+| B d32 f64 wind adaptive | - | EMPTY: 0 / 0 / all cells NaN on both sides; 50 steps, dt =; retries 78/78 (42/42 before dt fails) | - | - |
+| B d32 f64 wind fixed | - | bit-identical (50 steps); tiny steps: 1e-03 in all | - | - |
+| C d32 f32 cold adaptive | 2e-02 / 1e-01 / 2e-01; 50 steps, dt s2 5e-04 | 0 / clock differs, fields 0 / 1e+00; 50 steps, dt s22 4e-07; retries 9/14 | 0 / 0 / 3e-02; 50 steps, dt s13 3e-07 | bit-identical (50 steps) |
+| C d32 f32 cold fixed | 4e-03 / 2e-02 / 6e-02; 50 steps, dt = but t from s7 | 0 / 0 / clock differs, fields 0; 50 steps, dt = but t from s7; tiny steps: 5e-03 in all | 0 / 0 / clock differs, fields 0; 50 steps, dt = but t from s7 | - |
+| C d32 f32 wind adaptive | 1e-01 / 2e-01 / 3e-01; 50 steps, dt s2 2e-03 | 0 / 5e-07 / 5e+00; 50 steps, dt s10 2e-07; retries 152/6 | 0 / 8e-07 / 2e-02; 50 steps, dt s4 2e-07 | bit-identical (50 steps) |
+| C d32 f32 wind fixed | 2e-02 / 1e-01 / 2e-01; 50 steps, dt = but t from s4 | 0 / clock differs, fields 0 / clock differs, fields 0; 50 steps, dt = but t from s3; tiny steps: 1e-05 in all | 0 / 6e-07 / 3e-06; 50 steps, dt = but t from s4 | - |
+| C d32 f64 cold adaptive | - | bit-identical (50 steps); retries 70/70 | - | - |
+| C d32 f64 cold fixed | - | bit-identical (50 steps); tiny steps: 1e-05 in all | - | - |
+| C d32 f64 wind adaptive | - | bit-identical (50 steps); retries 11/11 | - | - |
+| C d32 f64 wind fixed | - | bit-identical (50 steps); tiny steps: 5e-03 in all | - | - |
+| Clocal d32 f32 cold adaptive | 2e-02 / 1e-01 / 2e-01; 50 steps, dt s2 5e-04 | 0 / clock differs, fields 0 / 1e+00; 50 steps, dt s22 9e-08; retries 6/15 | 0 / 0 / 3e-02; 50 steps, dt s13 3e-07 | - |
+| Clocal d32 f32 cold fixed | 4e-03 / 2e-02 / 6e-02; 50 steps, dt = but t from s7 | 0 / clock differs, fields 0 / clock differs, fields 0; 50 steps, dt = but t from s7; tiny steps: 1e-02 in all | 0 / 0 / clock differs, fields 0; 50 steps, dt = but t from s7 | - |
+| Clocal d32 f32 wind adaptive | 1e-01 / 2e-01 / 3e-01; 50 steps, dt s2 2e-03 | 0 / 9e-07 / 6e+00; 50 steps, dt s11 5e-07; retries 4/7 | 0 / 9e-07 / 2e-02; 50 steps, dt s7 3e-07 | bit-identical (50 steps) |
+| Clocal d32 f32 wind fixed | 2e-02 / 1e-01 / 2e-01; 50 steps, dt = but t from s3 | 0 / 2e-07 / 1e-06; 50 steps, dt = but t from s3 | 0 / 6e-07 / 3e-06; 50 steps, dt = but t from s3 | - |
+| Clocal d32 f64 cold adaptive | - | bit-identical (50 steps); retries 70/70 | - | - |
+| Clocal d32 f64 cold fixed | - | bit-identical (50 steps); tiny steps: 1e-05 in all | - | - |
+| Clocal d32 f64 wind adaptive | - | bit-identical (50 steps); retries 11/11 | - | - |
+| Clocal d32 f64 wind fixed | - | bit-identical (50 steps); tiny steps: 5e-03 in all | - | - |
+| FV d32 f32 cold adaptive | 0 / 0 / 8e-07; 50 steps, dt s13 8e-08 | - | - | - |
+| FV d32 f32 cold fixed | 0 / 0 / clock differs, fields 0; 50 steps, dt = but t from s7 | - | - | - |
+| FV d32 f32 wind adaptive | 0 / 5e-07 / 7e-07; 50 steps, dt s8 1e-07 | - | - | - |
+| FV d32 f32 wind fixed | 0 / 6e-07 / 2e-06; 50 steps, dt = but t from s3 | - | - | - |
+| FV d32 f64 cold adaptive | bit-identical (50 steps) | - | - | - |
+| FV d32 f64 cold fixed | bit-identical (50 steps) | - | - | - |
+| FV d32 f64 wind adaptive | bit-identical (50 steps) | - | - | - |
+| FV d32 f64 wind fixed | bit-identical (50 steps) | - | - | - |
+| A d64 f32 wind adaptive | 3e-02 / 9e-02 / 2e-01; 20 steps, dt s2 4e-04 | - | - | bit-identical (20 steps) |
+| B d64 f32 wind adaptive | 2e-02 / 1e-01 / 2e-01; 20 steps, dt s2 1e-03 | - | 1e-03 / 1e-02 / 9e-03; 20 steps, dt s5 2e-06 | bit-identical (20 steps) |
+| C d64 f32 wind adaptive | 5e-02 / 2e-01 / 2e-01; 20 steps, dt s2 6e-03 | - | 0 / 1e-06 / 1e-02; 20 steps, dt s10 9e-08 | bit-identical (20 steps) |
+| Clocal d64 f32 wind adaptive | 5e-02 / 2e-01 / 2e-01; 20 steps, dt s2 6e-03 | - | 0 / 1e-06 / 2e-02; 20 steps, dt s10 9e-08 | bit-identical (20 steps) |
+| FV d64 f32 wind adaptive | 0 / 4e-07 / 8e-07; 20 steps, dt s10 1e-07 | - | - | - |
 
-## 6. Not run, and caveats
+Notes on this table:
 
-- Native backend: not run (Pallas interpret mode everywhere; the bisection needed no native run).
-- float64: A ran pp1, pp0 and pp1m (pp1m bit-identical: U2 does not act in A, U3 does not exist in float64); B, C,
-  Clocal ran pp0 only, FV all four (CPU time: ~10 min per FD run). float32 pp1r fixed: A only; B, C, Clocal pp1r
-  ran adaptive (wind; B and C also cold).
-- D=64 ran wind-on adaptive float32 only: pp1 for all, pp1m for B, C, Clocal, pp1r for A, B, C, Clocal; no pp0.
-- Retry and floor counts come from harness hooks; no FV run hit the hard floor (0 cells on both sides) and no
-  production-setting (pp1) run retried a step.
-- B pp0 cold fixed: no fixed dt (main's adaptive run collapsed to dt = 0 after its NaN). The PP-off cold fixed runs
-  of A, C, Clocal use the tiny dt of a collapsing adaptive run and advance only ~1e-5 code units.
-- PP off is not a production setting: the cold runs reach NaN (A f32, B f32 and f64) or many retries on both sides;
-  equal NaN cells count as equal.
-- The harness stops each run after N steps, so the library prints its "stopped before t_end" warning: expected.
+- **Tiny steps.** The fixed dt is half the smallest dt of main's adaptive run, and with PP off that run collapses. The
+  pp0 fixed runs of A cold, B cold and wind (float64), C (all four) and Clocal (all but float32 wind) therefore
+  advance only 8e-7 to 1e-2 code units in 50 steps and say little about the evolution.
+- **B f32 pp0 cold fixed: FAILED** is the harness: main's adaptive run gave no usable dt, so the run was never made.
+- float64 with PP on was run for A and FV only in this matrix (cost: about 10 min per run); for B and Ccool see
+  section 5.4.
+- D=64 ran wind-on adaptive float32 only.
+- No FV run hit the hard floor (0 cells on both sides).
+- PP off is not a production setting.
+
+## 8. What this test does not show
+
+| not shown here | what else on the branch covers it |
+|---|---|
+| main against port with **compiled GPU kernels** | nothing yet: the GPU list of `README.md` is this test and has not been run. The port alone runs compiled (`port_smoke.sh` on one H200, gpu-marked tests, the golden comparisons on a GPU of `port/gpu_diag`), which shows that it works and matches single golden steps, not that whole runs equal main's |
+| **D > 64** | two native steps of A at D=256 (section 5.2); otherwise nothing yet. GPU list (D=128, 256), then the full runs of PORT_SPEC L2 |
+| the **40-45 Myr ramp-down** of the wind, and any time after about 11 Myr (A, C) or 28 Myr (B) | nothing yet end to end. `test_cgols_wind_golden.py` checks the source at four times of a schedule without a ramp-down. The full runs of PORT_SPEC L2 (75 Myr) pass through it |
+| **N = 1000 and 8000 clusters** | nothing yet end to end (all C runs here have 16). The cluster kernels have golden and mesh tests with a few clusters (`test_cgols_wind_golden.py`, `test_cgols_wind.py`). On HoreKa `run_horeka_c2048_pretest.sh` has a benchmark step with N=1000 |
+| **multi-process C and FV** | nothing yet: the smoke `mp2*` runs two processes of model A only. Planned on HoreKa: `run_horeka_c2048_pretest.sh` (C) and `run_horeka_fv_multinode_smoke.sh` (FV) |
+| four devices with compiled kernels | nothing yet against main; on the CPU section 5.4. The smoke `sharded4*`, `FV_sharded4` compare the port with itself |
+| restarts against main | impossible across the two checkpoint formats. Port against itself: smoke `*_restart*`, `test_sharded_restart.py`; planned: `run_horeka_restart_determinism.sh` |
+| the native backend in general | A only (section 5.2). Production runs Pallas; native = Pallas has unit tests, with a known exception where the dual-energy switch is active (`port/NATIVE_PALLAS_DUAL_ENERGY.md`) |
+| the cooling time-step limit (`CGOLS_COOLING_DT_LIMIT=1`), the CIE curve | golden unit tests (`test_cooling_port.py`) |
+| chemistry, PPM | `test_chemistry_port.py`, smoke `chem*`; `test_vl2_ppm.py`, smoke `FV_ppm*` |
+| step retries with PP on | never triggered in any run |
+
+The harness stops each run after N steps, so the library prints its "stopped before t_end" warning: expected.
