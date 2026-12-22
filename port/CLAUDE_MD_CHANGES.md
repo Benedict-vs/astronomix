@@ -148,7 +148,8 @@ traceability, typed containers, test setups, the docs site) stay valid.
     principle 1), so the next move to Leonard's main stays small."
 
 17. Add (CGOLS checkpoints): "cgols.py writes `<checkpoint directory>.numerics.json` beside
-    `data/cgols_checkpoints<TAG>/`: the numerics and physics switches of every leg. A restart with other switches stops
+    `data/cgols_checkpoints<TAG>/`: the numerics and physics switches of every leg and the commit of its code (another commit
+    at a restart is a NOTE in the log). A restart with other switches stops
     and lists them; `CGOLS_RESTART_CHANGE_NUMERICS=1` / `CGOLS_RESTART_CHANGE_PHYSICS=1` continue on purpose (a run
     that branches from another run's checkpoint). The file belongs to the checkpoints: whoever copies, moves or archives
     a checkpoint directory (HoreKa workspace, compgpu12, JARVIS) takes it along, under the directory's new name;

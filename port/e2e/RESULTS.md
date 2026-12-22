@@ -296,7 +296,14 @@ Pairs at D=32, 50 steps, float32, wind-on start, adaptive (port `2972f6cc`; star
   kpc; the density differs by up to 2e-2, by more than 1e-3 in 178 of 65536 cells, all within R = 2.1 kpc, and by
   6e-12 in the median cell. The gas mass of the box agrees to 6e-7 and its thermal energy to 3e-5. The error of main's
   field is smallest there (at most 1e-3), so this is the flow amplifying a small change, as it does with U2 (9e-2 in the
-  same case); that reading is inferred, not tested with a perturbed run of main.
+  same case).
+- Tested with a perturbed run of main (review of the late changes, 3(g):
+  `/export/scratch/bschuber/port_tools/review_late/REVIEW.md`):
+  main's own B run (D=32, float32, 50 steps) with the start pressure times (1 + 1e-6 noise) differs from the unperturbed
+  one by 8.3e-2 in v, in the same cell, and by 2.4e-2 in rho, with 147 cells above 1e-3; U4 gives 8.5e-2, and 2.2e-2 with
+  178 cells. To 73 Myr at D=32 the mass and energy fluxes through the 5 and 8 kpc planes, the box mass and the thermal
+  energy shift by at most 6e-4 with U4 and 8e-4 with the noise. So the effect of U4 is that of any small perturbation.
+  Not tested: a strong cool outflow at production resolution.
 
 ## 6. Bisection runs of the first matrix (D=32, float32, `e1/bisect/`)
 

@@ -94,9 +94,10 @@ unpadded ones.
   has 4, which would have tripled the error. Now every caller of the field (operator-split cooling, cooling in the
   stages, the reaction of the chemistry) hands on `gas_column_ghost_cells(config)`, and `_gas_column` leaves these cells
   out: the field does not depend on the number of layers, and it is the one of the frames and the analysis scripts,
-  which use unpadded columns. Unaffected: the point source and its line of sight, cached or not (they read the geometry
-  and a table of the analytic initial gas), the Jeans factor (local), and every run without ghost cells or without FUV
-  heating (the traced program is the same).
+  which use unpadded columns. The count has no default where a column is needed: a caller that leaves it out gets a
+  `ValueError` (0 for a state without ghost cells). Unaffected: the point source and its line of sight, cached or not
+  (they read the geometry and a table of the analytic initial gas), the Jeans factor (local), and every run without
+  ghost cells or without FUV heating (the traced program is the same).
   Size, main's rule against the port's on the initial state of model B (t = 0; `heating`: of the whole box; D = 32, 64,
   256 with 4 layers from the review, the first and the MHD row at D = 32 pinned by `test_fuv_gas_column.py`):
 
@@ -211,7 +212,8 @@ parse it).
   a negative density or pressure, and the first-order flux correction tests only the updated cells. A finite flux is
   returned by HLLC where density and pressure are both negative, by HLL with one of them negative and by HLLD with a
   negative pressure alone; by upstream's `HLLC_EINFELDT` never (natively, see the next entry). PLM has no such face
-  state.
+  state up to rounding: a face can go negative when three neighbouring cells span more than 14.7 decades in float32 (32
+  in float64); see the PLM item of the next entry.
   - Smallest example (HLLC, flux correction on, dx = 1/16, dt = 6.455e-3): gas at rest in a periodic row with
     rho = p = [0.01, 0.1, 0.01, 0.01, 0.1, 1, 0.01, 0.1]. At the face between cells 2 and 3 (both 0.01, counted from 0)
     the right state is rho = p = -0.005, the mass flux is +0.0083 and no cell is flagged. The new density of cell 3 is
@@ -236,6 +238,14 @@ parse it).
   - Decision: `_fv_stage_pallas_supported` refuses PPM with any solver but HLLC, with a warning; those stages run
     natively. PLM and donor cell keep the kernel with every solver. `cgols.py` refuses `CGOLS_FV_RECON=ppm` with
     `CGOLS_RIEMANN=hlle` at import (no runner sets it).
+  - PLM is safe in practice, not by construction (review of the late changes, 2(c)). Rounding makes a face negative by
+    about 6e-8 of the cell value in float32 only beyond the span above (0 of 1.6e7 random faces with 7 decades per
+    side, 4613 with 8). On such a row, with Triton's rule emulated on the CPU: with HLLC both sides flag the same cells;
+    with HLL as well, the flux stays finite and equal; with HLLC_EINFELDT the NaN is swallowed at stage level (256 cells
+    flagged natively, none in the kernel), though a full step showed no difference above 1e-7. With the floors of the
+    driver (1e-5 in p, 1e-4 in rho) it needs p > 5e9 or rho > 5e10 in code units; the sampled states (D = 32 and 64)
+    have p < 6e2 and rho < 3e3. Open: a GPU check of the compiled kernel with PLM and HLL / HLLC_EINFELDT on
+    production-like states (expected equal to native).
   - Measured on one H200 (`port/gpu_diag/ppm_nan_cells.py` at `9056b356`, before the fallback): the full VL2 step with
     the compiled kernel against the native step, largest difference over largest value (cells above 1e-4). "Silent":
     faces whose native flux is NaN and whose finite kernel flux enters unflagged cells.
@@ -251,8 +261,9 @@ parse it).
     | strong cold, float32 | 0.29 (64) | 0.42 (667) | 0.85 (814) | 85 in 151 |
     | strong vacuum, float32 | 0.32 (309) | 0 (0) | 0.15 (524) | 16 in 32 |
 
-  - HLLC: no silent face and equal failure codes in every case. Its two large float32 numbers are rounding, not the
-    kernel: the native step against itself moves as far (`port/gpu_diag/ppm_float32_rounding.py`, CPU, float32).
+  - HLLC: no silent face and equal failure codes in every case. Rounding alone is enough to explain its two large
+    float32 numbers: the native step against itself moves as far (`port/gpu_diag/ppm_float32_rounding.py`, CPU,
+    float32). The runs do not show that the kernel adds nothing of its own on these two states.
     Evaluated op by op instead of compiled: 0.29 on the cold state (137 cells) and 0.29 on the vacuum (99 cells). With
     every input value moved by 1 ulp: 0.63 and 0.53. PLM does the same (0.31 and 0.20 op by op). The causes differ:
     - cold state: the Mach numbers are 4e4 (median) to 4e7, and in 1871 of 2048 cells the internal energy is below the
@@ -313,6 +324,10 @@ Phase 2, core. Tasks in one batch touch disjoint files.
 | FV1 | D6 | `_integrators.py`, `_gravity_coupling.py`, `finalize_config` | one VL2 step with `SIMPLE_SOURCE` equals ours to rounding (golden state from main); Pallas stage is used (interpret mode) |
 | FV2 | F15: fused VL2 Pallas stage on a device mesh with ghost cells (upstream falls back to native there). In scope by Benedict's decision of 12-13: no run may fall back to the slow native stages. Kernel changes go through the `pallasify` workflow, not hand edits | `_stage_pallas.py`, `_pallas_helpers.py` | interpret mode on 4 CPU devices: sharded equals one device to rounding for splits (1,2,2,1) and (1,4,1,1), also with `first_order_flux_correction`; global ghost cells never flagged; then `run_horeka_fv_validate.sh` and the FV two-node smoke on HoreKa |
 | FV3 | F12: PPM reconstruction for the VL2 corrector (after FV2; small) | `_reconstruction.py`, `_stage.py`, `_stage_pallas.py`, `finalize_config` | PPM face values equal ours on a fixed state; native equals Pallas interpret; 3 ghost cells enforced; known limitation: D13 |
+
+The late changes (`82456d3b`..`27c9d3cf`: native energy flux, PPM with HLLC only, box-only FUV columns, backend rule of
+the tests, restart record) were reviewed on 12-22: no must-fix finding, the optional ones applied. Report:
+`/export/scratch/bschuber/port_tools/review_late/REVIEW.md`.
 
 Order: batch 2A = C0, C1, C2, C3. Batch 2B = C4a, C4b, C4c. Batch 2C = C5, FV1. FV2 runs in phase 3 (after FV1
 and C3), FV3 after FV2.
@@ -421,8 +436,9 @@ implement the rule above by itself:
 - Untracked scripts in the main checkout that use the registry or `load_loop_checkpoint` (`cgols_mock_ifu.py`,
   `cgols_setup_render.py`, `cgols_setup_rotate.py`) need the same API check if they are committed before the switch.
 - Checkpoints of the port have a sibling file `<checkpoint directory>.numerics.json`: the numerics and physics
-  switches of every leg, which cgols.py compares at a restart. It belongs to the checkpoint directory: copy, move and
-  archive it along (without it a restart only warns). The checkpoints of main have none.
+  switches of every leg, which cgols.py compares at a restart, and the commit of its code, of which a change is only
+  noted in the log. It belongs to the checkpoint directory: copy, move and archive it along (without it a restart only
+  warns); `run_ckpt_archiver.sh` and `chemistry_analysis/to_jarvis.sh` do. The checkpoints of main have none.
 - Re-run the trial merge against the then-current origin/main first: main may have moved.
 
 ## 7. Questions and answers (Benedict, 12-13)

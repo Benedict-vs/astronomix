@@ -14,8 +14,9 @@ overshoot to a face state with a negative density or pressure, and the stage kee
 finite and the update leaves its two cells with positive density and pressure, because the first-order flux correction
 tests the updated cells only, not the face states. HLLC returns a finite flux where density and pressure are both
 negative, HLL and HLLD already where the pressure alone is; ``HLLC_EINFELDT`` never does (its flux is not a number
-there, so both cells are corrected), and the face states of PLM are never negative. This holds for the native stage and
-the interpreted kernel. In the kernel compiled for a GPU ``max`` and ``min`` return the operand that is a number, which
+there, so both cells are corrected). PLM has no negative face state up to rounding: a face can go negative when three
+neighbouring cells span more than 14.7 decades in float32 (32 in float64). This holds for the native stage and the
+interpreted kernel. In the kernel compiled for a GPU ``max`` and ``min`` return the operand that is a number, which
 changes the wave speeds of such faces: HLLC gives the same fluxes there, but HLLC_EINFELDT returns finite ones and HLL
 and HLLD other values than the native stage. The stage therefore takes the kernel with PPM and HLLC only and runs
 natively with the other solvers (``_stage_pallas._fv_stage_pallas_supported``). Smallest example and counts:

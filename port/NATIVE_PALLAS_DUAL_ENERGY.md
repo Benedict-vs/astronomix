@@ -32,6 +32,9 @@ in only one run. 100 steps of Mach-30..60 flow: density 1e-3 to 6e-2 (2D/3D), up
    the dual energy (Jan 2025, `_euler_flux` takes primitives; there it is an identity).
 2. Positivity preservation: forward-Euler update at the proof's step limit, 115200 random strong cells. `e_E <= 0` after the
    update with `g = 4 e_E`: native 1657, stored E 0; with `g = 50 e_E`: 6633 and 325.
+   An independent test of the review of the late changes agrees (first-order LLF update of 2e6 random cold triples at the step
+   limit; cells with `e_E <= 0`, stored / rebuilt E): 0 / 0 up to `g = 1.1 e_E`, 0 / 10 at `4 e_E`, 1 / 458 at `50 e_E`
+   (`/export/scratch/bschuber/port_tools/review_late/REVIEW.md` 1(a), `scripts/pos.py`).
 3. Accuracy does not decide: 1D Mach-60 flow, smooth and shocked, 64 to 512 cells against 4096 without dual energy: the
    errors of both agree to a few per cent (most to 1 %) and converge alike; the first-order `g` dominates them.
 4. Conservation does not decide: both fluxes are single-valued per interface. Periodic box, 1 and 100 steps: the flux update
@@ -80,9 +83,10 @@ the Pallas guide 4.6 comes from a script that is not in the repository. The PP1 
   2.1e-15 (tolerance 1e-12); the strong ones keep their distance to main (7.1e-5, 4.7e-3). No golden changed. Golden
   defaults, wind and cooling goldens have no dual energy or no flux; the chemistry golden with dual energy is the reaction update alone.
 
-**Left open, on the Pallas side:** ideal MHD with PP and dual energy. The recombination behind the kernel (`_weno_pallas.py`, call of
-`mhd_physical_flux`) takes a cell flux with the pressure from `E`, not the switched one that the kernel's split fluxes have. Its
-docstring says so. Difference 4e-4 with an active switch; 3e-13 with the switched pressure put in. Strict xfail. This path is what
+**Left open, on the Pallas side:** ideal MHD with PP and dual energy. The recombination behind the kernel (calls of
+`mhd_physical_flux` at `_weno_pallas.py:2916`, forward, and `:3646`, adjoint) takes a cell flux with the pressure from
+`E`, not the switched one that the kernel's split fluxes have. Its docstring says so. Difference 4e-4 with an active switch; 3e-13 with the switched pressure put in (the review: 1.5e-4 at `g = 1.1 e_E`, 1.3e-2 at
+`10 e_E`, and 1.6e-13 with the switched pressure put into that function). Strict xfail. This path is what
 MHD runs of `cgols.py` use, so changing it changes their numbers where the switch is active: a decision of its own.
 
 ## For the upstream author
