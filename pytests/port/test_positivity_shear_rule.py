@@ -7,7 +7,8 @@ fork's rule before the port) and keeps upstream's corrected limiter.
 * ``test_rule_of_every_gas`` / ``test_rejected_where_it_has_no_effect``: the fields that keep their own speed for every
   gas and dimensionality, with the flag as on the fork's main, without it as upstream; ``finalize_config`` refuses the
   flag where it has no effect.
-* ``test_flag_off_equals_upstream``: the fluxes (bit for bit on the CPU) and one step equal clean upstream's.
+* ``test_flag_off_equals_upstream``: the fluxes (bit for bit on the CPU, elsewhere to the measured rounding of
+  ``FLUX_ROUNDING_OFF_CPU``) and one step equal clean upstream's.
 * ``test_smooth_*_equal_main``: where the limiter does not act the flag gives the fork's old result: fluxes bit for
   bit on the CPU, one step and short runs (LSRK4, WENO-Z; open and periodic, with and without the dual energy) to
   rounding (the switch is inactive in these states: e / E > 0.85; with the dual energy the energy flux takes the
@@ -96,6 +97,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import _shear_rule_cases as cases  # noqa: E402
+from _backend_rule import assert_bitwise_on_cpu, on_cpu  # noqa: E402
 
 pytestmark = pytest.mark.x64
 
@@ -115,6 +117,23 @@ ROUNDING = 1e-12
 #: by a few 1e-12.
 LIMITED_FLUX_ROUNDING = 2e-5
 LIMITED_RUN_ROUNDING = 1e-10
+
+#: Off the CPU the fluxes without the flag are compared with the CPU golden to rounding (``_backend_rule.py``): the
+#: largest difference per direction and variable relative to its largest flux, and the largest fraction of values that
+#: differ by more than ``ROUNDING``. The largest difference is three times the response of the flux to one unit in the
+#: last place of the input (12 random perturbations on the CPU: 1.3e-5 and 1.9e-7; one H200 against the golden: 1.3e-12
+#: and 1.2e-7), the fraction about twice that of the values which respond by more (0.4 % and 7 %). What amplifies the
+#: rounding is the WENO reconstruction, not the limiter (the response is the same with theta = 1, and at most 1e-10
+#: with the first-order flux):
+#: * strong: next to the cloud two smoothness indicators of order 1e3 are equal and the third is zero, so the WENO-Z
+#:   weights read the rounding of ``tau = |IS_0 - IS_2|`` against ``epsilon`` = 1e-7 (2e-14 with constant weights);
+#: * adversarial: gas with a sound speed of 3e-4 next to gas at a velocity of 65. The left eigenvectors of the cold
+#:   interface scale with 1 / c^2 = 1e7, the characteristic differences reach 1e11 and cancel in the flux.
+#: The measurement: ``port/gpu_diag/measure_shear_rule.py``.
+FLUX_ROUNDING_OFF_CPU = {"smooth": (ROUNDING, 0.0), "strong": (4e-5, 0.01), "adversarial": (6e-7, 0.15)}
+
+#: The same for one step of the strong flow without the flag (response 4.2e-9).
+STRONG_STEP_ROUNDING_OFF_CPU = 1.3e-8
 
 _BOUNDARIES = {
     "open": BoundarySettings1D(OPEN_BOUNDARY, OPEN_BOUNDARY),
@@ -216,11 +235,13 @@ def _relative_difference(state, reference):
     return float(np.max(np.abs(state - reference) / np.where(scale > 0.0, scale, 1.0)))
 
 
-def _assert_fluxes_equal(fluxes, reference):
-    """Equal to rounding, bit for bit on the CPU."""
-    assert max(_relative_difference(*pair) for pair in zip(fluxes, reference)) <= ROUNDING
-    if jax.default_backend() == "cpu":
-        np.testing.assert_array_equal(fluxes, reference)
+def _assert_fluxes_equal(fluxes, reference, name):
+    """Bit for bit on the CPU, elsewhere to the rounding of the state ``name`` (``FLUX_ROUNDING_OFF_CPU``)."""
+    largest, fraction = FLUX_ROUNDING_OFF_CPU[name]
+    scale = np.max(np.abs(reference), axis=(2, 3, 4), keepdims=True)
+    assert_bitwise_on_cpu(fluxes, reference, largest * scale, f"fluxes of {name}")
+    differing = np.mean(np.abs(fluxes - reference) > ROUNDING * scale)
+    assert differing <= fraction, f"fluxes of {name}: {differing:.2%} of the values differ by more than {ROUNDING}"
 
 
 # -------------------------------------------------------------
@@ -309,15 +330,16 @@ def test_note_without_dual_energy(own_speed, dual_energy, capsys):
 def test_flag_off_equals_upstream(name):
     """The fluxes without the flag are clean upstream's; so is one step (below)."""
     golden = _golden("upstream")
-    _assert_fluxes_equal(_fluxes(cases.FLUX_STATES[name](), own_speed=False), golden[f"flux_{name}"])
+    _assert_fluxes_equal(_fluxes(cases.FLUX_STATES[name](), own_speed=False), golden[f"flux_{name}"], name)
+    tolerance = ROUNDING if on_cpu() or name == "smooth" else STRONG_STEP_ROUNDING_OFF_CPU
     for run in (key[len("run_"):] for key in golden if key.startswith(f"run_{name}")):
-        assert _relative_difference(_run_case(run, own_speed=False), golden[f"run_{run}"]) <= ROUNDING
+        assert _relative_difference(_run_case(run, own_speed=False), golden[f"run_{run}"]) <= tolerance
 
 
 def test_smooth_fluxes_equal_main():
     """In smooth flow the flag gives the fork's old fluxes; the common speed does not."""
     reference = _golden("main")["flux_smooth"]
-    _assert_fluxes_equal(_fluxes(cases.smooth_fields(), own_speed=True), reference)
+    _assert_fluxes_equal(_fluxes(cases.smooth_fields(), own_speed=True), reference, "smooth")
     assert _relative_difference(_fluxes(cases.smooth_fields(), own_speed=False), reference) > 1e-4
 
 
