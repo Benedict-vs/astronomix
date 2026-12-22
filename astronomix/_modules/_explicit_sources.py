@@ -52,7 +52,7 @@ from astronomix._fluid_equations._equations import (
     primitive_state_from_conserved,
 )
 from astronomix._modules._conduction._conduction import conduction_source
-from astronomix._modules._cooling._cooling import update_pressure_by_cooling
+from astronomix._modules._cooling._cooling import gas_column_ghost_cells, update_pressure_by_cooling  # fork: the first
 from astronomix._modules._cooling._simple_mixing_cooling import update_pressure_by_cooling_mixing
 from astronomix._modules._gravity._gravity import _fd_gravity_source
 from astronomix._modules._resistivity._resistivity import (
@@ -204,10 +204,12 @@ def explicit_sources(
                 dt,
                 grid_spacing=config.grid_spacing,
                 # fork: the FUV heating reads the cell centres and the time at the start of the step (PORT_SPEC D2,
-                # D4); the backend selects the fused kernel of CoolingConfig.pallas_subcycling.
+                # D4); the backend selects the fused kernel of CoolingConfig.pallas_subcycling; the gas
+                # columns of the FUV field leave the ghost cells out.
                 helper_data=helper_data,
                 time=params.step_start_time,
                 backend_config=config.backend_config,
+                num_ghost_cells=gas_column_ghost_cells(config),
             )
         else:
             cooled_primitive_state = update_pressure_by_cooling_mixing(

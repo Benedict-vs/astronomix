@@ -60,6 +60,7 @@ from astronomix._modules._cooling._cooling_tabulated import (
 )
 from astronomix.option_classes.simulation_config import (
     FIELD_TYPE,
+    GHOST_CELLS,
     STATE_TYPE,
     SimulationConfig,
 )
@@ -1142,6 +1143,13 @@ def fuv_line_of_sight_factor(
     return jnp.exp(-tau)
 
 
+def gas_column_ghost_cells(config: SimulationConfig) -> int:
+    """The ghost cells at either end of a gas column of the state of a run (static), which every caller of the FUV
+    field hands on as ``num_ghost_cells``: the columns hold the cells of the box only, so the field does not depend on
+    the number of ghost layers (the fork's main summed the ghost cells too)."""
+    return config.num_ghost_cells if config.boundary_handling == GHOST_CELLS else 0
+
+
 def _gas_column(density: FIELD_TYPE, column_spacing: float, num_ghost_cells: int = 0) -> FIELD_TYPE:
     """The gas column of every (x, y) column along the last axis (kept with length 1), without its
     ``num_ghost_cells`` ghost cells at either end."""
@@ -1313,6 +1321,7 @@ def fuv_radiation_field(
         "registered_variables",
         "grid_spacing",
         "backend_config",
+        "num_ghost_cells",
     ),
 )
 def update_pressure_by_cooling(
@@ -1325,6 +1334,7 @@ def update_pressure_by_cooling(
     helper_data=None,
     time: float = 0.0,
     backend_config=None,
+    num_ghost_cells: int = 0,
 ) -> STATE_TYPE:
     """
     Apply cooling to the pressure of the primitive state for one time step.
@@ -1351,6 +1361,11 @@ def update_pressure_by_cooling(
             Pallas backend and ``CoolingConfig.pallas_subcycling`` the
             sub-cycled update runs as a fused kernel; ``None`` (default) keeps
             the native update.
+        num_ghost_cells: The ghost cells per side of the state (static;
+            ``gas_column_ghost_cells`` of the run's configuration), which the
+            gas columns of the FUV field leave out; used only with
+            ``fuv_point_source_heating``. 0 (default): a state without ghost
+            cells.
 
     Returns:
         The primitive state with the pressure updated by cooling.
@@ -1388,6 +1403,7 @@ def update_pressure_by_cooling(
             cooling_config.fuv_disk_source,
             helper_data,
             time,
+            num_ghost_cells,
         )
         heating_rate = heating_rate * field
     with_heating = (

@@ -35,7 +35,7 @@ from astronomix.option_classes.simulation_params import SimulationParams
 from astronomix.variable_registry.registered_variables import RegisteredVariables
 
 # astronomix functions
-from astronomix._modules._cooling._cooling import update_pressure_by_cooling
+from astronomix._modules._cooling._cooling import gas_column_ghost_cells, update_pressure_by_cooling
 from astronomix._modules._cooling._simple_mixing_cooling import update_pressure_by_cooling_mixing
 
 
@@ -124,6 +124,7 @@ def post_step_updates(
                 helper_data=helper_data,
                 time=mid_step_time,
                 backend_config=config.backend_config,
+                num_ghost_cells=gas_column_ghost_cells(config),
             )
         primitive_state = _resync_internal_energy(primitive_state, params, registered_variables)
 
