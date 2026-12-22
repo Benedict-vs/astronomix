@@ -19,6 +19,9 @@ fork's rule before the port) and keeps upstream's corrected limiter.
   limiter of the fork's main (golden fluxes) does not.
 * ``test_own_speed_needs_densities_above_the_floor``: the limit of the guarantee, a counterexample below
   ``params.minimum_density``.
+* ``test_dual_energy_is_the_net_below_the_floor`` / ``test_note_without_dual_energy``: that counterexample as a run
+  stays valid with the dual energy and ends at a negative pressure without it, also with the step retry;
+  ``finalize_config`` prints a note for the flag without the dual energy.
 * ``test_pallas_*``, ``test_four_devices_equal_one``: the kernels (interpret mode) with the flag, their adjoint, and
   the run on a device mesh.
 * ``test_shear_wave_*``, ``test_kelvin_helmholtz_*``: the flag gives the lower dissipation of shear motion.
@@ -71,6 +74,7 @@ from astronomix import (
     BoundarySettings,
     BoundarySettings1D,
     FDSolverConfig,
+    PositivityConfig,
     SimulationConfig,
     SimulationParams,
 )
@@ -283,6 +287,14 @@ def test_rejected_where_it_has_no_effect(options, solver_options):
         finalize_config(config, shape)
 
 
+@pytest.mark.parametrize("own_speed, dual_energy", [(True, False), (True, True), (False, False)])
+def test_note_without_dual_energy(own_speed, dual_energy, capsys):
+    """The flag without the dual energy is accepted (it reproduces old runs) with a note that names the risk."""
+    _problem(cases.smooth_fields(), own_speed, dual_energy=dual_energy)
+    noted = "weno_positivity_shear_own_speed is ON without dual_energy" in capsys.readouterr().out
+    assert noted == (own_speed and not dual_energy)
+
+
 # -------------------------------------------------------------
 # ==================== ↑ Configuration ↑ ======================
 # -------------------------------------------------------------
@@ -401,6 +413,17 @@ def test_update_stays_positive_at_shear_interfaces(name, axis):
     assert _inadmissible_cells(fields, _fluxes(fields, own_speed=True)) == 0
 
 
+def _shear_jump_below_the_floor():
+    """Uniform cold gas (density 0.5, pressure 1e-3) at rest along x with a jump of the tangential velocity."""
+    column = np.arange(16)[:, None] * np.ones((1, 8))
+    return {
+        "density": np.full(column.shape, 0.5),
+        "velocity_x": np.zeros(column.shape),
+        "velocity_y": np.where(column < 8, 3.0, 2.0),
+        "gas_pressure": np.full(column.shape, 1e-3),
+    }
+
+
 def test_own_speed_needs_densities_above_the_floor():
     """
     The limit of the guarantee (``mass_free_modes``): in gas at half of ``params.minimum_density`` the interface
@@ -408,16 +431,38 @@ def test_own_speed_needs_densities_above_the_floor():
     along the normal (density 0.5, floor 1, pressure 1e-3) then gives a negative pressure with the own speed, not with
     the common one; with the floor at the density both hold.
     """
-    column = np.arange(16)[:, None] * np.ones((1, 8))
-    fields = {
-        "density": np.full(column.shape, 0.5),
-        "velocity_x": np.zeros(column.shape),
-        "velocity_y": np.where(column < 8, 3.0, 2.0),
-        "gas_pressure": np.full(column.shape, 1e-3),
-    }
+    fields = _shear_jump_below_the_floor()
     assert _inadmissible_cells(fields, _fluxes(fields, own_speed=True, minimum_density=1.0)) > 0
     assert _inadmissible_cells(fields, _fluxes(fields, own_speed=False, minimum_density=1.0)) == 0
     assert _inadmissible_cells(fields, _fluxes(fields, own_speed=True, minimum_density=0.5)) == 0
+
+
+@pytest.mark.parametrize("step_retry", [False, True])
+def test_dual_energy_is_the_net_below_the_floor(step_retry):
+    """
+    The same counterexample as a run (LSRK4, CFL number 0.9 as the CGOLS driver, floor 1, to t = 0.05). With the dual
+    energy it stays valid (smallest pressure 9.5e-4 of initially 1e-3). Without it the pressure ends at -0.016, and the
+    step retry does not change that: the statement of the field's documentation. If the last assertion fails because
+    the pressure stays positive, correct that documentation and the refusal in cgols.py (CGOLS_PP_SHEAR).
+    """
+
+    def final_state(own_speed, dual_energy):
+        config, params, registered_variables, state = _problem(
+            _shear_jump_below_the_floor(),
+            own_speed,
+            dual_energy=dual_energy,
+            fixed_timestep=False,
+            end_time=0.05,
+            minimum_density=1.0,
+            positivity_config=PositivityConfig(step_retry=step_retry),
+        )
+        final = np.asarray(time_integration(state, config, params._replace(C_cfl=0.9), registered_variables))
+        assert np.all(np.isfinite(final)) and np.all(final[registered_variables.density_index] > 0.0)
+        return final[registered_variables.pressure_index]
+
+    assert np.min(final_state(own_speed=True, dual_energy=True)) > 9e-4
+    assert np.min(final_state(own_speed=False, dual_energy=False)) > 0.0
+    assert np.min(final_state(own_speed=True, dual_energy=False)) < -0.01
 
 
 # -------------------------------------------------------------

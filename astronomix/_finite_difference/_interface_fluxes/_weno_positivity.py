@@ -111,6 +111,21 @@ def mass_free_modes(config: SimulationConfig) -> tuple:
     densities at or above ``params.minimum_density`` (below it the interface
     density is floored and the shift jump can remove internal energy).
 
+    Two more limits hold for the common speed as well. With the dual energy
+    the flux of a cell selected by the switch carries the pressure of the
+    advected ``g``, so the internal energy ``e_E`` of the total energy is only
+    guaranteed to stay positive while ``g`` is not above it (measured with
+    both rules on adversarial cells: ``e_E <= 0`` in none for ``g <= e_E``, in
+    0.7 % for ``g = 1.1 e_E``, in 4 to 5 % for ``g = 4 e_E``; the density stays
+    positive). And the proof takes one forward-Euler stage with
+    ``dt / dx sum_axes (alpha_left + alpha_right) <= 1``, i.e. a CFL number of
+    at most 0.5 in the worst cell. The CGOLS driver runs LSRK4, which is not a
+    convex combination of such stages, at 0.9: there neither rule is formally
+    covered. What protects those runs is the dual-energy switch (the pressure
+    is recovered from the floored ``g`` where ``e_E`` fails) and, for a
+    non-positive density or a non-finite value,
+    ``PositivityConfig.step_retry``.
+
     Args:
         config: The simulation configuration.
 

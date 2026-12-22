@@ -1322,12 +1322,22 @@ DUAL_ENERGY = os.environ.get("CGOLS_DUAL_ENERGY", "1") == "1"
 #                      For the comparison of the port with them, or if the
 #                      shear dissipation matters. The positivity proof then
 #                      needs densities above params.minimum_density (1e-4
-#                      below); the step retry is the net where it does not hold.
+#                      below), which many runs undershoot in some cells. The
+#                      net there is the dual energy: the pressure is taken from
+#                      the floored g. The step retry is not (without the dual
+#                      energy own needed 30 retries in 5 steps of a crop of a
+#                      model-B state and 3 of them stayed at p < 0), so own
+#                      with CGOLS_DUAL_ENERGY=0 is refused.
 PP_SHEAR = os.environ.get("CGOLS_PP_SHEAR", "common")
 if PP_SHEAR not in ("common", "own"):
     raise ValueError(f"CGOLS_PP_SHEAR must be 'common' or 'own', got {PP_SHEAR!r}")
 if PP_SHEAR == "own" and not PP_WENO:
     raise ValueError("CGOLS_PP_SHEAR=own requires CGOLS_PP_WENO=1 (it is a rule of that flux)")
+if PP_SHEAR == "own" and not DUAL_ENERGY:
+    raise ValueError(
+        "CGOLS_PP_SHEAR=own requires CGOLS_DUAL_ENERGY=1: in gas below the density floor this rule can give a "
+        "negative pressure, only the dual energy catches it, and the step retry does not rescue such a step"
+    )
 # WENO nonlinear weights: WENO-Z (Borges et al. 2008, default) keeps the optimal
 # weights at smooth extrema and is less dissipative than Jiang-Shu - it resolves
 # the KH mixing at the wind-disk interface and avoids the asymmetric halo

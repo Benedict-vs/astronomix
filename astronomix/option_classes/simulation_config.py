@@ -716,8 +716,17 @@ class FDSolverConfig(NamedTuple):
     #: a supersonic shear jump can get a negative pressure, e.g. density 0.5 at
     #: a floor of 1, pressure 1e-3, tangential velocities 3 and 2; the common
     #: speed holds down to (gamma - 1) / (2 gamma) of the floor (a fifth for
-    #: gamma = 5/3). ``PositivityConfig.step_retry`` is the net for such cells.
-    #: ``finalize_config`` rejects it where it has no effect: without
+    #: gamma = 5/3). The net for such cells is ``dual_energy``: where the
+    #: total energy leaves too little internal energy, the pressure comes from
+    #: the separately advected g, which is floored, so it stays positive.
+    #: ``PositivityConfig.step_retry`` is no substitute: without the dual
+    #: energy halving the step does not rescue such a cell (this example ends
+    #: at a negative pressure with it too), so ``finalize_config`` prints a
+    #: note for ``True`` without ``dual_energy``. Two limits of the proof hold
+    #: for both speeds: with the dual energy g must not lie above the
+    #: internal energy of the total energy, and the CFL number must be at most
+    #: 0.5 per forward-Euler stage (see ``mass_free_modes``).
+    #: ``finalize_config`` rejects the flag where it has no effect: without
     #: ``weno_positivity_preserving``, in MHD, for a barotropic gas (its shear
     #: waves always keep their own speed) and in 1D. Native and Pallas.
     weno_positivity_shear_own_speed: bool = False
@@ -2016,6 +2025,14 @@ def finalize_config(config: SimulationConfig, state_shape) -> SimulationConfig:
             raise ValueError(
                 "weno_positivity_shear_own_speed requires weno_positivity_preserving and ideal-gas "
                 "hydrodynamics (no MHD) in 2D or 3D; it has no effect elsewhere."
+            )
+        # fork: a note, not an error: the fork's old runs without the dual energy can still be reproduced.
+        if config.solver_config.weno_positivity_shear_own_speed and not config.solver_config.dual_energy:
+            print(
+                "NOTE: solver_config.weno_positivity_shear_own_speed is ON without dual_energy. In gas below "
+                "params.minimum_density a supersonic shear jump can then give a negative pressure, and "
+                "positivity_config.step_retry does not rescue such a step. Turn dual_energy on, or the flag off, "
+                "unless this reproduces an old run."
             )
 
         # The scheme and what goes with it.
