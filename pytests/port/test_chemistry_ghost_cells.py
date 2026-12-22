@@ -16,6 +16,7 @@ port before this fix) kept four, and the last right-hand sides read the opposite
 * ``test_four_layers_equal_main``, ``test_more_layers_against_main`` (golden d of ``make_golden_chemistry.py``): with
   the fork's four layers forced the port ends in main's state bit for bit, so the layers are the only difference; with
   the layers the port sets, the gas is still main's bit for bit and the species differ by at most the bound given.
+  (Bit for bit at the same number of CPU threads; on a GPU to rounding, ``TRANSPORT_EPS``.)
 
 The runs carry hydrogen and helium without reactions; the reaction call at the end of a run needs diffrax.
 
@@ -65,7 +66,7 @@ if _HERE not in sys.path:
 import _chemistry_cases as cases  # noqa: E402
 from test_chemistry_port import (  # noqa: E402
     GOLDEN,
-    _assert_equal_to_rounding,
+    _assert_transported,
     _cgols_like_fuv_sources,
     _four_device_sharding,
     _needs,
@@ -266,7 +267,10 @@ def test_four_layers_equal_main(golden, name):
     """With the fork's four ghost layers the port ends in the fork's state (bit for bit at the same number of
     threads): the layers are the only thing that differs in ``test_more_layers_against_main``."""
     _needs("diffrax")
-    _assert_equal_to_rounding(_boundary_run(name, cases.MAIN_GHOST_LAYERS), golden[f"boundary/{name}"])
+    registered_variables = cases.boundary_problem(name)[3]
+    _assert_transported(
+        _boundary_run(name, cases.MAIN_GHOST_LAYERS), golden[f"boundary/{name}"], "four layers", registered_variables
+    )
 
 
 @pytest.mark.parametrize("name", cases.BOUNDARY_CASES)
@@ -275,6 +279,6 @@ def test_more_layers_against_main(golden, name):
     opposite edge of the fork's padded array differ (``BOUND_AGAINST_MAIN``)."""
     _needs("diffrax")
     (gas, species), (gas_main, species_main) = _split(_boundary_run(name)), _split(golden[f"boundary/{name}"])
-    _assert_equal_to_rounding(gas, gas_main)
+    _assert_transported(gas, gas_main, "gas", cases.boundary_problem(name)[3])
     difference = np.abs(species - species_main).max()
     assert 0.0 < difference < BOUND_AGAINST_MAIN[name], difference

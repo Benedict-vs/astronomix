@@ -29,6 +29,10 @@ The chemistry module on the port (``port/PORT_SPEC.md`` D2, D3, D8, D9; task M3)
 * ``test_co_cooling_table_errors``: ``co_cooling=True`` without a table.
 * ``test_element_totals_with_the_wind``: element totals in a short run with the CGOLS wind and reactions.
 
+The golden comparisons are to a few ulp on the CPU, where the references were made; on a GPU the transport is compared
+in units of the rounding of the largest value of a variable and the reactions in units of the solver's tolerance
+(``TRANSPORT_EPS``, ``REACTION_TOLERANCES``).
+
 The golden tests need the reaction solvers of the case (diffrax; the kernel also gradsolve and warp-lang) and skip
 without them; the transport, the registry and the emulator need none. A merge gate runs this file with the chemistry
 environment (``port/PORT_SPEC.md``, section 5).
@@ -86,6 +90,7 @@ for _directory in (_HERE, os.path.join(os.path.dirname(_HERE), "chemistry")):
         sys.path.insert(0, _directory)
 
 import _chemistry_cases as cases  # noqa: E402
+from _backend_rule import assert_within, largest_per_variable, on_cpu  # noqa: E402
 from _requirements import needs as _needs  # noqa: E402
 
 # the module: the package exports a function of the same name
@@ -100,6 +105,54 @@ GOLDEN = os.path.join(_HERE, "golden", "chemistry_main.npz")
 #: threads, and a cell at the edge of a split can round differently: the golden (32 threads) and a run on 16 threads
 #: differ by up to 3 units in the last place in a few cells of the transport. The comparisons allow this many.
 ULPS = 8
+
+#: Off the CPU, in float64 eps of the largest value of the variable: the transport, the step, the clock run and the runs
+#: with open boundaries. One H200 (2026-12-22, ``port/gpu_diag``) differs by up to 6 eps. In ulps of the cell itself that
+#: is up to 7e5 (1.1e9 for a velocity near zero): next to a front the flux difference and the upwind value are small
+#: differences of terms of the size of the front, and a trace abundance carries their rounding. The CPU does the same
+#: when its input moves by one ulp (up to 1.1e6 ulp of the cell, 5 eps of the largest value).
+TRANSPORT_EPS = 16
+#: Off the CPU, in units of the solver's error test ``atol + rtol |y|`` (rtol 1e-8): an adaptive solver answers rounding
+#: below its tolerance, not at rounding level, because the rounding moves its step sizes and Newton iterations. Measured
+#: on one H200 (2026-12-22) / largest response of the CPU to an input moved by one ulp: Kvaerno5 0.34 / 1.5 (its own
+#: error in that cell is 168), the kernel 0.074 / 0.46, the hybrid 1.3e-4 / 4.1e-4. The bounds are two to three times
+#: the larger number. The emulator has no error test: 3.4e-7 is 37 ulp, the rounding of a log10 that comes back through
+#: ``10**`` (moving its logarithms by one ulp on the CPU gives up to 68 ulp).
+REACTION_TOLERANCES = {"kvaerno5": 3.0, "kernel": 1.0, "emulator": 1.4e-6, "hybrid": 1.2e-3}
+
+
+def _assert_transported(actual, desired, label, registered_variables=None):
+    """On the CPU to ``ULPS`` of every element, elsewhere to ``TRANSPORT_EPS`` of the largest value of the variable; for
+    the velocities of a state (``registered_variables`` given) of the largest signal speed."""
+    if on_cpu():
+        _assert_equal_to_rounding(actual, desired)
+        return
+    desired = np.asarray(desired)
+    scale = largest_per_variable(desired) if desired.ndim > 3 else np.max(np.abs(desired))
+    if registered_variables is not None:
+        velocities = np.asarray(list(registered_variables.velocity_index))
+        density, pressure = desired[registered_variables.density_index], desired[registered_variables.pressure_index]
+        scale[velocities] = np.max(np.abs(desired[velocities])) + np.sqrt(np.max(cases.GAMMA * pressure / density))
+    assert_within(actual, desired, TRANSPORT_EPS * np.finfo(np.float64).eps * scale, label)
+
+
+def _assert_reacted(actual, desired, case, registered_variables, chemistry_params):
+    """On the CPU to ``ULPS`` of every element; elsewhere the species, the pressure and ``g`` to
+    ``REACTION_TOLERANCES`` of the solver's error test, the other variables exactly."""
+    if on_cpu():
+        _assert_equal_to_rounding(actual, desired)
+        return
+    desired = np.asarray(desired)
+    factor = REACTION_TOLERANCES[cases.REACTION_CASES[case]["solver"]]
+    allowed = np.zeros(desired.shape)
+    rtol, atol = float(chemistry_params.rtol), float(chemistry_params.atol)
+    species = slice(registered_variables.chemistry_species_index, None)
+    allowed[species] = factor * (atol + rtol * np.abs(desired[species]))
+    energies = [registered_variables.pressure_index]
+    if registered_variables.internal_energy_active:
+        energies.append(registered_variables.internal_energy_index)
+    allowed[energies] = factor * rtol * np.abs(desired[energies])
+    assert_within(actual, desired, allowed, case)
 
 
 def _assert_equal_to_rounding(actual, desired, ulps=ULPS):
@@ -173,10 +226,12 @@ def test_registry_without_chemistry_is_upstream():
 @pytest.mark.parametrize("case", list(cases.REACTION_CASES))
 def test_reaction_equals_main(golden, scratch, case):
     _needs(*_solver_modules(case))
-    state = cases.reaction_case(scratch, case)[3]
+    _, params, registered_variables, state = cases.reaction_case(scratch, case)[:4]
     np.testing.assert_array_equal(np.asarray(state), golden[f"reaction/{case}/input"])
     reacted = np.asarray(cases.per_step_reaction(scratch, case))
-    _assert_equal_to_rounding(reacted, golden[f"reaction/{case}/output"])
+    _assert_reacted(
+        reacted, golden[f"reaction/{case}/output"], case, registered_variables, params.chemistry_params
+    )
     if case != "kvaerno5_subcycle_skip":
         assert np.abs(reacted - np.asarray(state)).max() > 0.0
 
@@ -230,20 +285,21 @@ def test_chemistry_before_the_user_update():
 @pytest.mark.parametrize("case", list(cases.TRANSPORT_CASES))
 def test_transport_equals_main(golden, case):
     abundances, source_density, reattached = cases.transport_pieces(case)
-    _assert_equal_to_rounding(abundances, golden[f"transport/{case}/abundances"])
+    _assert_transported(abundances, golden[f"transport/{case}/abundances"], "abundances")
     key = f"transport/{case}/source_density"
     assert (source_density is None) == (key not in golden)
     if source_density is not None:
-        _assert_equal_to_rounding(source_density, golden[key])
+        _assert_transported(source_density, golden[key], "source density")
         assert float(jnp.sum(source_density)) > 0.0
-    _assert_equal_to_rounding(reattached, golden[f"transport/{case}/reattached"])
+    _assert_transported(reattached, golden[f"transport/{case}/reattached"], "reattached")
 
 
 @pytest.mark.parametrize("case", list(cases.TRANSPORT_CASES))
 def test_step_equals_main(golden, case):
     """One LSRK4 step of ``_evolve_state_fd`` with the species: the hydro of the port and of the fork agree bit for
     bit on this problem (at the same number of threads), so the whole state does."""
-    _assert_equal_to_rounding(cases.evolve_one_step(case), golden[f"evolve/{case}"])
+    registered_variables = cases.transport_case(case)[2]
+    _assert_transported(cases.evolve_one_step(case), golden[f"evolve/{case}"], "one step", registered_variables)
 
 
 def test_species_reattached_last():
@@ -336,7 +392,7 @@ def test_clock_equals_main(golden, monkeypatch):
     final = np.asarray(time_integration(state, config, params, registered_variables))
     jax.effects_barrier()
     _assert_equal_to_rounding(np.asarray(calls), golden["clock/reaction_steps"])
-    _assert_equal_to_rounding(final, golden["clock/final"])
+    _assert_transported(final, golden["clock/final"], "final state", registered_variables)
 
 
 def _counter_growth(final, initial, registered_variables):
