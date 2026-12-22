@@ -21,6 +21,8 @@
 #      PPM, unsharded vs split (1,2,2,1); cgols_vl2_probe.py reports which VL2
 #      stage path was traced (a silent native fallback shows up there), and
 #      cgols_fv_validate_compare.py compares the frames.
+#      The PLM pair agrees to rounding that grows slowly; the PPM pair may differ by
+#      1e-2 to 1e-1 (PPM's limiter is discontinuous, main does the same).
 #   2. memory: CGOLS_BENCH_STEPS fixed steps at (1,2,2,1) for FV PLM / FV PPM / FD
 #      at 512^3 and 1024^3 - compiled per-device size (printer says "MB", means
 #      MiB) plus the nvidia-smi peak per card, and the post-compile s/step.
@@ -37,14 +39,9 @@
 #   sbatch --partition=dev-gpu-h100 --time=01:00:00 --export=ALL,FVVAL_DIMS=512 run_horeka_fv_validate.sh
 #
 # Everything lands in cgols_logs/fvval_<jobid>/ (summary.txt = the short answer).
+# FVVAL_RECONS (default "plm ppm") selects the reconstructions, e.g. PLM only:
 #
-# Upstream port (task G2): the PPM corrector is not ported yet (task FV3), and
-# cgols.py stops at import with CGOLS_FV_RECON=ppm (it says so). The PPM cases
-# therefore run only when asked for: FVVAL_RECONS="plm ppm" (default "plm"),
-# once FV3 is in.
-# port-note: CGOLS_FV_RECON=ppm fails loudly until task FV3; opt-in via FVVAL_RECONS
-#
-#   sbatch --export=ALL,FVVAL_RECONS="plm ppm" run_horeka_fv_validate.sh
+#   sbatch --export=ALL,FVVAL_RECONS=plm run_horeka_fv_validate.sh
 
 export CGOLS_SITE="${CGOLS_SITE:-horeka2}"
 source "$SLURM_SUBMIT_DIR/_site_env.sh" || exit 1
@@ -74,7 +71,7 @@ run(){   # $1 = name, $2 = time limit, rest = env assignments
   echo "    rc=$rc  $(grep -m1 -A3 'Compiled memory usage PER DEVICE' "$OUT/$name.log" | grep 'Total size')"
 }
 
-RECONS="${FVVAL_RECONS:-plm}"
+RECONS="${FVVAL_RECONS:-plm ppm}"
 wants_recon(){ [[ " $RECONS " == *" $1 "* ]]; }
 
 # 1. correctness (128^3, ~1-2 min each)

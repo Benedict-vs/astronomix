@@ -46,9 +46,8 @@ Classes:
 - Enum integers: no script or cost record stores raw integers of the time integrator, limiter or Riemann solver
   (the cost tools store the `CGOLS_*` env strings). Nothing to map.
 - Runner switches: `port/g2/check_runner_env.py` (all 38 shell files of the cgols folder incl. gpuq/, 31 with
-  assignments): 372 literal assignments accepted by the driver, 84 dynamic (name checked), no UNKNOWN switch;
-  REJECTED only in comment lines and on the PPM line of `run_horeka_fv_validate.sh`, which runs only when asked
-  for and carries a `# port-note`. The same run asserts that every file the runners and the 87 cgols Python
+  assignments): 400 literal assignments accepted by the driver, 92 dynamic (name checked), no UNKNOWN switch;
+  REJECTED only in comment lines (rerun after FV3). The same run asserts that every file the runners and the 87 cgols Python
   scripts name or import is on the branch, and (`--tag-dry-run _port`) that with `CGOLS_TAG_PREFIX=_port` every
   run tag, resume folder and compared tag of `run_series_local.sh` and the L3 runners carries the prefix (the
   runners run against stub python/srun/nvidia-smi on a scratch copy; their compare.py heredocs run for real).
@@ -277,7 +276,7 @@ class (b).
 | `pytests/self_gravity/cgols/run_horeka_fv2048.sh` | a | unchanged: bash -n + switch check OK |
 | `pytests/self_gravity/cgols/run_horeka_fv_ablation.sh` | a | unchanged: bash -n + switch check OK |
 | `pytests/self_gravity/cgols/run_horeka_fv_multinode_smoke.sh` | a | unchanged: bash -n + switch check OK |
-| `pytests/self_gravity/cgols/run_horeka_fv_validate.sh` | a | adapted: PPM cases opt-in (`FVVAL_RECONS`, default plm; `# port-note`), compare mode follows |
+| `pytests/self_gravity/cgols/run_horeka_fv_validate.sh` | a | adapted: `FVVAL_RECONS` selects the reconstructions (default "plm ppm", as on main), compare mode follows |
 | `pytests/self_gravity/cgols/run_horeka_launch_determinism.sh` | a | unchanged: bash -n + switch check OK |
 | `pytests/self_gravity/cgols/run_horeka_render_extract.sh` | a | unchanged: bash -n + switch check OK |
 | `pytests/self_gravity/cgols/run_horeka_restart_determinism.sh` | a | unchanged: bash -n + switch check OK |

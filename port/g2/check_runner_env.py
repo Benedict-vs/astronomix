@@ -10,8 +10,8 @@ script makes (``export X=v``, inline ``X=v cmd``, ``env X=v``, bash arrays of ``
 * is the value accepted? A fresh CPU process imports a copy of ``cgols.py`` with the value set (plus the literal
   assignments of the same command line and the runner's earlier ``export`` lines, so companions such as
   ``CGOLS_SOLVER=fv`` for ``CGOLS_FV_RECON`` are present) and calls ``build_config()``: the driver parses and
-  validates every switch at import, which is where an unported value (``CGOLS_FV_RECON=ppm``,
-  ``CGOLS_RIEMANN=hllce``, ``CGOLS_FV_FOFC``) fails loudly. No run starts and no IC is built.
+  validates every switch at import, which is where an unported value (``CGOLS_RIEMANN=hllce``,
+  ``CGOLS_FV_FOFC``) fails loudly. No run starts and no IC is built.
   The checks of a chemistry runner (``CGOLS_CHEMISTRY=1``) build the network and its kernel: run this script with the
   chemistry environment (diffrax, gradsolve, warp-lang) for them. The network file and the KROME data, which the
   runners set through shell expansions, are taken from ``CHEM_NETWORK`` / ``CHEM_KROME_DATA`` (default: the files of

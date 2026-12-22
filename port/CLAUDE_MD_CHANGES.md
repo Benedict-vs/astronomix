@@ -89,10 +89,11 @@ traceability, typed containers, test setups, the docs site) stay valid.
 
     > **`FINITE_VOLUME`** (`_finite_volume/`) — integrators `RK2_SSP`, `MUSCL_HANCOCK` and the AthenaPK-equivalent
     > `VL2` (`_integrators.py`, stage `_stage.py` with the fused Pallas stage `_stage_pallas.py`), reconstruction
-    > `DONOR_CELL` / `PIECEWISE_LINEAR` (limiters `MINMOD`, `VAN_LEER`, `SUPERBEE`, `DOUBLE_MINMOD`), Riemann solvers
+    > `DONOR_CELL` / `PIECEWISE_LINEAR` (limiters `MINMOD`, `VAN_LEER`, `SUPERBEE`, `DOUBLE_MINMOD`) /
+    > `PIECEWISE_PARABOLIC` (AthenaPK's PPM, `VL2` corrector only, `_reconstruction_ppm.py`), Riemann solvers
     > in `_riemann/` (`HLL`, `HLLC`, `LAX_FRIEDRICHS`, `HLLD`, `HLL5R`, `HLLEM_T`, `HLLD_BOUNDED`, `HLLC_EINFELDT`),
     > first-order flux correction (`_flux_correction.py`), GLM divergence cleaning or CT (`_divergence/`). Entry point
-    > `_evolve_state_fv` (`_evolve_state.py`). PPM for the VL2 corrector comes with port task FV3.
+    > `_evolve_state_fv` (`_evolve_state.py`).
 
 11. "`FINITE_DIFFERENCE` (`_finite_difference/`) — 5th-order WENO with constrained transport for MHD (HOW-MHD). Entry
     point `_evolve_state_fd`." Still true; the entry is in `_finite_difference/_evolve_state.py`, time integrators in
