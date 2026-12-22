@@ -19,6 +19,8 @@ replaces the column function of the library in this process. No configuration an
   cooling in the stages) on a grid with more ghost layers.
 * ``test_periodic_box_is_unchanged``, ``test_without_fuv_heating_nothing_changes``: without ghost cells the result, and
   without FUV heating the traced program, are the ones of main's column.
+* ``test_a_column_needs_the_number_of_ghost_cells``: a caller that does not give the number of ghost cells is refused
+  where a column enters, and only there.
 * ``test_on_four_devices``: equal to one device, and the compiled cooling communicates as with main's column.
 * ``test_driver_against_mains_column``: on the initial state of ``cgols.py`` main's field is never lower, the excess is
   confined to the columns outside the disk and has the size that the review of the chemistry's column measured.
@@ -56,6 +58,8 @@ from astronomix._modules._cooling.cooling_options import (
     COOLING_IN_RK_STAGES,
     COOLING_OPERATOR_SPLIT,
     FUV_ATTENUATION_LINE_OF_SIGHT,
+    FUV_ATTENUATION_LOCAL_JEANS,
+    FUV_ATTENUATION_NONE,
     FUV_ATTENUATION_SLAB,
 )
 from astronomix.option_classes.simulation_config import GHOST_CELLS
@@ -283,10 +287,10 @@ def test_field_does_not_depend_on_the_ghost_layers(monkeypatch, mains_column, mh
     if placement == COOLING_OPERATOR_SPLIT:  # the numerics of CGOLS
         assert layers == (MHD_LAYERS if mhd else HYDRO_LAYERS)
     centres = [jnp.asarray((np.arange(n) + 0.5) * cases.GRID_SPACING) for n in SHAPE]
-    of_the_box = np.asarray(jax.jit(cooling.fuv_radiation_field, static_argnums=(3, 4))(
+    of_the_box = np.asarray(jax.jit(cooling.fuv_radiation_field, static_argnums=(3, 4, 7))(
         state[registered_variables.density_index], state[registered_variables.pressure_index],
         params.cooling_params.fuv_source_params, attenuation, True,
-        HelperData(cell_centers_x=centres[0], cell_centers_y=centres[1], cell_centers_z=centres[2]), TIME,
+        HelperData(cell_centers_x=centres[0], cell_centers_y=centres[1], cell_centers_z=centres[2]), TIME, 0,
     ))  # fmt: skip
 
     def fields():
@@ -376,6 +380,38 @@ def test_without_fuv_heating_nothing_changes(mains_column, cooled):
     mains_column()
     assert program(**options) == without
     assert program() != with_fuv
+
+
+@pytest.mark.parametrize(
+    "heating, attenuation, disk_source, needed",
+    [
+        (True, FUV_ATTENUATION_LINE_OF_SIGHT, True, True),
+        (True, FUV_ATTENUATION_NONE, True, True),
+        (True, FUV_ATTENUATION_SLAB, False, True),
+        (True, FUV_ATTENUATION_LINE_OF_SIGHT, False, False),
+        (True, FUV_ATTENUATION_LOCAL_JEANS, False, False),
+        (False, FUV_ATTENUATION_SLAB, True, False),
+    ],
+    ids=["los_disk", "disk", "slab", "los", "jeans", "no_fuv_heating"],
+)
+def test_a_column_needs_the_number_of_ghost_cells(heating, attenuation, disk_source, needed):
+    """``update_pressure_by_cooling`` without ``num_ghost_cells`` raises where the FUV heating reads a gas column (the
+    disk term, the slab attenuation); without one the pressures are those of a caller that gives the number."""
+    state, config, params, registered_variables = _model_b(attenuation=attenuation)
+    options = config.cooling_config._replace(fuv_point_source_heating=heating, fuv_disk_source=disk_source)
+
+    def cooled(**count):
+        return cooling.update_pressure_by_cooling(
+            _pad(state, config, params, registered_variables), registered_variables, options, params, DT,
+            grid_spacing=config.grid_spacing, helper_data=_helper_data(config), time=TIME, **count,
+        )  # fmt: skip
+
+    given = cooled(num_ghost_cells=cooling.gas_column_ghost_cells(config))
+    if needed:
+        with pytest.raises(ValueError, match="num_ghost_cells must be given"):
+            cooled()
+    else:
+        np.testing.assert_array_equal(np.asarray(cooled()), np.asarray(given))
 
 
 @pytest.mark.devices(4)

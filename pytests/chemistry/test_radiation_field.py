@@ -315,15 +315,18 @@ def test_the_field_is_the_field_of_the_cooling_module():
 
     # attenuated along the line of sight (the background is not), plus the disk
     transmitted = fuv_line_of_sight_factor(sources, *centres)
-    wanted = (diluted - sources.background) * transmitted + sources.background + fuv_disk_field(density, sources, spacing)
+    wanted = (diluted - sources.background) * transmitted + sources.background + fuv_disk_field(
+        density, sources, spacing, 0
+    )
     np.testing.assert_array_equal(
-        np.asarray(fuv_radiation_field(density, pressure, sources, FUV_ATTENUATION_LINE_OF_SIGHT, True, grid, time)), np.asarray(wanted)
+        np.asarray(fuv_radiation_field(density, pressure, sources, FUV_ATTENUATION_LINE_OF_SIGHT, True, grid, time, 0)),
+        np.asarray(wanted),
     )
     assert float(jnp.min(transmitted)) < 0.2 and float(jnp.max(transmitted)) > 0.999
     # the slab factor of the column of the cell
-    slab = fuv_attenuation_factor(density, pressure, sources, FUV_ATTENUATION_SLAB, spacing)
+    slab = fuv_attenuation_factor(density, pressure, sources, FUV_ATTENUATION_SLAB, spacing, 0)
     np.testing.assert_array_equal(
-        np.asarray(fuv_radiation_field(density, pressure, sources, FUV_ATTENUATION_SLAB, False, grid, time)),
+        np.asarray(fuv_radiation_field(density, pressure, sources, FUV_ATTENUATION_SLAB, False, grid, time, 0)),
         np.asarray((diluted - sources.background) * slab + sources.background),
     )
 

@@ -1150,9 +1150,16 @@ def gas_column_ghost_cells(config: SimulationConfig) -> int:
     return config.num_ghost_cells if config.boundary_handling == GHOST_CELLS else 0
 
 
-def _gas_column(density: FIELD_TYPE, column_spacing: float, num_ghost_cells: int = 0) -> FIELD_TYPE:
+def _gas_column(density: FIELD_TYPE, column_spacing: float, num_ghost_cells: int | None) -> FIELD_TYPE:
     """The gas column of every (x, y) column along the last axis (kept with length 1), without its
-    ``num_ghost_cells`` ghost cells at either end."""
+    ``num_ghost_cells`` ghost cells at either end. ``None`` (the count was not given) is refused: the ghost cells of a
+    padded state would be counted without a word."""
+    if num_ghost_cells is None:
+        raise ValueError(
+            "The FUV field needs a gas column (the field of the disk's star formation or the slab attenuation), so "
+            "num_ghost_cells must be given: gas_column_ghost_cells(config) for the state of a run, 0 for a state "
+            "without ghost cells"
+        )
     if num_ghost_cells > 0:
         density = density[..., num_ghost_cells:-num_ghost_cells]
     return jnp.sum(density, axis=-1, keepdims=True) * column_spacing
@@ -1162,7 +1169,7 @@ def fuv_disk_field(
     density: FIELD_TYPE,
     fuv_source_params: FUVSourceParams,
     column_spacing: float,
-    num_ghost_cells: int = 0,
+    num_ghost_cells: int | None = None,
 ) -> FIELD_TYPE:
     """J / J_0 of the disk's own star formation, attenuated as a slab.
 
@@ -1172,7 +1179,7 @@ def fuv_disk_field(
     slab, the geometry that formula is for). Constant along the column; above
     the disk this is only a rough value, but there the gas is ionised and the
     photoelectric heating is off. The ``num_ghost_cells`` cells at either end
-    of a column are not part of it.
+    of a column are not part of it (``None``: not given, an error).
     """
     p = fuv_source_params
     column = _gas_column(density, column_spacing, num_ghost_cells)
@@ -1190,7 +1197,7 @@ def fuv_attenuation_factor(
     fuv_source_params: FUVSourceParams,
     attenuation: int,
     column_spacing: float,
-    num_ghost_cells: int = 0,
+    num_ghost_cells: int | None = None,
 ) -> FIELD_TYPE:
     r"""Dust attenuation factor of the point-source FUV field, in [0, 1].
 
@@ -1212,7 +1219,7 @@ def fuv_attenuation_factor(
         attenuation: The ``CoolingConfig.fuv_attenuation`` mode (static).
         column_spacing: The cell size along the column axis (slab only).
         num_ghost_cells: The ghost cells at either end of a column, which are
-            not part of it (static; slab only).
+            not part of it (static; slab only, where it must be given).
 
     Returns:
         The factor at every cell, shape of ``density``.
@@ -1241,7 +1248,7 @@ def fuv_radiation_field(
     disk_source: bool,
     helper_data,
     time: float,
-    num_ghost_cells: int = 0,
+    num_ghost_cells: int | None = None,
 ) -> FIELD_TYPE:
     r"""The FUV radiation field J / J_0 at every cell of a 3D grid.
 
@@ -1271,7 +1278,9 @@ def fuv_radiation_field(
         time: The time at which the luminosity of the sources is evaluated.
         num_ghost_cells: The ghost cells per side of a padded grid (static):
             the gas columns of the slab factor and of the disk's field then
-            hold the cells of the box only. 0 (default): the whole last axis.
+            hold the cells of the box only. Must be given where there is such
+            a column (0: a grid without ghost cells); ``None`` (default)
+            raises a ``ValueError`` there.
 
     Returns:
         J / J_0 at every cell, shape of ``density``.
@@ -1334,7 +1343,7 @@ def update_pressure_by_cooling(
     helper_data=None,
     time: float = 0.0,
     backend_config=None,
-    num_ghost_cells: int = 0,
+    num_ghost_cells: int | None = None,
 ) -> STATE_TYPE:
     """
     Apply cooling to the pressure of the primitive state for one time step.
@@ -1363,9 +1372,10 @@ def update_pressure_by_cooling(
             the native update.
         num_ghost_cells: The ghost cells per side of the state (static;
             ``gas_column_ghost_cells`` of the run's configuration), which the
-            gas columns of the FUV field leave out; used only with
-            ``fuv_point_source_heating``. 0 (default): a state without ghost
-            cells.
+            gas columns of the FUV field leave out. Must be given with
+            ``fuv_point_source_heating`` and a gas column (the disk's field or
+            the slab attenuation; 0: a state without ghost cells); ``None``
+            (default) raises a ``ValueError`` there and is not read otherwise.
 
     Returns:
         The primitive state with the pressure updated by cooling.

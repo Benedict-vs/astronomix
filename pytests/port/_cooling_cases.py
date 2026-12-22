@@ -364,7 +364,8 @@ X64_CASES = ("b_fuv_los", "b_fuv_los_cache", "cie")
 
 def evaluate_model_b_case(name, dtype, update_pressure_by_cooling):
     """The pressure after one ``update_pressure_by_cooling`` (of the given library) on the fixed state, at the
-    production call (``grid_spacing``, cell centres, the time, no backend: native)."""
+    production call (``grid_spacing``, cell centres, the time, no backend: native). The state has no ghost cells: for
+    the port the caller binds ``num_ghost_cells=0``, an argument the fork's main does not have."""
     cooling_config, make_cooling_params = model_b_case(name)
     centres = cell_centers(dtype)
     cooling_params = make_cooling_params(centres)

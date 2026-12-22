@@ -221,6 +221,7 @@ def field_of_the_run(time_myr):
         run.config.radiation_disk_source,
         helper_data,
         (time_myr * units.Myr).to(cgols.code_units.code_time).value,
+        num_ghost_cells=0,
     )
     return np.asarray(field, dtype=np.float64)
 

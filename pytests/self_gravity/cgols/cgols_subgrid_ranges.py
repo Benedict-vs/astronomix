@@ -135,7 +135,7 @@ def cell_fields(density, pressure, vx, vy, vz, x, y, z, time_code, dx):
     x, y = x[1:-1], y[1:-1]
     field = cooling.fuv_radiation_field(
         density, pressure, CP.fuv_source_params, COOLING_CONFIG.fuv_attenuation,
-        COOLING_CONFIG.fuv_disk_source, Centers(x, y, z), time_code,
+        COOLING_CONFIG.fuv_disk_source, Centers(x, y, z), time_code, num_ghost_cells=0,
     )
 
     def rate(heating):

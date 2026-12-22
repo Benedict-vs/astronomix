@@ -125,6 +125,7 @@ def cell_fields(density, pressure, vx, vy, vz, x, y, z, time_code, dx):
         COOLING_CONFIG.fuv_disk_source,
         Centers(x, y, z),
         time_code,
+        num_ghost_cells=0,
     )
 
     def rate(heating):

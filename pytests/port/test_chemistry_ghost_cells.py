@@ -246,6 +246,7 @@ def test_radiation_columns_hold_the_box_only(monkeypatch, attenuation):
     of_the_box = np.asarray(fuv_radiation_field(
         state[registered_variables.density_index], state[registered_variables.pressure_index], sources, attenuation,
         True, HelperData(cell_centers_x=centres, cell_centers_y=centres, cell_centers_z=centres), time - 0.5 * dt,
+        num_ghost_cells=0,
     ))  # fmt: skip
     assert len(fields) == 2
     for field in fields:

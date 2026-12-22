@@ -252,7 +252,7 @@ def test_radiation_at_the_middle_of_the_step(scratch):
         field = fuv_radiation_field(
             state[registered_variables.density_index], state[registered_variables.pressure_index],
             params.chemistry_params.fuv_source_params, config.chemistry_config.radiation_attenuation,
-            config.chemistry_config.radiation_disk_source, helper_data, time,
+            config.chemistry_config.radiation_disk_source, helper_data, time, num_ghost_cells=0,
         )  # fmt: skip
         return update_chemistry(state, registered_variables, config.chemistry_config, params, dt, None, field)
 

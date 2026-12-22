@@ -4200,6 +4200,7 @@ def make_snapshot_callable(
                     _setup.config.radiation_disk_source,
                     _plane,
                     time,
+                    num_ghost_cells=0,  # the plane was cut without them
                 )[:, 0, :]
             # the whole grid: column densities of HI, H2 and HII, the face-on plane, and the outflow
             # split by temperature phase and by the form of the hydrogen

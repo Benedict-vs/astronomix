@@ -143,6 +143,7 @@ def main():
                     helper_data=centers,
                     time=t,
                     backend_config=backend_config,
+                    num_ghost_cells=0,
                 )[pressure_index]
             )
 
@@ -169,7 +170,7 @@ def main():
                 cooling.update_pressure_by_cooling(
                     input_state, registered_variables, cooling_config, params,
                     arguments.dt, grid_spacing=dx, helper_data=centers, time=t,
-                    backend_config=backend_config,
+                    backend_config=backend_config, num_ghost_cells=0,
                 )[pressure_index]
             )
         return jax.grad(loss)(state)

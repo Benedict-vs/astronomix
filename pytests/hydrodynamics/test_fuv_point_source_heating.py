@@ -301,7 +301,7 @@ def test_slab_attenuation_factor():
 
     rho = jnp.ones((3, 1, 8)) * jnp.array([1e-4, 1.0, 10.0])[:, None, None]
     params = FUVSourceParams(dust_opacity=0.5)
-    factor = np.asarray(fuv_attenuation_factor(rho, rho, params, FUV_ATTENUATION_SLAB, 0.25))
+    factor = np.asarray(fuv_attenuation_factor(rho, rho, params, FUV_ATTENUATION_SLAB, 0.25, 0))
     tau = 0.5 * np.array([1e-4, 1.0, 10.0]) * 8 * 0.25
     expected = np.minimum((1 - expn(2, tau / 2)) / tau, 1.0)
     np.testing.assert_allclose(factor[:, 0, :], np.repeat(expected[:, None], 8, 1), rtol=1e-5)
@@ -363,7 +363,7 @@ def test_disk_field_is_kennicutt_schmidt_times_slab_factor():
 
     rho = jnp.ones((2, 1, 10)) * jnp.array([2.0, 20.0])[:, None, None]
     params = FUVSourceParams(dust_opacity=0.05, disk_sfr_coefficient=0.1, disk_sfr_index=1.4)
-    field = np.asarray(fuv_disk_field(rho, params, 0.5))
+    field = np.asarray(fuv_disk_field(rho, params, 0.5, 0))
     sigma = np.array([2.0, 20.0]) * 10 * 0.5
     tau = 0.05 * sigma
     expected = 0.1 * sigma**1.4 * np.minimum((1 - expn(2, tau / 2)) / tau, 1.0)

@@ -443,7 +443,7 @@ def measure_cooling_main():
     result = {}
     for name, tag in tests._MODEL_B_PARAMETERS:
         with tests._precision(tag):
-            state, pressure = cases.evaluate_model_b_case(name, tests.DTYPES[tag], cooling.update_pressure_by_cooling)
+            state, pressure = cases.evaluate_model_b_case(name, tests.DTYPES[tag], tests.update_without_ghost_cells)
         reference = tests.GOLDEN_MAIN[f"{name}/{tag}/pressure"]
         result[f"{name}/{tag}"] = {
             "state": compare(state, tests.GOLDEN_MAIN[f"{name}/{tag}/state"]),
@@ -478,7 +478,7 @@ def measure_cooling_kernel():
         def pressure(state, cooling_config, backend_config):
             return cooling.update_pressure_by_cooling(
                 state, cases.REGISTRY, cooling_config, params, cases.TIME_STEP, grid_spacing=cases.GRID_SPACING,
-                helper_data=centres, time=cases.TIME, backend_config=backend_config,
+                helper_data=centres, time=cases.TIME, backend_config=backend_config, num_ghost_cells=0,
             )[cases.REGISTRY.pressure_index]
 
         calls = []
@@ -1147,7 +1147,6 @@ def measure_not_run_on_one_gpu():
     import test_diagnostics_monitor as monitor_tests
     import test_helper_data as helper_tests
     import test_step_params as step_tests
-    from astronomix._modules._cooling import _cooling as cooling
     from astronomix.time_stepping import _diagnostics_monitor
     from make_golden_cooling import operator_check_results
 
@@ -1185,7 +1184,7 @@ def measure_not_run_on_one_gpu():
         _diagnostics_monitor._show_diagnostics = original
     # test_cooling_port.py::test_operator_check_reference_subcycles (slow)
     with jax.enable_x64(False):
-        converged = operator_check_results(cooling.update_pressure_by_cooling)["operator/converged"]
+        converged = operator_check_results(cooling_tests.update_without_ghost_cells)["operator/converged"]
     reference = cooling_tests.GOLDEN_MAIN["operator/converged"]
     result["cooling_converged_reference"] = {
         "pressure": compare(converged, reference), "distribution": distribution(converged, reference)

@@ -50,6 +50,7 @@ The cooling module on the port (``port/PORT_SPEC.md`` D2, D3, D4, F6, F25; task 
 """
 
 # general
+import functools
 import importlib
 import os
 import re
@@ -125,6 +126,9 @@ from make_golden_cooling import PALLAS_BLOCK_SHAPE
 time_integration_module = importlib.import_module("astronomix.time_stepping.time_integration")
 
 pytestmark = pytest.mark.x64
+
+#: The cooling update of a state without ghost cells, with the signature of the fork's main.
+update_without_ghost_cells = functools.partial(cooling.update_pressure_by_cooling, num_ghost_cells=0)
 
 GOLDEN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "golden")
 GOLDEN_MAIN = np.load(os.path.join(GOLDEN_DIR, "cooling_main.npz"))
@@ -226,7 +230,7 @@ def test_equals_main_update_pressure_by_cooling(name, tag):
     """Bit for bit the fork's pressure after one cooling update (same code, same XLA, same CPU); the state has cells
     below the floor."""
     with _precision(tag):
-        state, pressure = cases.evaluate_model_b_case(name, DTYPES[tag], cooling.update_pressure_by_cooling)
+        state, pressure = cases.evaluate_model_b_case(name, DTYPES[tag], update_without_ghost_cells)
     _assert_golden(state, GOLDEN_MAIN[f"{name}/{tag}/state"], "limit", tag)
     _assert_golden(pressure, GOLDEN_MAIN[f"{name}/{tag}/pressure"], _kind(name), tag)
     assert np.any(pressure != state[cases.REGISTRY.pressure_index])
@@ -407,7 +411,7 @@ def test_operator_check_reference_subcycles():
     from make_golden_cooling import operator_check_results
 
     with jax.enable_x64(False):
-        results = operator_check_results(cooling.update_pressure_by_cooling)
+        results = operator_check_results(update_without_ghost_cells)
     _assert_golden(results["operator/converged"], GOLDEN_MAIN["operator/converged"], "subcycled", "f32")
 
 
@@ -434,6 +438,7 @@ def test_operator_check():
                 helper_data=centres,
                 time=cases.TIME,
                 backend_config=backend_config,
+                num_ghost_cells=0,
             )[cases.REGISTRY.pressure_index]
 
         reference = np.asarray(pressure(cooling_config, native_backend))
@@ -594,6 +599,7 @@ def _cool_and_resync(state, config, params, registered_variables, dt, time):
         helper_data=_helper_data(config),
         time=time,
         backend_config=config.backend_config,
+        num_ghost_cells=cooling.gas_column_ghost_cells(config),
     )
     if registered_variables.internal_energy_active:
         cooled = cooled.at[registered_variables.internal_energy_index].set(
@@ -687,7 +693,7 @@ def test_operator_split_passes_the_grid_spacing():
     def cooled(grid_spacing):
         return cooling.update_pressure_by_cooling(
             state, registered_variables, config.cooling_config, params, ORDER_DT, grid_spacing=grid_spacing,
-            helper_data=helper_data, time=0.5 * ORDER_DT,
+            helper_data=helper_data, time=0.5 * ORDER_DT, num_ghost_cells=cooling.gas_column_ghost_cells(config),
         )[registered_variables.pressure_index]
 
     result = post_step_updates(state, ORDER_DT, config, params, helper_data, registered_variables, 0.5 * ORDER_DT)
@@ -780,6 +786,7 @@ def test_in_stage_cooling_reads_the_start_time_and_the_cell_centres():
         cooled = cooling.update_pressure_by_cooling(
             state, registered_variables, config.cooling_config, step_params, ORDER_DT,
             grid_spacing=config.grid_spacing, helper_data=helper_data, time=start,
+            num_ghost_cells=cooling.gas_column_ghost_cells(config),
         )
         expected = conserved_state_from_primitive(cooled, params.gamma, config, registered_variables) - conserved
         assert _largest_relative_difference(increments[start], expected) <= 1e-12
