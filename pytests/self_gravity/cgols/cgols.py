@@ -82,6 +82,7 @@ import math
 import os
 import re
 import signal
+import subprocess
 import time
 from types import SimpleNamespace
 
@@ -3094,7 +3095,8 @@ def _checkpoint_tree_keys(step_dir):
 # them on purpose (a run that branches from another run's checkpoint), set
 # CGOLS_RESTART_CHANGE_NUMERICS=1 or CGOLS_RESTART_CHANGE_PHYSICS=1. The record
 # <checkpoint directory>.numerics.json is a sibling of the checkpoint directory
-# (copy it along), which holds step directories only.
+# (copy it along), which holds step directories only. It also holds the commit of
+# the code of every leg; another commit at a restart is noted in the log only.
 # Every CGOLS_* switch belongs in exactly one of the three tables below
 # (pytests/port/test_cgols_shear_switch.py compares them with the source).
 _NUMERICS_SWITCHES = (
@@ -3156,8 +3158,27 @@ NUMERICS = _switch_values(_NUMERICS_SWITCHES)
 PHYSICS = _switch_values(_PHYSICS_SWITCHES)
 
 
+def _code_commit(driver=os.path.realpath(__file__)):
+    """The commit of the checkout ``driver`` belongs to, with "-dirty" if a tracked file is changed; "unknown" without
+    git or where ``driver`` is not a tracked file (a code copy, also one inside another repository)."""
+    git = ["git", "--no-optional-locks", "-C", os.path.dirname(driver)]
+    answers = []
+    for command in (
+        ["ls-files", "--error-unmatch", os.path.basename(driver)],
+        ["rev-parse", "--short", "HEAD"],
+        ["status", "--porcelain", "--untracked-files=no"],
+    ):
+        try:
+            answer = subprocess.run(git + command, capture_output=True, text=True, timeout=60, check=True)
+        except (OSError, subprocess.SubprocessError):
+            return "unknown"
+        answers.append(answer.stdout.strip())
+    return answers[1] + ("-dirty" if answers[2] else "")
+
+
 def _recorded_switches(ckpt_dir):
-    """``(path, legs)`` of the record of ``ckpt_dir``: ``legs`` maps the first step a leg writes to its switches."""
+    """``(path, legs)`` of the record of ``ckpt_dir``: ``legs`` maps the first step a leg writes to its switches and,
+    as ``code_commit``, the commit of its code."""
     path = os.path.normpath(ckpt_dir) + ".numerics.json"
     if not os.path.exists(path):
         return path, {}
@@ -3172,12 +3193,13 @@ def _record_switches(ckpt_dir):
         path, legs = _recorded_switches(ckpt_dir)
         legs = {leg: switches for leg, switches in legs.items() if leg < first}
         with open(path + ".tmp", "w") as record:
-            json.dump({**legs, first: {**NUMERICS, **PHYSICS}}, record, indent=1)
+            json.dump({**legs, first: {"code_commit": _code_commit(), **NUMERICS, **PHYSICS}}, record, indent=1)
         os.replace(path + ".tmp", path)
 
 
 def _check_restart_switches(ckpt_dir, step):
-    """Stop if checkpoint ``step`` was written with other switches than this run's; warn if that is not known."""
+    """Stop if checkpoint ``step`` was written with other switches than this run's; warn if that is not known. Another
+    commit of the code is only noted: it changes legitimately between legs."""
     path, legs = _recorded_switches(ckpt_dir)
     written = legs.get(max((first for first in legs if first <= step), default=None))
     if written is None:
@@ -3186,6 +3208,10 @@ def _check_restart_switches(ckpt_dir, step):
             "check that this run's are the same"
         )
         return
+    if RANK0:
+        theirs, ours = written.get("code_commit", "unknown"), _code_commit()
+        if theirs != ours:
+            print(f"NOTE: checkpoint {step} was written by the code at commit {theirs}, this run's is at {ours}")
     unknown = [name for name in {**NUMERICS, **PHYSICS} if name not in written]
     if unknown:
         rprint(f"WARNING: {path} does not hold {', '.join(unknown)}: check that they are the same as this run's")

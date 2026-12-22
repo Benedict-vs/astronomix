@@ -4,7 +4,8 @@ finalized configuration as ``FDSolverConfig.weno_positivity_shear_own_speed`` an
 keep upstream's rule, and combinations without that flux (no positivity-preserving WENO, the finite-volume solver,
 MHD, an unknown value) or without its net (no dual energy) stop at the import of the driver. The rule, the other
 numerics and the physics switches of a run are recorded beside its checkpoints and compared at a restart; every switch
-of the driver is in the table of the recorded or of the deliberately unrecorded ones.
+of the driver is in the table of the recorded or of the deliberately unrecorded ones. The record also holds the commit
+of the code, which a restart compares but only notes.
 
 The last test is about another switch of the driver: ``CGOLS_FV_RECON=ppm`` needs ``CGOLS_RIEMANN=hllc``.
 
@@ -99,6 +100,45 @@ cgols.NUMERICS.update(numerics)
 with open(path, "w") as record:
     cgols.json.dump(legs, record)
 restart(3)
+"""
+
+#: The commit of drivers in a small checkout and outside one, then restarts with the same and with other commits.
+_CHILD_COMMIT = """
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import cgols
+
+driver = "CHECKOUT/driver.py"
+commits = dict(clean=cgols._code_commit(driver), untracked=cgols._code_commit("CHECKOUT/copy.py"))
+with open(driver, "a") as source:
+    source.write("2")
+commits.update(dirty=cgols._code_commit(driver), no_checkout=cgols._code_commit(os.path.join(sys.argv[1], "cgols.py")))
+commits.update(driver=cgols._code_commit())
+path, os.environ["PATH"] = os.environ["PATH"], ""
+commits.update(no_git=cgols._code_commit(driver))
+os.environ["PATH"] = path
+print("PART", json.dumps(commits))
+
+directory = os.path.join(sys.argv[1], "checkpoints")
+os.makedirs(directory)
+
+def leg(title, written, now):
+    cgols._code_commit = lambda: written
+    cgols._record_switches(directory)
+    record, legs = cgols._recorded_switches(directory)
+    print("PART", title, *([legs[1]["code_commit"]] if written == now else []))
+    if title == "older":
+        del legs[1]["code_commit"]
+        with open(record, "w") as file:
+            json.dump(legs, file)
+    cgols._code_commit = lambda: now
+    cgols._check_restart_switches(directory, 1)
+    print("continued")
+
+leg("same", "first", "first")
+leg("other", "first", "second")
+leg("older", "first", "second")
+leg("copy", "unknown", "unknown")
 """
 
 #: Prints the tables of the switches.
@@ -207,8 +247,45 @@ def test_restart_compares_the_recorded_numerics(tmp_path):
     assert "CGOLS_RESTART_CHANGE_NUMERICS=1 CGOLS_RESTART_CHANGE_PHYSICS=1" in lines[2]
     # a record written before the physics was in it
     lines = older.splitlines()
-    assert lines[0] == "older 2" and "WARNING" in lines[1] and "does not hold CGOLS_DIM, CGOLS_MHD" in lines[1]
-    assert lines[2] == "continued 3"
+    assert lines[0] == "older 2" and lines[1].startswith("NOTE: checkpoint 3 was written by the code at commit unknown")
+    assert "WARNING" in lines[2] and "does not hold CGOLS_DIM, CGOLS_MHD" in lines[2] and lines[3] == "continued 3"
+
+
+def _git(folder, *command):
+    identity = ["-c", "user.name=test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false"]
+    process = subprocess.run(["git", "-C", str(folder), *identity, *command], capture_output=True, text=True, check=True)
+    return process.stdout.strip()
+
+
+def test_restart_notes_another_commit_of_the_code(tmp_path):
+    """The record holds the commit of the checkout of the driver (behind the symlink), marked when tracked files are
+    changed. A restart with the same commit says nothing, one with another names both and goes on, also from a record
+    without a commit. Without git and for a code copy, also one inside another repository, the commit is "unknown"."""
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q")
+    for name in ("driver.py", "copy.py"):
+        (checkout / name).write_text("1")
+    _git(checkout, "add", "driver.py")
+    _git(checkout, "commit", "-q", "-m", "one")
+    commit = _git(checkout, "rev-parse", "--short", "HEAD")
+    child = _CHILD_COMMIT.replace("CHECKOUT", str(checkout))
+    folder = tmp_path / "run"
+    folder.mkdir()
+    process = _import_driver(folder, child)
+    assert process.returncode == 0, process.stderr[-2000:]
+    commits, same, other, older, copy = process.stdout.split("PART ")[1:]
+    of_this_checkout = _git(_CGOLS, "rev-parse", "--short", "HEAD")
+    changed = _git(_CGOLS, "status", "--porcelain", "--untracked-files=no")
+    assert json.loads(commits.splitlines()[0]) == {
+        "clean": commit, "untracked": "unknown", "dirty": f"{commit}-dirty", "no_checkout": "unknown",
+        "driver": of_this_checkout + ("-dirty" if changed else ""), "no_git": "unknown",
+    }  # fmt: skip
+    assert same.splitlines() == ["same first", "continued"]
+    note = "NOTE: checkpoint 1 was written by the code at commit {}, this run's is at {}"
+    assert other.splitlines() == ["other", note.format("first", "second"), "continued"]
+    assert older.splitlines() == ["older", note.format("unknown", "second"), "continued"]
+    assert copy.splitlines() == ["copy unknown", "continued"]
 
 
 def _environment_switches(path):
