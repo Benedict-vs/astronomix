@@ -15,11 +15,13 @@
 #
 # Environment (defaults for the CPU):
 #   SMOKE_ONLY       names of the runs to do, space-separated (default: all, in this order):
-#                    A A_restart A_restart3 A_latest A_done A_oldckpt own mp2 mp2_restart sharded4 sharded4_restart
-#                    sharded4_resume B B_restart C C_restart Clocal FV FV_restart3 FV_sharded4 FV_ppm FV_ppm_sharded4
-#                    FV_ppm_sharded4_restart chem chem_restart chem_sharded4 chem_sharded4_restart chem_step
-#                    chem_step_restart chem_refused (the A_* runs, mp2, sharded4 and sharded4_restart compare with A;
-#                    sharded4_resume with a sharded run of its own, bit for bit; B_restart with B; C_restart with C;
+#                    A A_restart A_restart3 A_latest A_done A_oldckpt own physics mp2 mp2_restart mp2_restart2 sharded4
+#                    sharded4_restart sharded4_resume B B_restart C C_restart Clocal FV FV_restart3 FV_sharded4 FV_ppm
+#                    FV_ppm_sharded4 FV_ppm_sharded4_restart chem chem_restart chem_restart2 chem_sharded4
+#                    chem_sharded4_restart chem_step chem_step_restart chem_refused (the A_* runs, mp2, sharded4 and
+#                    sharded4_restart compare with A; physics branches from A's checkpoint; mp2_restart2 and chem_restart2
+#                    restart the runs mp2_restart and chem_restart; sharded4_resume compares with a sharded run of its
+#                    own, bit for bit; B_restart with B; C_restart with C;
 #                    FV_restart3 and FV_sharded4 with FV; FV_ppm must differ from FV; FV_ppm_sharded4_restart
 #                    compares with FV_ppm; chem_* with chem or chem_step). A, FV and chem keep every checkpoint
 #                    (CGOLS_CHECKPOINT_KEEP=0) for the restarts from step NSNAP - 1, whose time the upstream clock can
@@ -28,7 +30,7 @@
 #   SMOKE_DEVICE     cpu (default: JAX_PLATFORMS=cpu, CGOLS_PALLAS_INTERPRET=1) or gpu (the caller picks the GPUs with
 #                    CUDA_VISIBLE_DEVICES; compiled Pallas kernels; mp2 runs one process per visible GPU)
 #   DIM              CGOLS_DIM (32); END: CGOLS_END_FRACTION (0.08 = 6 Myr, one Myr past the wind onset); NSNAP:
-#                    CGOLS_NUM_SNAPSHOTS (4)
+#                    CGOLS_NUM_SNAPSHOTS (4); the chem* runs and sharded4_resume have a frame grid of their own
 #   EMISSION         CGOLS_EMISSION_FRAMES (xy, the production default; the frames must then hold the emission maps)
 #   SMOKE_REPO       the directory holding the astronomix package to run (default: this checkout)
 #   OLD_CKPT         a checkpoint directory written by the fork's old main, for A_oldckpt (skipped, and said so in
@@ -76,7 +78,7 @@ DIM=${DIM:-32}
 END=${END:-0.08}
 NSNAP=${NSNAP:-4}
 DEVICE=${SMOKE_DEVICE:-cpu}
-ONLY=${SMOKE_ONLY:-A A_restart A_restart3 A_latest A_done A_oldckpt own mp2 mp2_restart sharded4 sharded4_restart sharded4_resume B B_restart C C_restart Clocal FV FV_restart3 FV_sharded4 FV_ppm FV_ppm_sharded4 FV_ppm_sharded4_restart chem chem_restart chem_sharded4 chem_sharded4_restart chem_step chem_step_restart chem_refused}
+ONLY=${SMOKE_ONLY:-A A_restart A_restart3 A_latest A_done A_oldckpt own physics mp2 mp2_restart mp2_restart2 sharded4 sharded4_restart sharded4_resume B B_restart C C_restart Clocal FV FV_restart3 FV_sharded4 FV_ppm FV_ppm_sharded4 FV_ppm_sharded4_restart chem chem_restart chem_restart2 chem_sharded4 chem_sharded4_restart chem_step chem_step_restart chem_refused}
 # Sharded against one device: the in-situ IC built in a jit with out_shardings differs from the one-device build by
 # rounding (4e-8), and the wind onset amplifies it to ~1e-6 of the largest density / pressure and ~1e-3 of the largest
 # velocity at 6 Myr (main itself: 1.2e-6 and 8.5e-4 on the same run). SHARDED_RTOL bounds max |diff| / max |value| per
@@ -93,8 +95,11 @@ EMISSION_RTOL=0
 # Chemistry (float64), sharded against one device. One step agrees to rounding, but the adaptive stiff kernel answers a
 # rounding unit in its input with another number of steps in a few cells: on one device a change of one unit in the last
 # place moves single cells by up to 3e-5 (CGOLS_CHEM_RTOL=1e-4). Measured here at 6 Myr: hydro 2e-8, species 2e-6 (main,
-# PP-WENO off: 9e-9, 3e-5). A smaller CGOLS_CHEM_RTOL does not sharpen the test: at 1e-8 cells run into the step limit.
+# PP-WENO off: 9e-9, 3e-5; the review of G1b: hydro 2e-8, species 2e-5). A smaller CGOLS_CHEM_RTOL does not sharpen the
+# test: at 1e-8 cells run into the step limit. So the species (and only they) get 1e-4, and the hydro rows, which the
+# reaction feeds back on through the temperature only, a tolerance of their own.
 CHEM_SHARDED_RTOL=${CHEM_SHARDED_RTOL:-1e-4}
+CHEM_SHARDED_HYDRO_RTOL=${CHEM_SHARDED_HYDRO_RTOL:-1e-6}
 CHECK="$PYTHON $HERE/_port_smoke_check.py"
 
 export PYTHONPATH="$REPO:$HERE/gpuq/autocvd_shim${PYTHONPATH:+:$PYTHONPATH}"
@@ -122,8 +127,8 @@ COMMON=(CGOLS_DIM="$DIM" CGOLS_END_FRACTION="$END" CGOLS_NUM_SNAPSHOTS="$NSNAP" 
 B_ENV=(CGOLS_COOLING=1 CGOLS_COOLING_DT_LIMIT=0 CGOLS_COOLING_SUBCYCLES=32)  # production model B (run_series_local.sh)
 FRAMES=$((NSNAP + 1))
 # KEEP=1, ARCHIVE_EVERY=2: the even steps and the newest
-KEPT=$(seq 2 2 "$NSNAP" | paste -sd,)
-if [ $((NSNAP % 2)) -eq 1 ]; then KEPT="${KEPT:+$KEPT,}$NSNAP"; fi
+kept() { { seq 2 2 "$1"; [ $(($1 % 2)) -eq 0 ] || echo "$1"; } | paste -sd,; }
+KEPT=$(kept "$NSNAP")
 ALL_STEPS=$(seq 1 "$NSNAP" | paste -sd,)
 LATE=$((NSNAP - 1))  # the late restart step (4.5 Myr with the defaults: its checkpoint time is off the grid)
 NFAIL=0
@@ -134,6 +139,14 @@ CHEM_NETWORK=${CHEM_NETWORK:-/export/scratch/bschuber/krome_networks/react_galax
 CHEM_KROME_DATA=${CHEM_KROME_DATA:-/export/scratch/lbranca/krome/data}
 CHEM_ENV=(CGOLS_X64=1 CGOLS_CHEMISTRY=1 CGOLS_CHEM_NETWORK="$CHEM_NETWORK" CGOLS_CHEM_KROME_DATA="$CHEM_KROME_DATA"
           XLA_PYTHON_CLIENT_PREALLOCATE=false WARP_CACHE_PATH="${WARP_CACHE_PATH:-$OUT/warp_cache}")
+# A frame grid of their own (NSNAP and END not used): five frames to 6 Myr, where the end of segment 3 recomputed from
+# the restart time of step 2 is one float64 unit off (5.6e-17), so that the segment ends cgols.py hands to a restart
+# matter. With four frames they do not.
+CHEM_NSNAP=5
+CHEM_ENV+=(CGOLS_NUM_SNAPSHOTS="$CHEM_NSNAP" CGOLS_END_FRACTION=0.08)
+CHEM_FRAMES=$((CHEM_NSNAP + 1))
+CHEM_KEPT=$(kept "$CHEM_NSNAP")
+CHEM_ALL_STEPS=$(seq 1 "$CHEM_NSNAP" | paste -sd,)
 CHEM_MISSING=
 if [[ " $ONLY " == *" chem"* ]]; then
     if ! "$CHEM_PYTHON" -c "import importlib.util as u, sys
@@ -275,6 +288,7 @@ if wants A_latest && [ $((NSNAP % 2)) -eq 0 ]; then
             check_run "$OUT/A_latest" _portA_l "$FRAMES" --checkpoints "$KEPT"
             check same "$(final A _portA)" "$(final A_latest _portA_l)"
             check_frames "$OUT/A/cgols_snapshots_portA" "$OUT/A_latest/cgols_snapshots_portA_l"
+            check record "$OUT/A_latest" _portA_l "1,$((NSNAP / 2 + 1))"
             LEG2_DIAG=$(grep -c '^\[diag\]' "$OUT/A_latest/cgols_logs/cgols_diag_portA_l.log")
             A_DIAG=$(grep -c '^\[diag\]' "$OUT/A/cgols_logs/cgols_diag_portA.log")
             if [ "$LEG2_DIAG" -gt "$LEG1_DIAG" ] && [ "$LEG2_DIAG" -ge "$A_DIAG" ]; then
@@ -317,6 +331,7 @@ if wants own && run own CGOLS_RUN_TAG=_portown CGOLS_PP_SHEAR=own; then
         check_frames "$OUT/own/cgols_snapshots_portown" "$OUT/own_restart/cgols_snapshots_portown_r"
     fi
     EXPECT_EXIT=1 run own_changed CGOLS_RUN_TAG=_portown_c "${OWN_CKPT[@]}"
+    # port-note: CGOLS_DUAL_ENERGY=0 must be refused with CGOLS_PP_SHEAR=own (for port/g2/check_runner_env.py)
     EXPECT_EXIT=1 run own_nodual CGOLS_RUN_TAG=_portown_n CGOLS_PP_SHEAR=own CGOLS_DUAL_ENERGY=0
     if grep -q "written with other numerics: CGOLS_PP_SHEAR 'own' -> 'common'" "$OUT/own_changed.log" \
             && grep -q "requires CGOLS_DUAL_ENERGY=1" "$OUT/own_nodual.log" \
@@ -326,17 +341,46 @@ if wants own && run own CGOLS_RUN_TAG=_portown CGOLS_PP_SHEAR=own; then
         fail "own: not refused as expected (logs $OUT/own_changed.log, $OUT/own_nodual.log)"
     fi
 fi
+# Other physics at a restart: A's checkpoint of step 2 with the cooling switched on is refused without the override; with
+# it the run goes on, is recorded with its own physics, and its own restart needs no override and equals it bit for bit.
+if wants physics; then
+    PHYSICS_ENV=("${B_ENV[@]}" CGOLS_RESTART_FROM="$OUT/A/data/cgols_checkpoints_portA" CGOLS_RESTART_STEP=2)
+    EXPECT_EXIT=1 run physics_changed CGOLS_RUN_TAG=_portAph_c "${PHYSICS_ENV[@]}"
+    if grep -q "written with other physics: CGOLS_COOLING False -> True. .*CGOLS_RESTART_CHANGE_PHYSICS=1" \
+            "$OUT/physics_changed.log" && [ ! -e "$OUT/physics_changed/cgols_snapshots_portAph_c" ]; then
+        echo "PASS physics: changed physics at a restart refused" | tee -a "$OUT/SUMMARY"
+    else
+        fail "physics: not refused as expected (log $OUT/physics_changed.log)"
+    fi
+    if run physics_branch CGOLS_RUN_TAG=_portAph CGOLS_CHECKPOINT_KEEP=0 CGOLS_RESTART_CHANGE_PHYSICS=1 \
+            "${PHYSICS_ENV[@]}"; then
+        check_run "$OUT/physics_branch" _portAph $((NSNAP - 2))
+        check record "$OUT/physics_branch" _portAph 1 CGOLS_COOLING=true
+        check differs "$(final A _portA)" "$(final physics_branch _portAph)" --rtol 1e-6
+        if run physics_restart CGOLS_RUN_TAG=_portAph_r "${B_ENV[@]}" \
+                CGOLS_RESTART_FROM="$OUT/physics_branch/data/cgols_checkpoints_portAph" CGOLS_RESTART_STEP=1; then
+            check same "$(final physics_branch _portAph)" "$(final physics_restart _portAph_r)"
+        fi
+    fi
+fi
 # Two processes, one device each, x split in two: completes, frames from rank 0 only, final equal to one device to
 # rounding; and its restart from step 2 (sharded restore) equals it bit for bit.
 if wants mp2 && multiprocess mp2 2 1 CGOLS_RUN_TAG=_portAmp2; then
     check_run "$OUT/mp2" _portAmp2 "$FRAMES" --checkpoints "$KEPT"
     check ranks "$OUT/mp2.proc0.log" "$OUT/mp2.proc1.log"
+    check record "$OUT/mp2" _portAmp2 1
     [ -e "$(final A _portA)" ] && check same "$(final A _portA)" "$(final mp2 _portAmp2)" --rtol "$SHARDED_RTOL"
 fi
-if wants mp2_restart && multiprocess mp2_restart 2 1 CGOLS_RUN_TAG=_portAmp2_r \
+if wants mp2_restart && multiprocess mp2_restart 2 1 CGOLS_RUN_TAG=_portAmp2_r CGOLS_CHECKPOINT_KEEP=0 \
         CGOLS_RESTART_FROM="$OUT/mp2/data/cgols_checkpoints_portAmp2" CGOLS_RESTART_STEP=2; then
     check same "$(final mp2 _portAmp2)" "$(final mp2_restart _portAmp2_r)"
     check_frames "$OUT/mp2/cgols_snapshots_portAmp2" "$OUT/mp2_restart/cgols_snapshots_portAmp2_r"
+fi
+# The restart of that restart: its record is there and matches (no warning), and the end is again the same.
+if wants mp2_restart2 && multiprocess mp2_restart2 2 1 CGOLS_RUN_TAG=_portAmp2_r2 \
+        CGOLS_RESTART_FROM="$OUT/mp2_restart/data/cgols_checkpoints_portAmp2_r" CGOLS_RESTART_STEP=1; then
+    check record "$OUT/mp2_restart" _portAmp2_r 1 "" "$OUT/mp2_restart2.proc0.log"
+    check same "$(final mp2 _portAmp2)" "$(final mp2_restart2 _portAmp2_r2)"
 fi
 # Four devices in one process, split (1, 2, 2, 1): equal to one device to rounding.
 if wants sharded4; then
@@ -463,16 +507,21 @@ chem_check() {
     check chemistry "$OUT/$name" "$tag" "$OUT/$name.log"
 }
 if wants_chem chem && chem_run chem CGOLS_RUN_TAG=_portchem CGOLS_CHECKPOINT_KEEP=0; then
-    chem_check chem _portchem "$FRAMES" --checkpoints "$ALL_STEPS"
+    chem_check chem _portchem "$CHEM_FRAMES" --checkpoints "$CHEM_ALL_STEPS"
 fi
-# Bit for bit, for any END and NSNAP: cgols.py hands the uninterrupted run's segment ends to the restart. With the
-# defaults that does not matter; END=0.09 NSNAP=5 is a case where the end of segment 3 recomputed from the restart time
-# is one float64 unit off (passes on the CPU).
+# Bit for bit: cgols.py hands the uninterrupted run's segment ends to the restart (a case where that matters, see
+# CHEM_NSNAP).
 if wants_chem chem_restart && chem_run chem_restart CGOLS_RUN_TAG=_portchem_r \
         CGOLS_RESTART_FROM="$OUT/chem/data/cgols_checkpoints_portchem" CGOLS_RESTART_STEP=2; then
-    chem_check chem_restart _portchem_r $((NSNAP - 2))
+    chem_check chem_restart _portchem_r $((CHEM_NSNAP - 2))
     check same "$(final chem _portchem)" "$(final chem_restart _portchem_r)"
-    check frames "$OUT/chem/cgols_snapshots_portchem" "$OUT/chem_restart/cgols_snapshots_portchem_r"
+    check_frames "$OUT/chem/cgols_snapshots_portchem" "$OUT/chem_restart/cgols_snapshots_portchem_r"
+fi
+# The restart of that restart, from its second checkpoint: its record is there and matches, and the end is the same.
+if wants_chem chem_restart2 && chem_run chem_restart2 CGOLS_RUN_TAG=_portchem_r2 \
+        CGOLS_RESTART_FROM="$OUT/chem_restart/data/cgols_checkpoints_portchem_r" CGOLS_RESTART_STEP=2; then
+    check record "$OUT/chem_restart" _portchem_r 1 CGOLS_CHEMISTRY=true "$OUT/chem_restart2.log"
+    check same "$(final chem _portchem)" "$(final chem_restart2 _portchem_r2)"
 fi
 # XLA on the CPU aborts a collective that waits 40 s for the other devices; the reaction of one block can take longer.
 CHEM_CPU_DEVICES="XLA_FLAGS=--xla_force_host_platform_device_count=4 --xla_cpu_collective_call_terminate_timeout_seconds=3600"
@@ -480,9 +529,9 @@ if wants_chem chem_sharded4; then
     SHARD_ENV=(CGOLS_SHARD_SPLIT="(1, 2, 2, 1)")
     [ "$DEVICE" = cpu ] && SHARD_ENV+=("$CHEM_CPU_DEVICES")
     if chem_run chem_sharded4 CGOLS_RUN_TAG=_portchem4 "${SHARD_ENV[@]}"; then
-        chem_check chem_sharded4 _portchem4 "$FRAMES" --checkpoints "$KEPT"
-        [ -e "$(final chem _portchem)" ] \
-            && check same "$(final chem _portchem)" "$(final chem_sharded4 _portchem4)" --rtol "$CHEM_SHARDED_RTOL"
+        chem_check chem_sharded4 _portchem4 "$CHEM_FRAMES" --checkpoints "$CHEM_KEPT"
+        [ -e "$(final chem _portchem)" ] && check same "$(final chem _portchem)" "$(final chem_sharded4 _portchem4)" \
+            --rtol "$CHEM_SHARDED_RTOL" --hydro-rtol "$CHEM_SHARDED_HYDRO_RTOL"
     fi
 fi
 # The same from the one-device run's checkpoint of step 2 (identical input state, no IC difference).
@@ -491,13 +540,14 @@ if wants_chem chem_sharded4_restart; then
     [ "$DEVICE" = cpu ] && SHARD_ENV+=("$CHEM_CPU_DEVICES")
     if chem_run chem_sharded4_restart CGOLS_RUN_TAG=_portchem4_r "${SHARD_ENV[@]}" \
             CGOLS_RESTART_FROM="$OUT/chem/data/cgols_checkpoints_portchem" CGOLS_RESTART_STEP=2; then
-        check same "$(final chem _portchem)" "$(final chem_sharded4_restart _portchem4_r)" --rtol "$CHEM_SHARDED_RTOL"
+        check same "$(final chem _portchem)" "$(final chem_sharded4_restart _portchem4_r)" \
+            --rtol "$CHEM_SHARDED_RTOL" --hydro-rtol "$CHEM_SHARDED_HYDRO_RTOL"
     fi
 fi
 # Sub-cycled chemistry (CGOLS_CHEM_STEP_MYR): the clock starts at every checkpoint interval and is flushed at its end,
 # so a restart is bit-identical here too; the run must differ from the one that reacts every step.
 if wants_chem chem_step && chem_run chem_step CGOLS_RUN_TAG=_portchems CGOLS_CHEM_STEP_MYR=1 CGOLS_CHECKPOINT_KEEP=0; then
-    chem_check chem_step _portchems "$FRAMES" --checkpoints "$ALL_STEPS"
+    chem_check chem_step _portchems "$CHEM_FRAMES" --checkpoints "$CHEM_ALL_STEPS"
     if grep -q "reacting every 1 Myr" "$OUT/chem_step.log" \
             && ! cmp -s "$(final chem _portchem)" "$(final chem_step _portchems)"; then
         echo "PASS chem_step: reacts every 1 Myr, not every step" | tee -a "$OUT/SUMMARY"
@@ -508,7 +558,7 @@ fi
 if wants_chem chem_step_restart && chem_run chem_step_restart CGOLS_RUN_TAG=_portchems_r CGOLS_CHEM_STEP_MYR=1 \
         CGOLS_RESTART_FROM="$OUT/chem_step/data/cgols_checkpoints_portchems" CGOLS_RESTART_STEP=2; then
     check same "$(final chem_step _portchems)" "$(final chem_step_restart _portchems_r)"
-    check frames "$OUT/chem_step/cgols_snapshots_portchems" "$OUT/chem_step_restart/cgols_snapshots_portchems_r"
+    check_frames "$OUT/chem_step/cgols_snapshots_portchems" "$OUT/chem_step_restart/cgols_snapshots_portchems_r"
 fi
 # What the port cannot run stops with a message before anything is written: the finite-volume solver with chemistry, and
 # the emulator / hybrid reaction solvers (branch chem-hybrid-emulator of the fork, never on main).

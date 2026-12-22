@@ -3,9 +3,10 @@
     python _port_smoke_check.py run RUNDIR TAG NUM_FRAMES [--checkpoints 2,4] [--emission 0|y|xy] [--chemistry] [--no-final]
         the frames (count, keys, the emission maps of CGOLS_EMISSION_FRAMES, finite), the
         checkpoint step directories, the [diag] lines of the diag log, the final state (finite)
-    python _port_smoke_check.py same A.npy B.npy [--rtol R]
+    python _port_smoke_check.py same A.npy B.npy [--rtol R [--hydro-rtol H]]
         two final states: bit for bit (default) or within a relative tolerance
-        of the largest value of each variable
+        of the largest value of each variable; H is the tolerance of the hydro
+        rows (HYDRO_ROWS) of a chemistry run, R then that of its species
     python _port_smoke_check.py differs A.npy B.npy --rtol R
         two final states differ by more than R relative to the largest value of
         some variable (e.g. a PPM run is not the PLM run under another tag)
@@ -18,9 +19,13 @@
         unfinished, and in the final state every cell has the element abundances of the run and no net charge
     python _port_smoke_check.py ranks LOG_RANK0 LOG_RANK1
         only rank 0 prints the [diag] lines
+    python _port_smoke_check.py record RUNDIR TAG LEGS [SWITCH=VALUE|""] [LOG]
+        the record of the switches beside the checkpoints of TAG: its legs start at the steps LEGS (1,3), the last one
+        ran with SWITCH=VALUE (JSON), and the restart from it that wrote LOG found nothing missing or changed
 """
 
 import glob
+import json
 import os
 import re
 import sys
@@ -46,6 +51,8 @@ EMISSION_MAPS = (
 )
 
 
+#: The first rows of the state of a finite-difference run without MHD: density, velocity (3), pressure, dual energy.
+HYDRO_ROWS = 6
 #: The atoms and the charge of every species of the CGOLS networks (KROME's react_galaxy_ism_plus and its variants).
 SPECIES = {
     "H": ({"H": 1}, 0), "E": ({}, -1), "H+": ({"H": 1}, 1), "H-": ({"H": 1}, -1), "H2": ({"H": 2}, 0),
@@ -122,7 +129,7 @@ def run(rundir, tag, num_frames, checkpoints=None, final=True, emission="0", che
         check(state is not None and np.all(np.isfinite(state)), f"{tag}: final state {path} finite")
 
 
-def same(path_a, path_b, rtol=None):
+def same(path_a, path_b, rtol=None, hydro_rtol=None):
     a, b = np.load(path_a), np.load(path_b)
     if a.shape != b.shape:
         check(False, f"{path_b} shape {b.shape} != {a.shape}")
@@ -134,10 +141,15 @@ def same(path_a, path_b, rtol=None):
         return
     scale = np.max(np.abs(a.reshape(a.shape[0], -1)), axis=1).astype(np.float64)
     diff = np.max(np.abs(a.astype(np.float64) - b).reshape(a.shape[0], -1), axis=1) / np.maximum(scale, 1e-30)
+    tolerance = np.full(a.shape[0], rtol)
+    if hydro_rtol is not None:
+        tolerance[:HYDRO_ROWS] = hydro_rtol
     check(
-        np.all(diff <= rtol),
+        np.all(diff <= tolerance),
         f"{os.path.basename(path_b)} ~ {os.path.basename(path_a)}: max |diff| / max |value| per variable "
-        f"{np.array2string(diff, precision=2)} (rtol {rtol:g}; bit for bit: {np.array_equal(a, b)})",
+        f"{np.array2string(diff, precision=2)} (rtol {rtol:g}"
+        + (f", the {HYDRO_ROWS} hydro rows {hydro_rtol:g}" if hydro_rtol is not None else "")
+        + f"; bit for bit: {np.array_equal(a, b)})",
     )
 
 
@@ -201,7 +213,8 @@ def frames(dir_a, dir_b, emission_rtol=0.0):
 
 def chemistry(rundir, tag, log):
     files = sorted(glob.glob(os.path.join(rundir, f"cgols_snapshots{tag}", "frame_*.npz")))
-    worst = max((float(np.max(np.load(f)["element_error"])) for f in files), default=np.inf)
+    # np.max, not max(): a NaN in any frame must come out as NaN, which fails the comparison
+    worst = float(np.max([np.max(np.load(f)["element_error"]) for f in files])) if files else np.inf
     check(worst <= ELEMENT_RTOL, f"{tag}: element_error of {len(files)} frames at most {worst:.1e} (<= {ELEMENT_RTOL:g})")
     text = open(log).read()
     unfinished = [line for line in text.splitlines() if "did not reach the end of their reaction step" in line]
@@ -232,7 +245,21 @@ def ranks(log0, log1):
     check(n0 > 0 and n1 == 0, f"[diag] lines: rank 0 {n0}, rank 1 {n1} (only rank 0 prints)")
 
 
-def _parse(args, valued=("--checkpoints", "--rtol", "--emission", "--emission-rtol")):
+def record(rundir, tag, legs, switch="", log=None):
+    path = os.path.join(rundir, "data", f"cgols_checkpoints{tag}.numerics.json")
+    recorded = json.load(open(path)) if os.path.exists(path) else {}
+    check(list(recorded) == legs.split(","), f"{tag}: {path} holds the legs from step {list(recorded)} (expected {legs})")
+    if switch and recorded:
+        name, value = switch.split("=")
+        last = list(recorded.values())[-1].get(name)
+        check(last == json.loads(value), f"{tag}: the last leg is recorded with {name}={last!r} (expected {value})")
+    if log is not None:
+        text = open(log).read()
+        said = re.findall(r"WARNING: (?:no record of|continuing checkpoint|\S+ does not hold).*", text)
+        check("Restarting from" in text and not said, f"{tag}: restarted from its record without a warning {said}")
+
+
+def _parse(args, valued=("--checkpoints", "--rtol", "--hydro-rtol", "--emission", "--emission-rtol")):
     positional, options = [], {}
     it = iter(args)
     for arg in it:
@@ -260,7 +287,12 @@ if __name__ == "__main__":
             chemistry="--chemistry" in options,
         )
     elif command == "same":
-        same(positional[0], positional[1], float(options["--rtol"]) if "--rtol" in options else None)
+        same(
+            positional[0],
+            positional[1],
+            float(options["--rtol"]) if "--rtol" in options else None,
+            float(options["--hydro-rtol"]) if "--hydro-rtol" in options else None,
+        )
     elif command == "differs":
         differs(positional[0], positional[1], float(options["--rtol"]))
     elif command == "frames":
@@ -269,6 +301,8 @@ if __name__ == "__main__":
         chemistry(positional[0], positional[1], positional[2])
     elif command == "ranks":
         ranks(positional[0], positional[1])
+    elif command == "record":
+        record(*positional)
     else:
         raise SystemExit(__doc__)
     sys.exit(1 if failures else 0)
