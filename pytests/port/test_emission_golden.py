@@ -10,11 +10,12 @@ version is the same.
 
 Bit for bit only on the CPU, where the references were made. On other hardware XLA rounds the transcendental
 functions and the reductions differently; there a floating-point array must agree to ``OFF_CPU_ULPS`` units of
-rounding of its dtype, relative to each value and to the largest value of the array. Not measured on a GPU; chosen
+rounding of the precision its kernels ran in, relative to the largest value of the array (a luminosity or a profile
+is a float64 sum of a map, so in the float32 cases it carries float32 rounding). PROVISIONAL (gpu.json pending); chosen
 from the conditioning: the emissivities are ``10**`` of interpolated log10 tables (|log10| up to ~25, so a rounding of
 the exponent gives ln(10) * 25 ~ 60 ulp relative), and the maps are sums of these along a line of sight of at most
 64 cells (up to 64 ulp of the largest term); 256 ulp covers both with a margin of about two. Non-float arrays (names,
-counts, masks) must be equal everywhere.
+counts, masks) and the results computed on the host (tables, conversions) must be equal everywhere.
 """
 
 # general
@@ -42,19 +43,30 @@ GOLDEN_PATH = os.path.join(_HERE, "golden", "emission_main.npz")
 OFF_CPU_ULPS = 256
 
 
-def _equal(expected, actual):
-    """Bit for bit on the CPU; elsewhere floats to ``OFF_CPU_ULPS``, everything else exactly."""
-    floating = expected.dtype.kind in "fc"
-    if jax.default_backend() == "cpu" or not floating:
-        return np.array_equal(expected, actual, equal_nan=floating)
-    tolerance = OFF_CPU_ULPS * np.finfo(expected.dtype).eps
+def _difference(key, expected, actual):
+    """
+    What is wrong with ``actual``, or ``None``: bit for bit on the CPU; elsewhere the floats that JAX computed to
+    ``OFF_CPU_ULPS`` of the largest value of the array, everything else exactly.
+
+    The unit is the rounding of the precision the kernels ran in, the first part of the key, not of the array's
+    dtype: a luminosity or a profile is a float64 sum (on the host) of a map in that precision.
+    """
+    precision = key.split("/")[0]
+    computed_by_jax = precision in ("float32", "float64") and expected.dtype.kind == "f"
+    if jax.default_backend() == "cpu" or not computed_by_jax:
+        equal = np.array_equal(expected, actual, equal_nan=expected.dtype.kind == "f")
+        return None if equal else "values differ"
     finite = np.isfinite(expected)
-    scale = np.max(np.abs(expected[finite])) if finite.any() else 0.0
-    return bool(
-        np.array_equal(np.isnan(expected), np.isnan(actual))
-        and np.array_equal(expected[~finite & ~np.isnan(expected)], actual[~finite & ~np.isnan(expected)])
-        and np.allclose(actual[finite], expected[finite], rtol=tolerance, atol=tolerance * scale)
-    )
+    if not np.array_equal(expected[~finite], actual[~finite], equal_nan=True) or not np.all(np.isfinite(actual[finite])):
+        return "the non-finite values differ"
+    if not finite.any():
+        return None
+    scale = float(np.max(np.abs(expected[finite])))
+    difference = float(np.max(np.abs(actual[finite].astype(np.float64) - expected[finite].astype(np.float64))))
+    unit = float(np.finfo(precision).eps) * scale
+    if difference <= OFF_CPU_ULPS * unit:
+        return None
+    return f"differs by {difference / unit:.1f} {precision} ulp of the largest value, {OFF_CPU_ULPS} allowed"
 
 
 @pytest.fixture(scope="module")
@@ -83,6 +95,6 @@ def test_same_results(golden, port_results):
         expected, actual = stored[key], np.asarray(port_results[key])
         if expected.dtype != actual.dtype or expected.shape != actual.shape:
             mismatches.append(f"{key}: {actual.dtype}{actual.shape} != {expected.dtype}{expected.shape}")
-        elif not _equal(expected, actual):
-            mismatches.append(f"{key}: values differ")
-    assert not mismatches, "\n".join(mismatches[:40])
+        elif (difference := _difference(key, expected, actual)) is not None:
+            mismatches.append(f"{key}: {difference}")
+    assert not mismatches, f"{len(mismatches)} arrays:\n" + "\n".join(mismatches[:40])

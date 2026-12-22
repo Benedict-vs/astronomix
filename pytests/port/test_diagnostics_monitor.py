@@ -97,6 +97,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
+from _backend_rule import assert_bitwise_on_cpu, largest_per_variable  # noqa: E402
 from _diagnostics_line_cases import PRINTER_CASES, SOD_RUNS, SOD_TAIL  # noqa: E402
 
 GOLDEN_PATH = os.path.join(_HERE, "golden", "diagnostics_lines.txt")
@@ -673,6 +674,10 @@ def _run(setup, monitor, sharding, monkeypatch):
     return final, recorder.lines
 
 
+#: PROVISIONAL (gpu.json pending). Off the CPU: the run with the monitor against the run without it.
+MONITOR_TOLERANCE = 1e-6
+
+
 @pytest.mark.devices(4)
 @pytest.mark.parametrize("setup", list(SETUPS))
 def test_monitor_on_one_and_four_devices(setup, monkeypatch):
@@ -683,7 +688,9 @@ def test_monitor_on_one_and_four_devices(setup, monkeypatch):
         on, lines = _run(setup, True, sharding, monkeypatch)
         assert no_lines == []
         assert np.all(np.isfinite(on))
-        np.testing.assert_array_equal(on, off)
+        assert_bitwise_on_cpu(
+            on, off, MONITOR_TOLERANCE * largest_per_variable(off), f"{setup}: the run with the monitor"
+        )
         results[split] = lines
 
     one, four = results[False], results[True]

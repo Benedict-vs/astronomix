@@ -534,8 +534,9 @@ def measure_emission():
         entry = compare(port[key], golden[key])
         if not entry.get("identical", False):
             differing[key] = entry
-        if not tests._equal(golden[key], np.asarray(port[key])):
-            failing.append(key)
+        problem = tests._difference(key, golden[key], np.asarray(port[key]))
+        if problem is not None:
+            failing.append(f"{key}: {problem}")
     eager_jit = {
         key: compare(port[key.replace("/eager/", "/jit/")], port[key]) for key in sorted(port) if "/eager/" in key
     }
@@ -550,7 +551,7 @@ def measure_emission():
     return {
         "num_arrays": len(golden),
         "num_differing": len(differing),
-        "failing_the_test_of_3b45af76": failing,
+        "failing_the_test": failing,
         "largest_by_group": groups,
         "differing": differing,
         "jit_vs_eager_maps": eager_jit,

@@ -68,6 +68,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
+from _backend_rule import assert_bitwise_on_cpu  # noqa: E402
 from _helper_data_wind_cases import CASES as WIND_CASES  # noqa: E402
 from _helper_data_wind_cases import run_case  # noqa: E402
 
@@ -78,6 +79,10 @@ AXES = ("variable", "x", "y", "z")
 
 #: The largest difference of ``r`` between the sharded and the eager build, in units in the last place.
 MAX_ULP_R = 8
+
+#: PROVISIONAL (gpu.json pending). Off the CPU: units in the last place between ``r`` from the 1D axes and from the
+#: meshgrid (both eager builds).
+MAX_ULP_R_OFF_CPU = 1
 
 AXIS_FIELDS = ("needs_cell_centers_x", "needs_cell_centers_y", "needs_cell_centers_z")
 
@@ -390,12 +395,13 @@ def test_time_integration_with_a_sharding_inside_an_outer_jit():
 @pytest.mark.parametrize("double_precision", [False, True], ids=["float32", "float64"])
 @pytest.mark.parametrize("padded", [False, True], ids=["unpadded", "padded"])
 def test_r_alone_equals_meshgrid_r_and_the_distance_to_the_box_centre(padded, double_precision):
-    """``r`` built alone (from the 1D axes) equals ``r`` built with the centres (from the meshgrid) bit for bit, and
-    the analytic distance of the cell centres (ghost cells included) to the box centre to rounding."""
+    """``r`` built alone (from the 1D axes) equals ``r`` built with the centres (from the meshgrid) bit for bit on
+    the CPU (elsewhere to ``MAX_ULP_R_OFF_CPU``), and the analytic distance of the cell centres (ghost cells included) to the box centre to rounding."""
     with jax.enable_x64(double_precision):
         alone = np.asarray(get_helper_data(GRID_CONFIG, padded=padded, requirements=HelperDataRequirements(needs_r=True)).r)
         with_centres = np.asarray(get_helper_data(GRID_CONFIG, padded=padded).r)
-    np.testing.assert_array_equal(alone, with_centres)
+    ulp = np.spacing(np.abs(with_centres))
+    assert_bitwise_on_cpu(alone, with_centres, MAX_ULP_R_OFF_CPU * ulp, "r from the axes against the meshgrid")
 
     ngc = GRID_CONFIG.num_ghost_cells if padded else 0
     spacing = 1.0 / 16

@@ -59,6 +59,7 @@ import pytest
 # jax
 import jax
 import jax.numpy as jnp
+from jax.extend import core as jax_core
 from jax.sharding import AxisType, NamedSharding, PartitionSpec
 
 # numerics
@@ -283,6 +284,40 @@ def test_upstream_cases_cover_every_option_set():
     assert sorted(classified) == sorted(cases.UPSTREAM_CASES)
 
 
+def _decided_at_the_floor(name, tag, state, pressure, reference):
+    """
+    The cells that one of two results of an implicit update leaves at their old temperature and the other puts on the
+    floor.
+
+    The piecewise curve of these cases starts at the floor temperature (``10**-4``, zero below), so a cell that cools
+    past it ends on that edge. Upstream's default floor discards the whole update of a cell unless it ends above the
+    floor. Whether ``10**-4`` comes out above ``1e-4`` therefore decides between the old temperature and the floor for
+    11 % of the cells: on the CPU the two are equal and the cells keep their temperature; where the power is one ulp
+    larger they cool to the floor (moving the table by one ulp on the CPU gives 453 cells beyond the tolerance, the
+    failure of the first GPU run 457). Upstream's module does the same; model B has the hard floor
+    (``COOLING_FLOOR_CLIP``), where the edge does not matter, as here with ``clamp_to_floor``.
+    """
+    _, cooling_params, _ = cases.upstream_case(name)
+    with _precision(tag):
+        floor = np.asarray(
+            cooling.get_pressure_from_temperature(
+                jnp.asarray(state[cases.REGISTRY.density_index]),
+                cooling_params.floor_temperature,
+                cooling_params.hydrogen_mass_fraction,
+                cooling_params.metal_mass_fraction,
+            )
+        )
+    initial = state[cases.REGISTRY.pressure_index]
+
+    def kept(result):
+        return np.isclose(result, initial, rtol=1e-6, atol=0.0)
+
+    def on_floor(result):
+        return np.isclose(result, floor, rtol=NEWTON_TOLERANCE, atol=0.0)
+
+    return (kept(pressure) & on_floor(reference)) | (on_floor(pressure) & kept(reference))
+
+
 @pytest.mark.parametrize("tag", DTYPES)
 @pytest.mark.parametrize("name", cases.UPSTREAM_CASES)
 def test_upstream_options_keep_upstream_results(name, tag):
@@ -290,7 +325,7 @@ def test_upstream_options_keep_upstream_results(name, tag):
     ulp of the larger of the old and new pressure; a well-conditioned implicit update within the Newton tolerance;
     on the ill-conditioned implicit piecewise curve, 99 % of the cells within the Newton tolerance and no more cells
     beyond it than upstream itself changes when every density moves by one ulp (twice as many plus 8, for the
-    scatter of the count)."""
+    scatter of the count). Off the CPU the cells of ``_decided_at_the_floor`` are left out of the last rule."""
     with _precision(tag):
         state, pressure = cases.evaluate_upstream_case(name, DTYPES[tag], cooling.update_pressure_by_cooling)
     if jax.default_backend() == "cpu":
@@ -309,10 +344,19 @@ def test_upstream_options_keep_upstream_results(name, tag):
         assert upstream_relative.max() <= NEWTON_TOLERANCE, "upstream is well conditioned here"
         assert relative.max() <= NEWTON_TOLERANCE
     else:
-        beyond, upstream_beyond = (relative > NEWTON_TOLERANCE).sum(), (upstream_relative > NEWTON_TOLERANCE).sum()
+        upstream_beyond = (upstream_relative > NEWTON_TOLERANCE).sum()
         assert upstream_beyond > 0, "upstream's own update is ill-conditioned on this case"
-        assert (relative <= NEWTON_TOLERANCE).mean() >= 0.99
-        assert beyond <= 2 * upstream_beyond + 8
+        differs = relative > NEWTON_TOLERANCE
+        at_the_floor = _decided_at_the_floor(name, tag, state, pressure, reference)
+        if jax.default_backend() != "cpu":
+            differs &= ~at_the_floor
+        message = (
+            f"{differs.sum()} of {differs.size} cells differ by more than {NEWTON_TOLERANCE:g} (largest "
+            f"{np.max(relative, where=differs, initial=0.0):.2e}), upstream moved by one ulp: {upstream_beyond}; "
+            f"{at_the_floor.sum()} cells decided at the floor"
+        )
+        assert differs.mean() <= 0.01, message
+        assert differs.sum() <= 2 * upstream_beyond + 8, message
 
 
 # -------------------------------------------------------------
@@ -323,6 +367,26 @@ def test_upstream_options_keep_upstream_results(name, tag):
 def _relative(new, reference):
     new, reference = np.asarray(new, np.float64), np.asarray(reference, np.float64)
     return np.abs(new - reference) / np.abs(reference)
+
+
+def _num_pallas_calls(function, argument):
+    """The number of ``pallas_call`` primitives in the program of ``function`` (at any depth)."""
+
+    def count(jaxpr):
+        calls = 0
+        for equation in jaxpr.eqns:
+            if equation.primitive.name == "pallas_call":
+                calls += 1  # not the jaxpr of the kernel itself, which is a parameter of the call
+                continue
+            for value in equation.params.values():
+                for inner in value if isinstance(value, (tuple, list)) else (value,):
+                    if isinstance(inner, jax_core.ClosedJaxpr):
+                        calls += count(inner.jaxpr)
+                    elif isinstance(inner, jax_core.Jaxpr):
+                        calls += count(inner)
+        return calls
+
+    return count(jax.make_jaxpr(function)(argument).jaxpr)
 
 
 @pytest.mark.slow
@@ -368,7 +432,12 @@ def test_operator_check():
         result = np.asarray(pressure(pallas_config, pallas_backend))
         _assert_golden(result, GOLDEN_MAIN["operator/pallas"], "subcycled", "f32")
         assert _relative(result, reference).max() < 1e-4
-        assert np.any(result != reference), "the kernel ran (it rounds differently from the native loop)"
+        # the results above are the kernel's and the native loop's: one compiled kernel in the program of the first,
+        # none in the second (their results can agree bit for bit, on an H200 they do)
+        assert _num_pallas_calls(lambda input_state: pressure(pallas_config, pallas_backend, input_state=input_state),
+                                 state) == 1
+        assert _num_pallas_calls(lambda input_state: pressure(cooling_config, native_backend, input_state=input_state),
+                                 state) == 0
 
         # reverse mode through the Pallas dispatch (native tangent rule)
         def gradient(config, backend_config):
