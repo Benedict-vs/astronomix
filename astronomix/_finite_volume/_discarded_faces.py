@@ -4,12 +4,14 @@ reconstruction where the update discards high-order fluxes.
 
 The parabolic face states can overshoot to a negative pressure or density, whose flux is not a number. The stage
 discards such fluxes with a ``where``: the first-order flux correction replaces the fluxes of the faces around a
-flagged cell (a cell with a flux that is not a number is always flagged), and the faces between two ghost cells enter
-the update of ghost cells only, which the boundary handler fills after the stage. The value and the forward-mode
+flagged cell, and the faces between two ghost cells enter the update of ghost cells only, which the boundary handler
+fills after the stage. For the ideal gas the correction flags every interior cell with a flux that is not a number,
+as its check reads the density and the internal energy; the check of a barotropic gas reads the density only and
+misses a momentum flux that is not a number (``finalize_config`` rejects PPM for it). The value and the forward-mode
 tangent are clean, but in the reverse mode the zero cotangent of a discarded flux meets its infinite or undefined
 partial derivatives, and ``0 * nan`` spreads into the gradient; so does the conversion of the ghost cells such a flux
-has entered. (The van Leer limited face states lie between two cell
-values and the donor-cell ones are cell values, so the other reconstructions do not need this.)
+has entered. (The van Leer limited face states lie between two cell values and the donor-cell ones are cell values, so
+the other reconstructions do not need this.)
 
 The remedy is the usual one, harmless inputs in the discarded branch: the derivative is taken of the flux update whose
 discarded high-order fluxes are evaluated on the donor-cell states (``_with_harmless_states``). Which faces are
@@ -18,11 +20,22 @@ discarded is known only after the correction attempts, so the native stage takes
 updated ghost cells, which the stage does not define, are the only values that do. The tangent of the Pallas stage
 gets the final correction mask as an input and evaluates the same flux update directly.
 
-A second leak sits inside two Riemann solvers. HLLC returns no number for a state with a negative pressure, but HLL
-and HLLD can return a finite flux: they clamp or do not select the wave speed that is not a number. Such a face is
-kept, and in the reverse mode the discarded branch of the solver leaks in the same way. For these solvers the flux of
-the derivative is linear in the partial derivatives of the forward mode (``_with_forward_mode_partials``), which drops
-the discarded branches; its transpose multiplies finite numbers only.
+A face state with a negative pressure or density does not always give a flux that is not a number: HLL returns a finite
+flux for all of them and HLLD for a negative pressure with a positive density (they clamp or do not select the wave
+speed that is not a number), HLLC where pressure and density are both negative (the squared sound speed is positive),
+HLLC_EINFELDT never (natively). Such a face is kept unless its cells are flagged for another reason
+(``_reconstruction_ppm.py``). The reverse mode of HLLC is finite there, but in HLL and HLLD the discarded branch of the
+solver leaks in the same way as above. For these two the flux of the derivative is linear in the partial derivatives of
+the forward mode (``_with_forward_mode_partials``), which drops the discarded branches; its transpose multiplies finite
+numbers only.
+
+What this gives is tested in float64 (``pytests/port/test_vl2_ppm_reverse_mode.py``): on the strong states of
+``pytests/port/_ppm_cases.py`` the gradient is finite and equals the forward mode, which on the cold state equals
+finite differences. In float32, the precision of the production
+runs, extreme states still give derivatives that are not finite, with PLM and on upstream's code as well: HLLC between
+exactly mirror-symmetric colliding supersonic streams (the contact speed is zero and ``1 / S**2`` of a clamped wave
+speed overflows, in the forward mode too), and cold or nearly empty gas in a box with ghost cells (the reverse mode;
+with HLL and PPM the forward mode as well).
 """
 
 # jax
@@ -38,8 +51,9 @@ from astronomix.option_classes.simulation_config import (
     HLLD,
 )
 
-#: The Riemann solvers that can return a finite flux for a face state with a negative pressure or density.
-SOLVERS_FINITE_ON_UNPHYSICAL_STATES = (HLL, HLLD)
+#: The Riemann solvers whose reverse mode can be not a number where their flux is finite (face states with a negative
+#: pressure or density). HLLC is not one of them: its reverse mode is finite wherever its flux is (float64).
+SOLVERS_WITH_LEAKING_REVERSE_MODE = (HLL, HLLD)
 
 
 def _discarded_faces_per_axis(correction_mask, interior_cells, axes):

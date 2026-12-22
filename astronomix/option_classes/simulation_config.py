@@ -1624,6 +1624,13 @@ def finalize_config(config: SimulationConfig, state_shape) -> SimulationConfig:
                 "The PIECEWISE_PARABOLIC reconstruction (PPM) is not available with "
                 "divergence_control=CONSTRAINED_TRANSPORT; use GLM."
             )
+        # fork: F12, the flux correction of a barotropic gas reads the density only and keeps a momentum that is not a
+        # number (seen with the polytropic gas; the isothermal gas fails on cold states too).
+        if config.equation_of_state != IDEAL_GAS:
+            raise ValueError(
+                "The PIECEWISE_PARABOLIC reconstruction (PPM) is not available with a barotropic equation of state "
+                "(ISOTHERMAL, POLYTROPIC): use PIECEWISE_LINEAR, or equation_of_state=IDEAL_GAS."
+            )
 
     # The trial updates of the first-order flux correction use the Cartesian
     # flux divergence.

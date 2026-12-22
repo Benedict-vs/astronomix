@@ -1568,7 +1568,13 @@ if PP_SHEAR == "own" and (SOLVER != "fd" or MHD):
 # CGOLS_FV_RECON (fv only): the VL2 corrector's reconstruction, plm (default,
 # AthenaPK's van Leer PLM) or ppm (AthenaPK's PPM with the Colella-Sekora
 # extremum limiter, 3 ghost cells). The predictor stays donor cell and the
-# time stepping second order either way.
+# time stepping second order either way. Known limitation of ppm (as on the
+# old main): next to a strong jump a face state can overshoot to a negative
+# density and pressure, and its flux is kept if it is finite (hllc: both
+# negative, hlle: one is enough) and both cells stay positive. Only the
+# HLLC_EINFELDT solver, which this driver does not offer, is free of it, and
+# only natively. With hlle the compiled kernel differs from the native stage
+# at such faces: use ppm with hllc (port/PORT_SPEC.md D13).
 FV_RECON = os.environ.get("CGOLS_FV_RECON", "plm")
 if FV_RECON not in ("plm", "ppm"):
     raise ValueError(f"CGOLS_FV_RECON must be 'plm' or 'ppm', got {FV_RECON!r}")

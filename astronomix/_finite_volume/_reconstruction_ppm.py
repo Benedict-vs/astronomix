@@ -8,6 +8,17 @@ AthenaPK.
 The functions are elementwise, so the fused stage kernel (``_stage_pallas.py``) calls them as well; the native
 stage reaches them through ``_reconstruction._reconstructed_face_states``. They are the fork's
 (``_van_leer_integrator.py`` of its main), unchanged.
+
+Known limitation, inherited from the fork's main: at a strong jump next to nearly equal cells the parabola can
+overshoot to a face state with a negative density or pressure, and the stage keeps the flux of such a face when it is
+finite and the update leaves its two cells with positive density and pressure, because the first-order flux correction
+tests the updated cells only, not the face states. HLLC returns a finite flux where density and pressure are both
+negative, HLL and HLLD already where the pressure alone is; ``HLLC_EINFELDT`` never does (its flux is not a number
+there, so both cells are corrected), and the face states of PLM are never negative. This holds for the native stage and
+the interpreted kernel. In the kernel compiled for a GPU ``max`` and ``min`` return the operand that is a number, which
+changes the wave speeds of such faces: HLLC gives the same fluxes there, but HLLC_EINFELDT returns finite ones and HLL
+and HLLD other values than the native stage. Smallest example and counts: ``port/PORT_SPEC.md`` D13; pinned by
+``pytests/port/test_vl2_ppm.py::test_known_limitation_negative_ppm_face_state_keeps_its_flux``.
 """
 
 # jax

@@ -13,8 +13,9 @@ block (4, 4, 8), float32 and float64; and the same with AthenaPK's PPM in the co
   donor-cell predictor, 2 for the PLM and 3 for the PPM corrector), and calls the kernel build with the shard's layout
   (``shard_layout``, origin 0 and 15) inside the wrapper's shard context. Each shard is 15 cells long, which the
   block does not tile, so the wrapper appends an aligning cell. Against the native stage on the whole array: the
-  updated cells and the failure codes are equal (no global ghost cell is flagged), and the global ghost cells the
-  kernel writes keep their stage values. The CPU variant (interpret mode) runs in the default suite.
+  failure codes are equal (no global ghost cell is flagged), the updated cells are equal where both are finite, a cell
+  that is not finite on either side is flagged on both, and the global ghost cells the kernel writes keep their stage
+  values. The CPU variant (interpret mode) runs in the default suite.
 * ``test_split_run_equals_one_device``: two fixed steps of the problem of ``test_vl2_sharded_ghost_cells.py`` on a
   real split over two (1, 2, 1, 1) or four (1, 2, 2, 1) devices, against one device; the fused kernel runs on the
   shards with their layout. Runs with several GPUs (HoreKa); the interpret variant on four CPU devices is slow.
@@ -220,16 +221,19 @@ def test_emulated_shard_equals_native_stage(interpret, stage, precision):
             mismatches = int(np.sum(result_codes[0] != expected_codes[0][cells]))
             assert mismatches <= (0 if precision == "float64" else 2), f"{mismatches} failure codes differ"
             # The updated cells. On this cold gas (pressure 1e-7, Mach numbers of hundreds) the PPM face states of
-            # some cells that the mask does not flag overshoot to a negative pressure, and the stage gives NaN there
-            # on both backends (in a step the flux correction flags them); those cells must coincide.
+            # some cells that the mask does not flag overshoot to a negative pressure, and their update is not a
+            # number. Which values of such a cell are finite depends on the backend: the floors of the conversion are
+            # ``max(value, floor)``, which is NaN for a NaN natively and in the interpreted kernel, and the floor in
+            # the compiled one (Triton's max returns the operand that is a number; ``port/PORT_SPEC.md`` D13). So a
+            # cell that is not finite on either side must carry a failure code on both, with which a step corrects it,
+            # and every other cell must agree, flagged or not.
             result_cells = result_state[:, shard_interior]
             expected_cells = expected_state[:, cells][:, shard_interior]
-            finite = np.isfinite(expected_cells)
-            np.testing.assert_array_equal(np.isfinite(result_cells), finite)
+            finite = np.all(np.isfinite(result_cells) & np.isfinite(expected_cells), axis=0)
             assert reconstruction == PIECEWISE_PARABOLIC or np.all(finite)
-            difference = _relative_difference(
-                np.where(finite, result_cells, 0.0), np.where(finite, expected_cells, 0.0)
-            )
+            assert np.all(result_codes[0][shard_interior][~finite] > 0), "the kernel misses a cell that is not finite"
+            assert np.all(expected_codes[0][cells][shard_interior][~finite] > 0)
+            difference = _relative_difference(result_cells[:, finite], expected_cells[:, finite])
             print(f"shard {shard}: largest relative difference to the native stage {difference:.2e}")
             assert difference < tolerance
             # The global ghost cells along x that the kernel writes (y and z interior) keep their stage values.

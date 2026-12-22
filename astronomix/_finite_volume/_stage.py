@@ -22,7 +22,8 @@ The stage has two halves: ``_flux_update`` (fluxes, correction, update) and
 ``_sources_and_conversion`` (sources, divergence control, conversion).
 (fork: F12) With the piecewise-parabolic reconstruction the stages take the
 first half through ``_differentiable_flux_update``, which has the same value
-and a derivative that is safe in the reverse mode.
+and a derivative without the discarded fluxes (``_discarded_faces.py``, which
+also says in which precision and on which states it is finite).
 ``fv_stage`` is the stage on the native backend;
 ``_native_stage_from_primitive_base`` is the native form of the fused Pallas
 kernel (``_stage_pallas.py``). The time integrators (``_integrators.py``) are
@@ -83,7 +84,7 @@ from astronomix._finite_volume._divergence._constrained_transport import (
 from astronomix._finite_volume._divergence._glm import _dedner_source
 from astronomix._finite_volume._divergence._induction_source import _sweep_fluxes_and_induction_source
 from astronomix._finite_volume._discarded_faces import (  # fork: F12
-    SOLVERS_FINITE_ON_UNPHYSICAL_STATES,
+    SOLVERS_WITH_LEAKING_REVERSE_MODE,
     _discarded_faces_per_axis,
     _flux_update_with_safe_derivative,
     _with_forward_mode_partials,
@@ -454,6 +455,7 @@ def _interface_fluxes(
         right_states[index] if index is not None else zero for index in frame_indices
     )
 
+    # fork: F12, upstream's solver call as a function of its inputs, which ``_with_forward_mode_partials`` takes
     def interface_flux(left_values, right_values, gamma, cleaning_speed):
         """The flux from the face states in the frame of the interface."""
         return _interface_flux_from_states(
@@ -467,7 +469,7 @@ def _interface_fluxes(
         )
 
     flux_inputs = (left_values, right_values, gamma, cleaning_speed)
-    if discarded_faces is not None and riemann_solver in SOLVERS_FINITE_ON_UNPHYSICAL_STATES:  # fork: F12
+    if discarded_faces is not None and riemann_solver in SOLVERS_WITH_LEAKING_REVERSE_MODE:  # fork: F12
         flux_values = _with_forward_mode_partials(interface_flux, *flux_inputs)
     else:
         flux_values = interface_flux(*flux_inputs)
@@ -776,9 +778,10 @@ def _differentiable_flux_update(
     """
     ``_flux_update`` as the stages call it: with the piecewise-parabolic
     reconstruction (the VL2 corrector) its derivative evaluates the high-order
-    fluxes that the update discards on harmless states, so that the reverse
-    mode stays finite where a parabolic face state overshoots to a negative
-    pressure (``_discarded_faces.py``). The value is that of ``_flux_update``.
+    fluxes that the update discards on harmless states, so that a parabolic
+    face state that overshoots to a negative pressure does not spread ``nan``
+    in the reverse mode (``_discarded_faces.py``, with the limits in float32).
+    The value is that of ``_flux_update``.
 
     Args:
         See ``_flux_update``.

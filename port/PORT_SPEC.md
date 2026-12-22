@@ -170,6 +170,49 @@ parse it).
 - Constant `OPEN_BOUNDARY_DIODE`; cooling, wind and chemistry constants live in their option modules.
 - Dependencies: `jax >=0.9.2,<0.11`, `orbax-checkpoint >=0.12.0,<0.13` (done).
 
+### D13. Known limitations inherited from our main (documented, not fixed)
+- **PPM keeps the finite flux of an unphysical face state** (FV3 review, finding F1). The parabolic face state can have
+  a negative density or pressure, and the first-order flux correction tests only the updated cells. A finite flux is
+  returned by HLLC where density and pressure are both negative, by HLL with one of them negative and by HLLD with a
+  negative pressure alone; by upstream's `HLLC_EINFELDT` never (natively, see the next entry). PLM has no such face
+  state.
+  - Smallest example (HLLC, flux correction on, dx = 1/16, dt = 6.455e-3): gas at rest in a periodic row with
+    rho = p = [0.01, 0.1, 0.01, 0.01, 0.1, 1, 0.01, 0.1]. At the face between cells 2 and 3 (both 0.01, counted from 0)
+    the right state is rho = p = -0.005, the mass flux is +0.0083 and no cell is flagged. The new density of cell 3 is
+    0.0109, with donor cell 0.0141.
+  - Kept faces with a negative pressure in 6 steps of 6144 faces on the strong states of `pytests/port/_ppm_cases.py`
+    (float64): HLLC cold 15, vacuum 392; HLL cold 393, jumps 114, vacuum 164, rarefaction 88; HLLD cold 273, jumps 115,
+    rarefaction 80; HLLC_EINFELDT 0; PLM 0.
+  - Main's HLLC and HLL return the same fluxes for these face states. The fix (flag a face whose reconstructed density
+    or pressure is not positive, natively and through `pallasify` in the kernel) changes PPM results relative to main:
+    the vacuum state by 0.7 % after one step and 29 % after two (largest difference over largest value). It is left to
+    the project lead. Production uses PLM (`CGOLS_FV_RECON=plm`, the default).
+  - Pinned by `pytests/port/test_vl2_ppm.py::test_known_limitation_negative_ppm_face_state_keeps_its_flux`; a fix has
+    to change that test.
+- **PPM with HLL, HLLD or HLLC_EINFELDT: the kernel compiled for a GPU differs from the native stage at unphysical
+  faces.** Pallas lowers `max` / `min` to Triton's `maxnumf` / `minnumf`, which return the operand that is a number;
+  natively and in the interpreted kernel NaN propagates. Two places are affected: (1) the floors of the conversion to
+  primitives turn a NaN density or pressure into the floor, after the failure code of the cell is computed: harmless,
+  the cell is flagged on both sides; (2) the wave speeds `min(v_roe - c_roe, v - c)` of HLL, HLLD and HLLC_EINFELDT.
+  HLLC (production) has no such difference: its contact speed carries the NaN of either sound speed.
+  Main's HLL and HLLD hold the same expression (`_athena_riemann_solvers.py`), read, not run.
+  - Seen on one H200 (`port/gpu_diag/ppm_nan_cells.py`, float32, one full VL2 step of the test state, largest
+    difference over largest value): HLLC 3e-7 with equal failure codes, only the floors of point (1) differ (68 values
+    in the stage of `test_vl2_shard_layout_gpu.py`); HLL 7.8e-3 (43 cells above 1e-4); HLLC_EINFELDT 5.6e-3 (220 cells;
+    33 faces whose native flux is NaN are used in 64 unflagged cells). HLLC equals the native stage on the smallest
+    example too.
+  - Prediction of the interpreted kernel with Triton's rule (`--emulate-maxnum`, float64), which gives the same numbers
+    for the test state: HLLC at most 1e-12 on the cold state and 5e-15 on the vacuum of `_ppm_cases.py`, no face used
+    that is NaN natively. HLL 5.5e-2 on the smallest example, 0.42 on the cold state, 7.6e-3 on the vacuum;
+    HLLC_EINFELDT 5.2e-2, 0.85 and 0.15. HLLD holds the same expression; not measured.
+  - Smallest fix, not done: a face whose reconstructed density or pressure is not positive gets a NaN flux by a
+    comparison (`where`) before the Riemann solver, natively and through `pallasify` in the kernel. Both sides then flag
+    its cells. It is the fix of the entry above as well and changes PPM results relative to main.
+- **Derivatives in float32.** The gradient through a PPM step is tested in float64. In float32 extreme states still give
+  derivatives that are not finite, with PLM and on upstream as well (`_finite_volume/_discarded_faces.py`).
+- Not inherited, but decided with the above: `finalize_config` rejects PPM for a barotropic gas (new combination of the
+  port, not on main, NaN states on strong problems, no run needs it).
+
 ## 3. Not ported
 
 | Item | Reason | Consequence |
@@ -208,7 +251,7 @@ Phase 2, core. Tasks in one batch touch disjoint files.
 | UP1 | Merge of upstream f5639bd4 (12-21): upstream's masked ghost fills and TO_DISK driver replace the port's F11 and F19; HLLC_EINFELDT comes with it | `boundaries.py`, `_passive_scalars.py`, `time_integration.py` | port bit-identical to f5639bd4 on the golden default runs (CPU); the port's TO_DISK and diode tests pass on upstream's code |
 | FV1 | D6 | `_integrators.py`, `_gravity_coupling.py`, `finalize_config` | one VL2 step with `SIMPLE_SOURCE` equals ours to rounding (golden state from main); Pallas stage is used (interpret mode) |
 | FV2 | F15: fused VL2 Pallas stage on a device mesh with ghost cells (upstream falls back to native there). In scope by Benedict's decision of 12-13: no run may fall back to the slow native stages. Kernel changes go through the `pallasify` workflow, not hand edits | `_stage_pallas.py`, `_pallas_helpers.py` | interpret mode on 4 CPU devices: sharded equals one device to rounding for splits (1,2,2,1) and (1,4,1,1), also with `first_order_flux_correction`; global ghost cells never flagged; then `run_horeka_fv_validate.sh` and the FV two-node smoke on HoreKa |
-| FV3 | F12: PPM reconstruction for the VL2 corrector (after FV2; small) | `_reconstruction.py`, `_stage.py`, `_stage_pallas.py`, `finalize_config` | PPM face values equal ours on a fixed state; native equals Pallas interpret; 3 ghost cells enforced |
+| FV3 | F12: PPM reconstruction for the VL2 corrector (after FV2; small) | `_reconstruction.py`, `_stage.py`, `_stage_pallas.py`, `finalize_config` | PPM face values equal ours on a fixed state; native equals Pallas interpret; 3 ghost cells enforced; known limitation: D13 |
 
 Order: batch 2A = C0, C1, C2, C3. Batch 2B = C4a, C4b, C4c. Batch 2C = C5, FV1. FV2 runs in phase 3 (after FV1
 and C3), FV3 after FV2.

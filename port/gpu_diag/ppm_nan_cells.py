@@ -269,8 +269,8 @@ def _compare(name, solver_name, problem, interpret, emulate, report):
     report(f"\n== {name}, {solver_name}, {dtype}: {int(interior.sum())} interior cells")
     report(
         f"stage before the correction: values not finite, native {int(np.sum(~native_finite & interior))}, kernel "
-        f"{int(np.sum(~kernel_finite & interior))}; finite on one side only: {int(np.sum(native_finite != kernel_finite))} "
-        f"values in {int(finiteness_differs.sum())} cells"
+        f"{int(np.sum(~kernel_finite & interior))}; finite on one side only: "
+        f"{int(np.sum(native_finite != kernel_finite))} values in {int(finiteness_differs.sum())} cells"
     )
     if finiteness_differs.any():
         cells = finiteness_differs
