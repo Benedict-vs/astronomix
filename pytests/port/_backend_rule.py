@@ -27,22 +27,32 @@ def largest_per_variable(reference):
 
 def assert_bitwise_on_cpu(value, reference, allowed, label=""):
     """
-    ``value`` equals ``reference`` bit for bit on the CPU; elsewhere ``|value - reference| <= allowed`` everywhere.
+    ``value`` equals ``reference`` bit for bit on the CPU; elsewhere as ``assert_within`` with the bound ``allowed``.
+    """
+    if on_cpu():
+        value, reference = np.asarray(value), np.asarray(reference)
+        assert value.dtype == reference.dtype, f"{label}: {value.dtype} against {reference.dtype}"
+        assert value.shape == reference.shape, f"{label}: {value.shape} against {reference.shape}"
+        np.testing.assert_array_equal(value, reference, err_msg=label)
+        return
+    assert_within(value, reference, allowed, label)
+
+
+def assert_within(value, reference, allowed, label=""):
+    """
+    ``|value - reference| <= allowed`` everywhere.
 
     Args:
         value: The result.
         reference: The reference, of the same shape and dtype.
-        allowed: The largest absolute difference off the CPU, broadcastable to the arrays. Entries that are equal
-            (also infinities) always pass; a NaN never does unless both are NaN.
+        allowed: The largest absolute difference, broadcastable to the arrays. Entries that are equal (also
+            infinities) always pass; a NaN never does unless both are NaN.
         label: The name of the comparison for the message.
     """
     value, reference = np.asarray(value), np.asarray(reference)
     assert value.shape == reference.shape and value.dtype == reference.dtype, (
         f"{label}: {value.dtype}{value.shape} against {reference.dtype}{reference.shape}"
     )
-    if on_cpu():
-        np.testing.assert_array_equal(value, reference, err_msg=label)
-        return
     allowed = np.broadcast_to(np.asarray(allowed, np.float64), reference.shape)
     equal = (value == reference) | (np.isnan(value) & np.isnan(reference))
     with np.errstate(invalid="ignore"):
