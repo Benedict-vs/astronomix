@@ -43,7 +43,8 @@ scalings in [0, 1] enforce the conditions, both inside the reconstruction:
   the density unchanged. For an ideal gas every field is split with
   ``alpha`` (mass_free_modes). The shear waves of an ideal gas could keep
   their own speed as well, since the shift jump above only raises the
-  pressure, but that is not used;
+  pressure, but that is not used (fork: by default; opt-in with
+  ``FDSolverConfig.weno_positivity_shear_own_speed``, see mass_free_modes);
 * the face value is pulled toward its upwind state, ``w_hat -> w + theta d``,
   by the largest ``theta`` meeting the two conditions above. ``theta < 1``
   mixes the first-order candidate into the WENO combination with a weight set
@@ -94,6 +95,22 @@ def mass_free_modes(config: SimulationConfig) -> tuple:
     their shifts leave unchanged). For an ideal gas every field is split with
     the common speed.
 
+    fork: with ``FDSolverConfig.weno_positivity_shear_own_speed`` the shear
+    waves of ideal-gas hydrodynamics (2D: one, 3D: two) keep their own speed
+    ``alpha_s = max |v_n|``. The first-order inflow state ``w~ + z - z'`` then
+    stays admissible: with ``dv`` the jump of a tangential velocity across the
+    interface, ``rho``, ``rho'`` the densities of the upwind cell and of its
+    neighbour, ``b = 1 +- v_n / alpha`` of the upwind cell and
+    ``k = 1 - alpha_s / alpha``, the shift jump leaves the density unchanged
+    and changes the internal energy density by
+
+        2 k rho rho'^2 dv^2 / (rho + rho')^2 (1 - k / b)  >=  0,
+
+    since ``alpha_s >= |v_n|`` gives ``b >= k``; the two tangential directions
+    add up. This needs the momentum-weighted interface velocity, i.e. both
+    densities at or above ``params.minimum_density`` (below it the interface
+    density is floored and the shift jump can remove internal energy).
+
     Args:
         config: The simulation configuration.
 
@@ -101,6 +118,9 @@ def mass_free_modes(config: SimulationConfig) -> tuple:
         A tuple of mode indices.
     """
     if not is_barotropic(config):
+        # fork: opt-in, the shear waves of ideal-gas hydrodynamics on their own speed
+        if config.solver_config.weno_positivity_shear_own_speed and not config.mhd:
+            return tuple(range(2, config.dimensionality + 1))
         return ()
     if config.mhd:
         return (1, 4)

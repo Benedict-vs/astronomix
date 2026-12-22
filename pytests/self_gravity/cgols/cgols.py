@@ -1308,6 +1308,25 @@ if CHEMISTRY:
 # A-256 knot. Both default ON; CGOLS_PP_WENO=0 / CGOLS_DUAL_ENERGY=0 for tests.
 PP_WENO = os.environ.get("CGOLS_PP_WENO", "1") == "1"
 DUAL_ENERGY = os.environ.get("CGOLS_DUAL_ENERGY", "1") == "1"
+# CGOLS_PP_SHEAR (fd with CGOLS_PP_WENO=1, no MHD): the splitting speed of the
+# shear waves in the positivity-preserving flux
+# (FDSolverConfig.weno_positivity_shear_own_speed).
+#   common (default) - |v_n| + c like every other field: upstream's rule since
+#                      Nov 2026. More dissipation of vortical motion: ten times
+#                      the error of a Mach-0.1 shear wave, a much slower
+#                      Kelvin-Helmholtz growth at a given resolution.
+#   own              - their own speed |v_n|, as every FD run of the fork up to
+#                      the upstream port, now with upstream's corrected limiter:
+#                      equal to those runs wherever the limiter does not act.
+#                      For the comparison of the port with them, or if the
+#                      shear dissipation matters. The positivity proof then
+#                      needs densities above params.minimum_density (1e-4
+#                      below); the step retry is the net where it does not hold.
+PP_SHEAR = os.environ.get("CGOLS_PP_SHEAR", "common")
+if PP_SHEAR not in ("common", "own"):
+    raise ValueError(f"CGOLS_PP_SHEAR must be 'common' or 'own', got {PP_SHEAR!r}")
+if PP_SHEAR == "own" and not PP_WENO:
+    raise ValueError("CGOLS_PP_SHEAR=own requires CGOLS_PP_WENO=1 (it is a rule of that flux)")
 # WENO nonlinear weights: WENO-Z (Borges et al. 2008, default) keeps the optimal
 # weights at smooth extrema and is less dissipative than Jiang-Shu - it resolves
 # the KH mixing at the wind-disk interface and avoids the asymmetric halo
@@ -1519,6 +1538,10 @@ if os.environ.get("CGOLS_FV_FOFC", "athenapk") != "athenapk":
 # measures the trajectory noise of the chaotic late phase. Unset = no noise.
 IC_SEED = os.environ.get("CGOLS_IC_SEED", "")
 IC_NOISE = float(os.environ.get("CGOLS_IC_NOISE", "1e-3"))
+
+# The own-speed shear waves exist in the finite-difference hydro flux only (see PP_SHEAR).
+if PP_SHEAR == "own" and (SOLVER != "fd" or MHD):
+    raise ValueError("CGOLS_PP_SHEAR=own requires CGOLS_SOLVER=fd and CGOLS_MHD=0")
 
 # CGOLS_FV_RECON (fv only): the VL2 corrector's reconstruction, plm (default,
 # AthenaPK's van Leer PLM) or ppm (AthenaPK's PPM with the Colella-Sekora
@@ -2493,6 +2516,14 @@ def _solver_config_kwargs():
     and the ghost layer stay top-level SimulationConfig fields.
     """
     if SOLVER == "fd":
+        rprint(
+            f"[fd] positivity-preserving WENO {'on' if PP_WENO else 'off'}"
+            + (f" (CGOLS_PP_SHEAR={PP_SHEAR}: shear waves split with "
+               f"{'their own speed |v_n|' if PP_SHEAR == 'own' else 'the common speed |v_n| + c'})"
+               if PP_WENO and not MHD else "")
+            + f", dual energy {'on' if DUAL_ENERGY else 'off'}, WENO-{'Z' if WENO_Z else 'JS'}, "
+            f"step retry {'on' if STEP_RETRY and not BENCH_STEPS else 'off'}"
+        )
         return dict(
             solver_mode=FINITE_DIFFERENCE,
             solver_config=FDSolverConfig(
@@ -2506,6 +2537,7 @@ def _solver_config_kwargs():
                 # Positivity: positivity-preserving WENO + dual energy (see
                 # PP_WENO / DUAL_ENERGY above).
                 weno_positivity_preserving=PP_WENO,
+                weno_positivity_shear_own_speed=PP_SHEAR == "own",
                 dual_energy=DUAL_ENERGY,
                 weno_z=WENO_Z,
                 # Ideal MHD (CGOLS_MHD=1) only: conditional, so the hydro

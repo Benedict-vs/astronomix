@@ -701,6 +701,27 @@ class FDSolverConfig(NamedTuple):
     #: and Pallas (not the fused WENO+divergence kernel, which is then skipped).
     weno_positivity_preserving: bool = False
 
+    #: fork: with ``weno_positivity_preserving``, split the shear waves of an
+    #: ideal gas (2D and 3D hydrodynamics) with their own speed, the stencil's
+    #: largest |v_n|, instead of the common alpha = |v_n| + c. ``False``
+    #: (upstream's rule) damps vortical motion by (|v_n| + c) / |v_n| more
+    #: strongly: ten times the error of a shear wave at Mach 0.1, a much slower
+    #: growth of Kelvin-Helmholtz modes at a given resolution. ``True`` is the
+    #: fork's rule before the upstream port, but with upstream's corrected
+    #: limiter (the inflow state carries the shift jump of the neighbour), so a
+    #: run equals the fork's old one wherever the limiter does not act. Each
+    #: forward-Euler stage stays positivity preserving under the same CFL
+    #: condition, provided no density lies below ``params.minimum_density``
+    #: (proof in ``_weno_positivity.mass_free_modes``). Below it cold gas with
+    #: a supersonic shear jump can get a negative pressure, e.g. density 0.5 at
+    #: a floor of 1, pressure 1e-3, tangential velocities 3 and 2; the common
+    #: speed holds down to (gamma - 1) / (2 gamma) of the floor (a fifth for
+    #: gamma = 5/3). ``PositivityConfig.step_retry`` is the net for such cells.
+    #: ``finalize_config`` rejects it where it has no effect: without
+    #: ``weno_positivity_preserving``, in MHD, for a barotropic gas (its shear
+    #: waves always keep their own speed) and in 1D. Native and Pallas.
+    weno_positivity_shear_own_speed: bool = False
+
     #: Differentiate through the WENO reconstruction with its nonlinear
     #: weights, characteristic eigenvectors and Lax-Friedrichs splitting speed
     #: FROZEN (``stop_gradient``): the tangent / adjoint is then that of the
@@ -1982,6 +2003,19 @@ def finalize_config(config: SimulationConfig, state_shape) -> SimulationConfig:
         # interface fields, which only the MHD scheme carries.
         if config.solver_config.ct_upwind_dissipation and not config.mhd:
             raise ValueError("ct_upwind_dissipation requires finite-difference MHD")
+
+        # fork: the opt-in splitting speed of the shear waves (see ``mass_free_modes``) exists in the
+        # positivity-preserving flux of ideal-gas hydrodynamics in 2D and 3D only.
+        if config.solver_config.weno_positivity_shear_own_speed and not (
+            config.solver_config.weno_positivity_preserving
+            and config.equation_of_state == IDEAL_GAS
+            and not config.mhd
+            and config.dimensionality > 1
+        ):
+            raise ValueError(
+                "weno_positivity_shear_own_speed requires weno_positivity_preserving and ideal-gas "
+                "hydrodynamics (no MHD) in 2D or 3D; it has no effect elsewhere."
+            )
 
         # The scheme and what goes with it.
         fd_config = config.solver_config
