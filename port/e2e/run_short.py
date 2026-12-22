@@ -6,8 +6,11 @@ steps, and dumps per step the clock, the step taken, the number of evolve attemp
 per-step hard floor raised, and the full interior state after the requested steps. Run the same command with
 ``--side main`` and ``--side port`` and compare the two directories with ``compare.py``.
 
-    python port/e2e/run_short.py --side port --model A --dim 32 --mode adaptive --steps 50 \
-        --out /export/scratch/bschuber/port_tools/e1/runs/A32_adaptive_cold/port
+    python port/e2e/run_short.py --side port --repo PORT_SOURCE --model A --dim 32 --mode adaptive --steps 50 \
+        --out $E1_ROOT/runs/A32_adaptive_cold/port
+
+PORT_SOURCE is the worktree or archive under test, main's source a ``git archive`` of our main. Both must be named
+(``--repo``, or ``E1_PORT_SRC`` / ``E1_MAIN_SRC``); the commit of the source is printed, and stored in ``meta.json``.
 
 The driver runs unmodified, with its own switches (env vars; ``--env KEY=VALUE`` adds more). The harness hooks in
 at two places only, in this process and never in the library or the driver files:
@@ -16,7 +19,8 @@ at two places only, in this process and never in the library or the driver files
    - saves the state the driver built (its cold-start IC, to check that both sides start equal),
    - with ``--start FILE.npz`` replaces it by that state (variables matched by registry name, cast to the run's
      dtype) and sets ``params.t_start`` to the file's time (the same input array on both sides; the checkpoint
-     formats of main and the port differ, so the driver's restart switch cannot be used across the two),
+     formats of main and the port differ, so the driver's restart switch cannot be used across the two), or to
+     ``--start-time`` (e.g. the driver's own IC, ``driver_ic.npz``, started just before the wind onset),
    - switches the frame callable and the TO_DISK segments off, the [diag] monitor on (the driver's diag log),
    - fixed mode (the driver's bench switch CGOLS_BENCH_STEPS: fixed_timestep, no step retry): sets
      ``num_timesteps = M`` and ``params.t_end = M * dt`` so that the library's fixed step ``t_end / num_timesteps``
@@ -26,13 +30,19 @@ at two places only, in this process and never in the library or the driver files
    unchanged, so an adaptive run still estimates every dt (CFL, wind onset limit, cooling limit, step retry). The
    wrapper counts the steps, reports ``(t, dt)`` and dumps the state at the requested steps through
    ``jax.debug.callback``. ``_evolve_state_fd`` / ``_evolve_state_fv`` and ``_apply_density_floor`` of the same
-   module get a counting callback (step retries; cells under the floor before the per-step hard floor).
+   module get a counting callback (step retries; cells under the floor before the per-step hard floor), and the CFL
+   estimators and the wind's onset limit report their values (``cfl_dt``, ``wind_dt`` of the step record, so that a
+   run shows at which steps the onset limit binds).
 
 ``--mode prep`` runs the driver as it is (adaptive, to its ``t_end``) and saves the final state as a start file.
+Neither hook 2 nor the switching-off of frames, TO_DISK and checkpoints applies there: this mode runs the driver's own
+loop (``matrix.py loop`` uses it with frames and checkpoints on).
+``--mode limits`` takes no step: it evaluates the CFL estimate and the onset limit on the start state at the times
+``--times-myr`` and writes ``limits.json`` (which configurations can make the onset limit bind).
 
 Output directory (must not exist): ``run/`` (the driver's directory: cgols.py symlink, cgols_logs/, figures/),
-``meta.json``, ``steps.json`` (per step: t, dt, attempts, floor cells), ``state_0000.npz`` (start state of the
-loop), ``state_<k>.npz`` (after step k), ``driver_ic.npz`` (the driver's own IC), ``run.log``.
+``meta.json``, ``steps.json`` (per step: t, dt, attempts, floor cells, cfl_dt, wind_dt), ``state_0000.npz`` (start
+state of the loop), ``state_<k>.npz`` (after step k), ``driver_ic.npz`` (the driver's own IC), ``run.log``.
 """
 
 import argparse
@@ -47,9 +57,10 @@ WORKTREE = os.path.abspath(os.path.join(HERE, "..", ".."))
 SAFE_ROOT = os.environ.get("E1_ROOT", "/export/scratch/bschuber/port_tools/e1")
 #: The two sides: the root that holds the astronomix package and the driver. main_src is a `git archive` of our
 #: fork's main (commit in main_src/MAIN_COMMIT), so the runs never touch the main checkout.
+#: The port has no default: a harness that silently ran its own worktree tested an old commit once.
 SIDES = {
     "main": os.environ.get("E1_MAIN_SRC", "/export/scratch/bschuber/port_tools/e1/main_src"),
-    "port": WORKTREE,
+    "port": os.environ.get("E1_PORT_SRC"),
 }
 DRIVER = os.path.join("pytests", "self_gravity", "cgols", "cgols.py")
 SHIM = os.path.join(WORKTREE, "pytests", "self_gravity", "cgols", "gpuq", "autocvd_shim")
@@ -60,6 +71,10 @@ MODELS = {
     "B": {"CGOLS_COOLING": "1", "CGOLS_COOLING_DT_LIMIT": "0", "CGOLS_COOLING_SUBCYCLES": "32"},
     "C": {"CGOLS_FEEDBACK": "clusters"},
     "Clocal": {"CGOLS_FEEDBACK": "clusters", "CGOLS_CLUSTER_KERNEL": "local", "CGOLS_CLUSTER_OVERLAP": "sum"},
+    # model C with cooling as in production (run_horeka_ccool.sh): local box, central FUV source, Pallas cooling
+    "Ccool": {"CGOLS_FEEDBACK": "clusters", "CGOLS_CLUSTER_KERNEL": "local", "CGOLS_CLUSTER_OVERLAP": "sum",
+              "CGOLS_COOLING": "1", "CGOLS_COOLING_DT_LIMIT": "0", "CGOLS_COOLING_SUBCYCLES": "32",
+              "CGOLS_COOLING_PALLAS": "1", "CGOLS_FUV_CLUSTERS": "central", "CGOLS_FUV_KS_A": "2.5e-4"},
     "FV": {"CGOLS_SOLVER": "fv"},
 }
 
@@ -71,6 +86,22 @@ VARIABLE_FIELDS = ("density_index", "pressure_index", "internal_energy_index")
 # ----------------------------------------------------------------------------------------------------------------
 
 
+def source_commit(repo):
+    """The commit of a source tree: its COMMIT / MAIN_COMMIT file (an archive), else its git HEAD, "+changes" if the
+    library or the driver has uncommitted changes."""
+    for name in ("COMMIT", "MAIN_COMMIT"):
+        path = os.path.join(repo, name)
+        if os.path.isfile(path):
+            return open(path).read().strip()
+    if not os.path.exists(os.path.join(repo, ".git")):
+        return "unknown (no COMMIT file, not a git worktree)"
+    git = ["git", "--no-optional-locks", "-C", repo]
+    head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    changed = subprocess.run([*git, "status", "--porcelain", "--", "astronomix", DRIVER],
+                             capture_output=True, text=True).stdout.strip()
+    return (head or "unknown (git failed)") + ("+changes" if changed else "")
+
+
 def _launch(args):
     out = os.path.abspath(args.out)
     if not out.startswith(SAFE_ROOT + os.sep):
@@ -80,6 +111,8 @@ def _launch(args):
     tag = args.tag or f"_porte1_{args.side}"
     if not tag.startswith("_port"):
         raise SystemExit(f"run tag {tag!r} must start with _port")
+    if not (args.repo or SIDES[args.side]):
+        raise SystemExit(f"--side {args.side}: say which source to run (--repo DIR or E1_{args.side.upper()}_SRC)")
     repo = os.path.abspath(args.repo or SIDES[args.side])
     driver = os.path.join(repo, DRIVER)
     if not os.path.isfile(driver):
@@ -125,7 +158,9 @@ def _launch(args):
             raise SystemExit(f"{key} is set; this harness does not restart")
 
     cgols_env = {k: v for k, v in sorted(env.items()) if k.startswith(("CGOLS_", "JAX_", "XLA_"))}
-    meta = dict(vars(args), out=out, repo=repo, driver=driver, tag=tag, env=cgols_env)
+    commit = source_commit(repo)
+    print(f"[e1] {args.side}: {repo} at {commit}", flush=True)
+    meta = dict(vars(args), out=out, repo=repo, commit=commit, driver=driver, tag=tag, env=cgols_env)
     with open(os.path.join(out, "meta.json"), "w") as f:
         json.dump(meta, f, indent=1)
     command = [sys.executable, os.path.abspath(__file__), "--child", json.dumps(meta)]
@@ -165,7 +200,7 @@ def _child(meta):
 
     steps = int(meta["steps"])
     dumps = sorted({int(k) for k in meta["dumps"].split(",") if k} | {steps})
-    host = {"steps": [], "attempts": 0, "floor": 0, "names": None, "g": None, "t0": None}
+    host = {"steps": [], "attempts": 0, "floor": 0, "names": None, "g": None, "t0": None, "cfl": None, "wind": None}
 
     def names_of(registered_variables, num_vars):
         names = {}
@@ -192,10 +227,10 @@ def _child(meta):
     def on_step(k, t, dt):
         k = int(k)
         host["steps"].append(
-            dict(step=k, t=float(t), dt=float(dt), attempts=host["attempts"], floor_cells=host["floor"])
+            dict(step=k, t=float(t), dt=float(dt), attempts=host["attempts"], floor_cells=host["floor"],
+                 cfl_dt=host["cfl"], wind_dt=host["wind"])
         )
-        host["attempts"] = 0
-        host["floor"] = 0
+        host.update(attempts=0, floor=0, cfl=None, wind=None)
 
     def on_dump(k, t, state):
         save_state(os.path.join(out, f"state_{int(k):04d}.npz"), state, t)
@@ -259,6 +294,28 @@ def _child(meta):
         jax.debug.callback(lambda t: host.__setitem__("t_final", float(t)), t, ordered=True)
         return t, final, store, n
 
+    def limits_integrate(state, step, t_end, *, backend, t_start=0.0, **unused):
+        # --mode limits: the two time-step limits on the start state, no step (the compiler drops the unused evolve)
+        import inspect
+
+        rest = (0,) if len(inspect.signature(step).parameters) >= 4 else ()
+        myr = host["code_per_myr"]
+        for time_myr in [float(x) for x in meta["times_myr"].split(",")]:
+            step(jnp.asarray(time_myr * myr, jnp.result_type(t_start, float)), state, 0, *rest)
+            jax.debug.callback(
+                lambda time_myr=time_myr: host["steps"].append(
+                    dict(time_myr=time_myr, cfl_dt=host["cfl"], wind_dt=host["wind"])
+                ), ordered=True)
+        return t_start, state, None, 0
+
+    def reporting(function, key):
+        def wrapped(*args, **kwargs):
+            value = function(*args, **kwargs)
+            jax.debug.callback(lambda v: host.__setitem__(key, float(v)), value, ordered=True)
+            return value
+
+        return wrapped
+
     def count_attempt(*args, **kwargs):
         jax.debug.callback(lambda: host.__setitem__("attempts", host["attempts"] + 1), ordered=True)
 
@@ -319,8 +376,12 @@ def _child(meta):
             missing = set(start.files) - set(host["names"]) - {"time", "dtype"}
             info["start_unused_variables"] = sorted(missing)
             initial_state = jnp.asarray(state)
-            params = params._replace(t_start=jnp.asarray(float(start["time"]), initial_state.dtype))
+            start_time = float(start["time"]) if meta.get("start_time") is None else meta["start_time"]
+            params = params._replace(t_start=jnp.asarray(start_time, initial_state.dtype))
         host["t0"] = float(params.t_start)
+        if meta["mode"] == "limits":
+            # the wind schedule's second knot is the onset at 5 Myr
+            host["code_per_myr"] = float(params.cgols_wind_params.schedule_times[1]) / 5.0
         if meta["backend"] == "native":
             from astronomix.option_classes.simulation_config import NATIVE_JAX
 
@@ -352,6 +413,10 @@ def _child(meta):
         )
         jax.block_until_ready(final)
         jax.effects_barrier()
+        if meta["mode"] == "limits":
+            with open(os.path.join(out, "limits.json"), "w") as f:
+                json.dump(dict(info, limits=host["steps"]), f, indent=1)
+            raise SystemExit(0)
         info["t_final"] = host.get("t_final")
         with open(os.path.join(out, "info.json"), "w") as f:
             json.dump(info, f, indent=1)
@@ -405,6 +470,15 @@ def _child(meta):
                     setattr(module, name, namespace[name])
         print("[e1] PP limiter -> inflow state without the neighbour shift (our main's)", flush=True)
     if meta["mode"] != "prep":
+        for name in ("_cfl_time_step", "_source_term_aware_time_step", "_cfl_time_step_fd", "_cfl_time_step_fd_hydro"):
+            setattr(ti, name, reporting(getattr(ti, name), "cfl"))
+        # the onset limit is called from the time loop on main, from the module of the source limits on the port
+        for module in (ti, sys.modules.get("astronomix._modules._source_time_step_limits")):
+            if hasattr(module, "cgols_wind_time_step_limit"):
+                module.cgols_wind_time_step_limit = reporting(module.cgols_wind_time_step_limit, "wind")
+    if meta["mode"] == "limits":
+        ti.integrate = limits_integrate
+    elif meta["mode"] != "prep":
         ti.integrate = integrate
         ti._evolve_state_fd = counted(ti._evolve_state_fd)
         ti._evolve_state_fv = counted(ti._evolve_state_fv)
@@ -420,7 +494,8 @@ def main():
         return 0
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--side", choices=sorted(SIDES), required=True)
-    parser.add_argument("--repo", help="root holding the astronomix package and the driver (default: by side)")
+    parser.add_argument("--repo", help="root holding the astronomix package and the driver (default: E1_MAIN_SRC or "
+                                       "E1_PORT_SRC by side; the port has no other default)")
     parser.add_argument("--model", choices=sorted(MODELS), required=True)
     parser.add_argument("--dim", type=int, default=32)
     parser.add_argument("--x64", action="store_true", help="CGOLS_X64=1")
@@ -431,7 +506,7 @@ def main():
     parser.add_argument("--device", choices=("cpu", "gpu"), default="cpu",
                         help="cpu: JAX_PLATFORMS=cpu, Pallas interpret mode; gpu: compiled kernels on the GPU in "
                              "CUDA_VISIBLE_DEVICES")
-    parser.add_argument("--mode", choices=("fixed", "adaptive", "prep"), required=True)
+    parser.add_argument("--mode", choices=("fixed", "adaptive", "prep", "limits"), required=True)
     parser.add_argument("--steps", type=int, default=50)
     parser.add_argument("--dumps", default="1,10", help="steps after which the state is saved (and --steps)")
     parser.add_argument("--shear-rule", choices=("library", "main", "main-noshift"), default="library",
@@ -441,6 +516,8 @@ def main():
                         help="plain: the harness's own loop with the plain clock t + dt (bisection)")
     parser.add_argument("--dt", type=float, help="fixed mode: the step, code units")
     parser.add_argument("--start", default="cold", help="cold, or a start file (.npz with time and variables)")
+    parser.add_argument("--start-time", type=float, help="time of the start state, code units (default: the file's)")
+    parser.add_argument("--times-myr", default="5.0001", help="limits mode: the times to evaluate at")
     parser.add_argument("--end-fraction", type=float, default=0.08, help="prep mode: CGOLS_END_FRACTION")
     parser.add_argument("--env", action="append", default=[], help="extra driver switch KEY=VALUE")
     parser.add_argument("--tag", help="run tag (must start with _port)")

@@ -1,19 +1,28 @@
 """The E1 case matrix: start states, main/port pairs of run_short.py, comparison tables.
 
-    python port/e2e/matrix.py prep  --dims 32 [64]           # main's driver to 6 Myr: the wind-on start states
-    python port/e2e/matrix.py run   --dims 32 [--filter S]   # every case: adaptive pair, then fixed pair
-    python port/e2e/matrix.py table --dims 32 [--md OUT.md]  # compare.py over every finished pair
+    python port/e2e/matrix.py prep  --port-src PORT --dims 32 [64]           # main's driver to 6 Myr: wind-on starts
+    python port/e2e/matrix.py run   --port-src PORT --dims 32 [--filter S]   # every case: adaptive, then fixed step
+    python port/e2e/matrix.py onset --port-src PORT [--filter S]             # cases in which the onset limit binds (FD)
+    python port/e2e/matrix.py loop  --port-src PORT [--filter S]             # the driver's own loop, frames, TO_DISK
+    python port/e2e/matrix.py table --dims 32 [--filter S] [--json OUT]      # compare.py over every finished pair
 
-Cases: model (A, B, C, Clocal: FD with the driver default CGOLS_PP_WENO=1 and with 0; FV: VL2) x precision (f32,
-f64 = CGOLS_X64) x start (cold: the driver's t=0 IC; wind: main's state at 6 Myr, injected on both sides) x mode
+PORT is the worktree or archive under test; there is no default. Main is ``--main-src`` (default E1_MAIN_SRC or the
+archive of 3f5b3df4). Every action that runs something first prints the source and the commit of both sides;
+``--expect-port COMMIT`` / ``--expect-main COMMIT`` stop it if the source is at another commit or has uncommitted
+changes in the library or the driver. The summary tables of RESULTS.md come from summary.py.
+
+Cases of ``run``: model (A, B, C, Clocal, Ccool = model C with cooling as in production, FV) x variant x precision
+(f32, f64 = CGOLS_X64) x start (cold: the driver's t=0 IC; wind: main's state at 6 Myr, injected on both sides) x mode
 (adaptive; fixed: dt = half the smallest dt of main's adaptive run of the same case). Each case is a directory
 ROOT/runs/<case>/{main,port}. Existing directories are skipped (nothing is overwritten); a run is done when its
-steps.json exists.
+steps.json exists. The variants (VARIANTS below) change the port's side only, so main runs once per case and the
+other variants link to that run; ``main-main`` and ``port-port`` are controls, two processes of one source.
 
 Environment: E1_ROOT (default /export/scratch/bschuber/port_tools/e1), E1_SLOTS (taskset core lists separated by
-spaces; default "224-227 228-231 232-235 236-239"), E1_DEVICE (cpu or gpu), E1_STEPS_<D> (steps at grid D),
-E1_MODELS (default "A B C Clocal FV"), E1_PRECISIONS (default "f32 f64"), E1_STARTS ("cold wind"),
-E1_MODES ("adaptive fixed").
+spaces; default "224-227 228-231 232-235 236-239"; one slot, e.g. E1_SLOTS=gpu, runs one job after the other),
+E1_DEVICE (cpu or gpu), E1_STEPS_<D> (steps at grid D), E1_MODELS (default "A B C Clocal Ccool FV"), E1_VARIANTS
+(default "pp1 pp0 pp1m own pp1r"), E1_PRECISIONS (default "f32 f64"), E1_STARTS ("cold wind"), E1_MODES
+("adaptive fixed").
 """
 
 import argparse
@@ -28,14 +37,57 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import compare as compare_module  # noqa: E402
+import run_short  # noqa: E402
 
 ROOT = os.environ.get("E1_ROOT", "/export/scratch/bschuber/port_tools/e1")
 SLOTS = os.environ.get("E1_SLOTS", "224-227 228-231 232-235 236-239").split()
 DEVICE = os.environ.get("E1_DEVICE", "cpu")
 RUN_SHORT = os.path.join(HERE, "run_short.py")
-DEFAULT_STEPS = {32: 60, 64: 40, 128: 30, 256: 20}
+DEFAULT_STEPS = {32: 50, 64: 20, 128: 30, 256: 20}
+MODELS = os.environ.get("E1_MODELS", "A B C Clocal Ccool FV").split()
 #: the start state of each model at 6 Myr (the local-box kernel starts from model C's state)
-PREP_MODEL = {"A": "A", "B": "B", "C": "C", "Clocal": "C", "FV": "FV"}
+PREP_MODEL = {"A": "A", "B": "B", "C": "C", "Clocal": "C", "Ccool": "Ccool", "FV": "FV"}
+#: every named upstream change reverted in the port process: main's shear rule and limiter, the plain clock
+REVERTED = ["--shear-rule", "main-noshift", "--clock", "plain"]
+#: variant -> (arguments of both sides, arguments of the port side). FV has no PP-WENO: only the variants in
+#: FV_VARIANTS, and its pp1r is the plain clock alone.
+VARIANTS = {
+    "pp1": ([], []),  # the driver default
+    "pp0": (["--pp", "0"], []),
+    "pp0plain": (["--pp", "0"], ["--clock", "plain"]),
+    "pp1m": ([], ["--shear-rule", "main"]),  # main's shear rule, patched into the port process
+    "own": ([], ["--env", "CGOLS_PP_SHEAR=own"]),  # the same rule through the port's own switch
+    "pp1r": ([], REVERTED),
+    "nolimit": ([], REVERTED + ["--env", "CGOLS_WIND_DT_LIMIT=0"]),  # negative control: must be detected
+    "main-main": ([], []),
+    "port-port": ([], []),
+}
+FV_VARIANTS = ("pp1", "pp1r", "nolimit", "main-main", "port-port")
+
+#: Cases whose wind onset limit binds in the finite-difference scheme (it never does in the cases of ``run`` at D = 32
+#: and 64; RESULTS.md section 5.2). ``start_time``: from the driver's own IC, just after the onset (t = 0.511356 code
+#: units), so that the first step is the onset step; else from t = 0.
+ONSET_CASES = {
+    # clusters up to 2 kpc above the disk, in the halo gas: binds from t = 0 on the smallest grid
+    "C32halo_cold": dict(model="C", dim=32, env=["CGOLS_CLUSTER_VERTICAL=uniform", "CGOLS_CLUSTER_ZMAX_PC=2000"],
+                         steps=40),
+    # the central sphere on a small grid: without the smoothing of the IC it reaches into the halo gas
+    "A64sharp_onset": dict(model="A", dim=64, env=["CGOLS_SMOOTHING_SIGMA=0"], start_time=0.5114, steps=5),
+    # the production IC on the smallest production grid
+    "A256_onset_native": dict(model="A", dim=256, env=[], start_time=0.5114, steps=3, backend="native"),
+    # the production run itself (GPU): the onset is step 106 or so
+    "A256_cold": dict(model="A", dim=256, env=[], steps=140),
+    "B256_cold": dict(model="B", dim=256, env=[], steps=140),
+}
+ONSET_DEFAULT = {"cpu": "C32halo_cold A64sharp_onset", "gpu": "A256_cold B256_cold"}
+ONSET_VARIANTS = ("pp1r", "pp1", "nolimit")
+
+#: The driver's own loop (adaptive while loop, end-time clamp, 4 TO_DISK segments, checkpoints, frames with emission
+#: maps), cold start to 6 Myr, float64 (where the clock U3 does not differ).
+LOOP_ENV = ["CGOLS_CHECKPOINT_EVERY=1", "CGOLS_NUM_SNAPSHOTS=4", "CGOLS_EMISSION_FRAMES=xy"]
+SHARD_ENV = ["XLA_FLAGS=--xla_force_host_platform_device_count=4", "CGOLS_SHARD_SPLIT=(1, 2, 2, 1)"]
+LOOP_MODELS = ("A", "B", "Ccool", "FV")
+
 _slot_lock = threading.Lock()
 _free_slots = list(SLOTS)
 
@@ -48,20 +100,40 @@ def prep_file(model, dim):
     return os.path.join(ROOT, "prep", f"{PREP_MODEL[model]}{dim}", "prep_final.npz")
 
 
+def announce(expected):
+    """Print the source and the commit of both sides; stop if one is missing or not at the expected commit."""
+    for side in ("main", "port"):
+        source = run_short.SIDES[side]
+        if not source:
+            raise SystemExit(f"which {side}? give --{side}-src DIR (or E1_{side.upper()}_SRC)")
+        source = run_short.SIDES[side] = os.path.abspath(source)
+        os.environ[f"E1_{side.upper()}_SRC"] = source
+        commit = run_short.source_commit(source)
+        print(f"[e1] {side}: {source} at {commit}", flush=True)
+        if expected[side] and not (commit.startswith(expected[side]) and "+" not in commit):
+            raise SystemExit(f"[e1] {side} is at {commit}, expected {expected[side]}")
+    if os.path.realpath(run_short.SIDES["main"]) == os.path.realpath(run_short.SIDES["port"]):
+        raise SystemExit("[e1] both sides are the same source (use the variants main-main and port-port for that)")
+
+
+def case_name(model, dim, precision, variant, start, mode):
+    token = "" if model == "FV" and variant == "pp1" else f"_{variant}"
+    return f"{model}_d{dim}_{precision}{token}_{start}_{mode}"
+
+
 def cases(dims):
-    models = os.environ.get("E1_MODELS", "A B C Clocal FV").split()
     for dim in dims:
-        for model in models:
-            # FD: PP-WENO on (driver default), off, and on with our main's shear rule patched into the port
-            # process ("1m", see run_short.py --shear-rule), and "1r": every named upstream change reverted in the
-            # port process (main's shear rule and limiter, plain clock)
-            for pp in ((1,) if model == "FV" else tuple(os.environ.get("E1_PP", "1 0 1m 1r").split())):
+        for model in MODELS:
+            for variant in os.environ.get("E1_VARIANTS", "pp1 pp0 pp1m own pp1r").split():
+                if variant not in VARIANTS:
+                    raise SystemExit(f"unknown variant {variant!r}, one of {', '.join(VARIANTS)}")
+                if model == "FV" and variant not in FV_VARIANTS:
+                    continue
                 for precision in os.environ.get("E1_PRECISIONS", "f32 f64").split():
                     for start in os.environ.get("E1_STARTS", "cold wind").split():
                         for mode in os.environ.get("E1_MODES", "adaptive fixed").split():
-                            name = f"{model}_d{dim}_{precision}" + ("" if model == "FV" else f"_pp{pp}")
-                            yield dict(name=f"{name}_{start}_{mode}", model=model, dim=dim, pp=pp,
-                                       precision=precision, start=start, mode=mode)
+                            yield dict(name=case_name(model, dim, precision, variant, start, mode), model=model,
+                                       dim=dim, variant=variant, precision=precision, start=start, mode=mode)
 
 
 def _run(arguments, out):
@@ -79,38 +151,64 @@ def _run(arguments, out):
             _free_slots.append(slot)
 
 
-def prep(dims):
-    jobs = []
-    for dim in dims:
-        for model in sorted(set(PREP_MODEL.values())):
-            args = ["--side", "main", "--model", model, "--dim", str(dim), "--mode", "prep",
-                    "--tag", f"_porte1prep_{model}{dim}"]
-            jobs.append((args, os.path.dirname(prep_file(model, dim))))
+def _run_all(jobs):
+    """``jobs``: out -> arguments; one job per slot at a time."""
     with ThreadPoolExecutor(len(SLOTS)) as pool:
-        list(pool.map(lambda job: _run(*job), jobs))
+        codes = list(pool.map(lambda item: _run(item[1], item[0]), jobs.items()))
+    if any(codes):
+        print(f"[e1] {sum(map(bool, codes))} of {len(codes)} runs FAILED (see their run.log)", flush=True)
 
 
-def _case_arguments(case, side):
-    pp = str(case["pp"])
-    arguments = ["--side", side, "--model", case["model"], "--dim", str(case["dim"]), "--pp", pp[0],
-                 "--mode", case["mode"], "--steps", str(steps_for(case["dim"])), "--dumps", "1,10",
-                 "--tag", f"_porte1_{side}"]
-    if pp == "1m" and side == "port":
-        arguments += ["--shear-rule", "main"]
-    if pp == "1r" and side == "port":
-        # every named upstream change reverted in the port process: main's shear rule and limiter, plain clock
-        arguments += ["--shear-rule", "main-noshift", "--clock", "plain"]
-    if case["precision"] == "f64":
-        arguments.append("--x64")
-    if case["start"] == "wind":
-        arguments += ["--start", prep_file(case["model"], case["dim"])]
-    return arguments
+def _link(target, name):
+    """The side ``name`` of a pair is the run ``target`` of another pair."""
+    if not os.path.lexists(name) and os.path.isdir(target):
+        os.makedirs(os.path.dirname(name), exist_ok=True)
+        os.symlink(target, name)
+
+
+def prep(dims):
+    jobs = {}
+    for dim in dims:
+        for model in dict.fromkeys(PREP_MODEL[m] for m in MODELS):
+            jobs[os.path.dirname(prep_file(model, dim))] = [
+                "--side", "main", "--model", model, "--dim", str(dim), "--mode", "prep",
+                "--tag", f"_porte1prep_{model}{dim}"]
+    _run_all(jobs)
+
+
+def _pair_jobs(folder, name, base_name, variant, model, common):
+    """The runs of one pair and its links: ``(jobs, links)``. Main runs in the pair ``base_name`` once."""
+    both, port = VARIANTS[variant]
+    if model == "FV":
+        port = [a for i, a in enumerate(port) if "--shear-rule" not in (a, port[i - 1] if i else "")]
+
+    def arguments(side, extra):
+        return ["--side", side, "--model", model, *common, *both, *extra, "--tag", f"_porte1_{side}"]
+
+    base_main = os.path.join(folder, base_name, "main")
+    base_port = os.path.join(folder, base_name, "port")
+    main_out, port_out = (os.path.join(folder, name, side) for side in ("main", "port"))
+    jobs = {base_main: arguments("main", [])}
+    links = [] if name == base_name else [(base_main, main_out)]
+    if variant == "main-main":
+        jobs[port_out] = arguments("main", [])
+    elif variant == "port-port":
+        jobs = {base_port: arguments("port", []), port_out: arguments("port", [])}
+        links = [(base_port, main_out)]
+    else:
+        jobs[port_out] = arguments("port", port)
+    return jobs, links
+
+
+def _base_variant(variant):
+    return "pp0" if variant.startswith("pp0") else "pp1"
 
 
 def fixed_dt(case):
     """Half the smallest step of main's adaptive run of the same case."""
-    adaptive = dict(case, mode="adaptive", name=case["name"].replace("_fixed", "_adaptive"))
-    path = os.path.join(ROOT, "runs", adaptive["name"], "main", "steps.json")
+    name = case_name(case["model"], case["dim"], case["precision"], _base_variant(case["variant"]), case["start"],
+                     "adaptive")
+    path = os.path.join(ROOT, "runs", name, "main", "steps.json")
     if not os.path.exists(path):
         return None
     steps = [step["dt"] for step in json.load(open(path)) if step["dt"] > 0 and math.isfinite(step["dt"])]
@@ -120,104 +218,122 @@ def fixed_dt(case):
 
 def run(dims, pattern):
     selected = [c for c in cases(dims) if not pattern or pattern in c["name"]]
-    adaptive = [c for c in selected if c["mode"] == "adaptive"]
-    fixed = [c for c in selected if c["mode"] == "fixed"]
-
-    def pair(case):
-        # the two sides of a case run in parallel slots (one after the other with a single slot, e.g. one GPU)
-        with ThreadPoolExecutor(2 if len(SLOTS) > 1 else 1) as sides:
-            if case["mode"] == "fixed":
+    for mode in ("adaptive", "fixed"):
+        jobs, links = {}, []
+        for case in (c for c in selected if c["mode"] == mode):
+            common = ["--dim", str(case["dim"]), "--mode", mode, "--steps", str(steps_for(case["dim"])),
+                      "--dumps", "1,10"]
+            if case["precision"] == "f64":
+                common.append("--x64")
+            if case["start"] == "wind":
+                common += ["--start", prep_file(case["model"], case["dim"])]
+            if mode == "fixed":
                 dt = fixed_dt(case)
                 if dt is None:
-                    print(f"{case['name']}: no adaptive main run for the fixed dt, skipped")
-                    return
+                    print(f"{case['name']}: no usable adaptive main run for the fixed dt, skipped")
+                    continue
+                common += ["--dt", repr(dt)]
+            base = case_name(case["model"], case["dim"], case["precision"], _base_variant(case["variant"]),
+                             case["start"], mode)
+            new_jobs, new_links = _pair_jobs(os.path.join(ROOT, "runs"), case["name"], base, case["variant"],
+                                             case["model"], common)
+            jobs.update(new_jobs)
+            links += new_links
+        _run_all(jobs)
+        for target, name in links:
+            _link(target, name)
+
+
+def onset(pattern):
+    """Main evaluates both limits on the IC of each case, then the pairs run through the onset."""
+    selected = [n for n in ONSET_CASES if (pattern in n if pattern else n in ONSET_DEFAULT[DEVICE].split())]
+    limits, jobs, links = {}, {}, []
+    folder = os.path.join(ROOT, "onset")
+    for name in selected:
+        case = ONSET_CASES[name]
+        settings = ["--dim", str(case["dim"]), "--backend", case.get("backend", "pallas")]
+        settings += [x for item in case["env"] for x in ("--env", item)]
+        ic = os.path.join(ROOT, "limits", name)
+        limits[ic] = ["--side", "main", "--model", case["model"], *settings, "--mode", "limits",
+                      "--times-myr", "5.0001,6,10", "--tag", "_porte1_limits"]
+        common = [*settings, "--mode", "adaptive", "--steps", str(case["steps"]), "--dumps", "1"]
+        if "start_time" in case:
+            common += ["--start", os.path.join(ic, "driver_ic.npz"), "--start-time", str(case["start_time"])]
+        for variant in ONSET_VARIANTS:
+            new_jobs, new_links = _pair_jobs(folder, f"{name}_{variant}", f"{name}_pp1r", variant, case["model"],
+                                             common)
+            jobs.update(new_jobs)
+            links += new_links
+    _run_all(limits)
+    _run_all(jobs)
+    for target, name in links:
+        _link(target, name)
+    for path in limits:
+        if os.path.exists(os.path.join(path, "limits.json")):
+            for x in json.load(open(os.path.join(path, "limits.json")))["limits"]:
+                print(f"{os.path.basename(path)}: IC at {x['time_myr']:g} Myr: CFL {x['cfl_dt']:.3e}, onset limit "
+                      f"{x['wind_dt']:.3e} ({'binds' if x['wind_dt'] < x['cfl_dt'] else 'does not bind'})")
+
+
+def loop(pattern):
+    jobs = {}
+    for devices in (1, 4) if DEVICE == "cpu" else (1,):
+        for model in LOOP_MODELS:
+            name = f"{model}_dev{devices}"
+            if (pattern and pattern not in name) or (model not in MODELS):
+                continue
             for side in ("main", "port"):
-                out = os.path.join(ROOT, "runs", case["name"], side)
-                if case["pp"] in ("1m", "1r") and side == "main":
-                    # main's side of the "1m" / "1r" variants is main's PP-on run: reuse it when it is there
-                    pp1 = os.path.join(ROOT, "runs", case["name"].replace(f"_pp{case['pp']}_", "_pp1_"), "main")
-                    if os.path.exists(os.path.join(pp1, "steps.json")) and not os.path.lexists(out):
-                        os.makedirs(os.path.dirname(out), exist_ok=True)
-                        os.symlink(pp1, out)
-                        continue
-                arguments = _case_arguments(case, side)
-                if case["mode"] == "fixed":
-                    arguments += ["--dt", repr(dt)]
-                sides.submit(_run, arguments, out)
-
-    with ThreadPoolExecutor(max(1, len(SLOTS) // 2)) as pool:
-        list(pool.map(pair, adaptive))
-    with ThreadPoolExecutor(max(1, len(SLOTS) // 2)) as pool:
-        list(pool.map(pair, fixed))
+                arguments = ["--side", side, "--model", model, "--dim", "32", "--mode", "prep", "--x64",
+                             "--tag", "_porte1loop"]
+                for item in LOOP_ENV + (SHARD_ENV if devices == 4 else []):
+                    arguments += ["--env", item]
+                if side == "port" and model != "FV":
+                    arguments += ["--shear-rule", "main-noshift"]
+                jobs[os.path.join(ROOT, "loop", name, side)] = arguments
+    _run_all(jobs)
+    for base in dict.fromkeys(os.path.dirname(out) for out in jobs):
+        result = compare_module.compare_tree(os.path.join(base, "main"), os.path.join(base, "port"))
+        print(f"{os.path.basename(base)}\n{compare_module.tree_summary(result)}")
 
 
-def table(dims, pattern, md_path, json_path):
-    rows, results = [], {}
+def table(dims, pattern, json_path):
+    results = {}
     for case in cases(dims):
-        if pattern and pattern not in case["name"]:
-            continue
         base = os.path.join(ROOT, "runs", case["name"])
-        if not os.path.exists(os.path.join(base, "port", "steps.json")):
+        if (pattern and pattern not in case["name"]) or not os.path.isdir(os.path.join(base, "port")):
             continue
         result = compare_module.compare(os.path.join(base, "main"), os.path.join(base, "port"))
         results[case["name"]] = result
         print(case["name"])
         print(compare_module.summary(result))
-        if result.get("ok", True):
-            rows.append(markdown_row(case["name"], result))
-    if md_path:
-        header = ("| case | step | rho max / med | P max / med | v max (x,y,z) / med | g max | dt: first diff (rel) |"
-                  " largest dt rel | retries m/p | floor m/p |\n|---|---|---|---|---|---|---|---|---|---|\n")
-        with open(md_path, "w") as f:
-            f.write(header + "\n".join(rows) + "\n")
     if json_path:
         with open(json_path, "w") as f:
             json.dump(results, f, indent=1)
 
 
-def markdown_row(name, result):
-    lines = []
-    for k, row in result["states"].items():
-        if k == 0:
-            continue
-        v = row["variables"]
-
-        def cell(key):
-            x = v.get(key)
-            if x is None:
-                return "-"
-            nan = " (NaN %d/%d)" % tuple(x["nan_cells"]) if any(x.get("nan_cells", (0, 0))) else ""
-            return ("0" if x["max"] == 0 else f"{x['max']:.1e} / {x['med']:.0e}") + nan
-
-        vmax = max(v[a]["max"] for a in ("vx", "vy", "vz"))
-        vmed = max(v[a]["med"] for a in ("vx", "vy", "vz"))
-        lines.append((k, cell("density"), cell("pressure"), "0" if vmax == 0 else f"{vmax:.1e} / {vmed:.0e}",
-                      "-" if v.get("internal_energy") is None else f"{v['internal_energy']['max']:.1e}"))
-    d = result["dt"]
-    first = d["first_difference"]
-    first_text = "none" if first is None else f"step {first['step']} ({first['rel']:.1e})"
-    out = []
-    for i, (k, rho, p, vel, g) in enumerate(lines):
-        tail = (f"{first_text} | {d['largest_rel']:.1e} | {result['retries'][0]}/{result['retries'][1]} | "
-                f"{result['floor_cells'][0]}/{result['floor_cells'][1]}") if i == 0 else " | | |"
-        out.append(f"| {name if i == 0 else ''} | {k} | {rho} | {p} | {vel} | {g} | {tail} |")
-    return "\n".join(out)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=("prep", "run", "table"))
+    parser.add_argument("action", choices=("prep", "run", "onset", "loop", "table"))
+    parser.add_argument("--port-src", default=run_short.SIDES["port"], help="the port under test (or E1_PORT_SRC)")
+    parser.add_argument("--main-src", default=run_short.SIDES["main"], help="an archive of our main (or E1_MAIN_SRC)")
+    parser.add_argument("--expect-port", help="stop unless the port is at this commit, without changes")
+    parser.add_argument("--expect-main", help="stop unless main is at this commit, without changes")
     parser.add_argument("--dims", type=int, nargs="+", default=[32])
     parser.add_argument("--filter", default="")
-    parser.add_argument("--md")
     parser.add_argument("--json")
     args = parser.parse_args()
+    if args.action == "table":
+        return table(args.dims, args.filter, args.json)
+    run_short.SIDES.update(main=args.main_src, port=args.port_src)
+    announce(dict(main=args.expect_main, port=args.expect_port))
     if args.action == "prep":
         prep(args.dims)
     elif args.action == "run":
         run(args.dims, args.filter)
+    elif args.action == "onset":
+        onset(args.filter)
     else:
-        table(args.dims, args.filter, args.md, args.json)
+        loop(args.filter)
 
 
 if __name__ == "__main__":
