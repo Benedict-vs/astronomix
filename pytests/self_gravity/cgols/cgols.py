@@ -75,6 +75,7 @@ turbulence/mixing) and a slightly warmer, puffier central disk.
 import ast
 import contextlib
 import faulthandler
+import hashlib
 import io
 import json
 import math
@@ -421,8 +422,8 @@ from astronomix.setup_helpers.restart import latest_checkpoint_step
 from astronomix._spatial_operators._differencing import _interface_field_divergence
 
 # The emission maps of the frames (CGOLS_EMISSION_FRAMES) need
-# astronomix/analysis_helpers/emission.py, which a library without it (the
-# upstream port before its task M4) does not have. Its absence is reported where
+# astronomix/analysis_helpers/emission.py, a module of the fork that upstream's
+# astronomix does not have. Its absence is reported where
 # CGOLS_EMISSION_FRAMES is parsed, so a run that asks for the maps stops at
 # startup instead of writing frames without them; CGOLS_EMISSION_FRAMES=0 runs
 # without the module.
@@ -1437,7 +1438,8 @@ FIG_RUN_DIR = RUN_TAG.lstrip("_") or "untagged"
 # time; the wind schedule uses absolute time, so nothing else shifts. Resuming
 # into the same tag continues the checkpoint numbering; a resumed run is
 # bit-identical to one left uninterrupted with the same CGOLS_END_FRACTION and
-# CGOLS_NUM_SNAPSHOTS (see _resume_on_frame_grid).
+# CGOLS_NUM_SNAPSHOTS (see _resume_on_frame_grid). A resume with other numerics
+# or physics than the leg that wrote the checkpoint stops (_check_restart_switches).
 CHECKPOINT_EVERY = int(os.environ.get("CGOLS_CHECKPOINT_EVERY", "3"))
 CHECKPOINT_KEEP = int(os.environ.get("CGOLS_CHECKPOINT_KEEP", "1"))
 # Permanent full-state archive on top of the rolling window: checkpoint step k
@@ -1487,7 +1489,7 @@ if EMISSION_FRAMES != "0" and _EMISSION_IMPORT_ERROR is not None:
     raise SystemExit(
         f"CGOLS_EMISSION_FRAMES={EMISSION_FRAMES} needs the emission maps of "
         "astronomix/analysis_helpers/emission.py, which this astronomix does not have "
-        f"({_EMISSION_IMPORT_ERROR}; on the upstream port it comes with task M4). "
+        f"({_EMISSION_IMPORT_ERROR}). "
         "Set CGOLS_EMISSION_FRAMES=0 to write frames without the maps."
     )
 
@@ -3071,56 +3073,123 @@ def _checkpoint_tree_keys(step_dir):
     return set(tree.keys())
 
 
-# The numerics of every leg, recorded beside its checkpoints and compared at a
+# The switches of every leg, recorded beside its checkpoints and compared at a
 # restart: a checkpoint holds the state only, so a leg continued with another
-# scheme would give another result without a word. Not here: switches that move
-# the result by rounding only (CGOLS_COOLING_PALLAS, CGOLS_CLUSTER_KERNEL, the
-# device split ...) and the physics of the model. To go on with other numerics
-# on purpose, set CGOLS_RESTART_CHANGE_NUMERICS=1. The file is a sibling of the
-# checkpoint directory (copy it along), which holds step directories only.
+# scheme or other physics would give another result without a word. To change
+# them on purpose (a run that branches from another run's checkpoint), set
+# CGOLS_RESTART_CHANGE_NUMERICS=1 or CGOLS_RESTART_CHANGE_PHYSICS=1. The record
+# <checkpoint directory>.numerics.json is a sibling of the checkpoint directory
+# (copy it along), which holds step directories only.
+# Every CGOLS_* switch belongs in exactly one of the three tables below
+# (pytests/port/test_cgols_shear_switch.py compares them with the source).
 _NUMERICS_SWITCHES = (
     "X64 SOLVER CFL BOUNDARY STEP_RETRY WIND_DT_LIMIT PP_WENO PP_SHEAR DUAL_ENERGY WENO_Z CT_UPWIND RIEMANN FV_RECON "
     "COOLING_METHOD COOLING_SUBCYCLES COOLING_DT_LIMIT COOLING_DT_FRACTION COOLING_TAB_PSI COOLING_TAB_REFINE "
     "CHEM_SOLVER CHEM_RTOL CHEM_ATOL CHEM_STEP_MYR CHEM_FIRST_STEP CHEM_COOLING_COURANT CHEM_ELEMENTS"
 ).split()
-NUMERICS = {f"CGOLS_{name}": globals()[name] for name in _NUMERICS_SWITCHES}
+# KI02_DISK_T_OVER_MU and CHEM_DISK_T_OVER_MU also set the gas column that
+# attenuates the starburst's FUV (_ic_gas_density_rz), so they act after t = 0.
+_PHYSICS_SWITCHES = (
+    "DIM MHD WIND STEP_ONSET FEEDBACK NUM_CLUSTERS CLUSTER_PLACEMENT CLUSTER_RADIUS_PC CLUSTER_RADIAL CLUSTER_RMAX_PC "
+    "CLUSTER_KS_INDEX CLUSTER_RSCALE_PC CLUSTER_VERTICAL CLUSTER_ZMAX_PC CLUSTER_ZSCALE_PC CLUSTER_REDRAW "
+    "CLUSTER_LIFETIME_MYR CLUSTER_START_MYR CLUSTER_OVERLAP CLUSTER_MOMENTUM CLUSTER_MIN_SEP_PC CLUSTER_COROTATE "
+    "CLUSTER_MASS_FUNCTION CLUSTER_SEED COOLING COOLING_CURVE COOLING_FLOOR_K HEAT_RATIO KI02_DISK_T_OVER_MU "
+    "FUV FUV_SIGMA_SFR0 FUV_SFR_FLOOR FUV_SFR FUV_SOFTENING_PC FUV_ATTENUATION FUV_SIGMA_DUST FUV_JEANS_TCAP FUV_DISK "
+    "FUV_KS_A FUV_KS_N FUV_CLUSTERS CHEMISTRY CHEM_NETWORK CHEM_CR_RATE CHEM_DRAINE CHEM_FREE_FREE CHEM_FUV "
+    "CHEM_DUST_HEATING_NEUTRAL CHEM_DISK_T_OVER_MU"
+).split()
+#: Deliberately not recorded: reason -> switches.
+_NOT_RECORDED_SWITCHES = {
+    "moves the result by rounding only": (
+        "PALLAS_INTERPRET COOLING_PALLAS COOLING_TABLE_LOOKUP FUV_CACHE CLUSTER_KERNEL"
+    ),
+    "device layout (an extra ghost layer is inert)": "DISTRIBUTED SHARD_SPLIT GPU_LEAST_USED FV_GHOST_CELLS",
+    "acts on the state at t = 0 only, which a restart takes from the checkpoint": (
+        "CREATE_IC IC_MODE IC_TAG IC_SEED IC_NOISE SMOOTHING_SIGMA B_GEOMETRY B_BETA B0_UG"
+    ),
+    "output, or how far and in how many legs the run goes": (
+        "RUN_TAG END_FRACTION NUM_SNAPSHOTS CHECKPOINT_EVERY CHECKPOINT_KEEP CHECKPOINT_ARCHIVE_EVERY EMISSION_FRAMES "
+        "DIAG_EVERY CALLBACK_PARTITIONED CHEM_COUNT_UNFINISHED FIGURE_TITLES RESTART_FROM RESTART_STEP "
+        "RESTART_CHANGE_NUMERICS RESTART_CHANGE_PHYSICS"
+    ),
+    "a benchmark writes no checkpoints": "BENCH_STEPS",
+    "recorded through the CLUSTER_* values it stands for": "CLUSTER_PRESET CLUSTER_NUM",
+    "only one value is accepted": "FV_FOFC",
+    "a path that differs between machines; its files are those of the KROME distribution": "CHEM_KROME_DATA",
+}
 
 
-def _recorded_numerics(ckpt_dir):
-    """``(path, legs)`` of the record of ``ckpt_dir``: ``legs`` maps the first step a leg writes to its NUMERICS."""
+def _chemistry_network_version():
+    """Name and content hash of the network file ("" without chemistry); its folder differs between machines."""
+    if not (CHEMISTRY and os.path.isfile(CHEM_NETWORK)):  # build_chemistry reports a missing file
+        return ""
+    with open(CHEM_NETWORK, "rb") as network:
+        return f"{os.path.basename(CHEM_NETWORK)} (sha1 {hashlib.sha1(network.read()).hexdigest()[:12]})"
+
+
+def _switch_values(names):
+    """``{"CGOLS_<name>": value}`` in the parsed form (``globals()[name]`` unless the variable has another name)."""
+    renamed = {
+        "DIM": RESOLUTION,
+        "CLUSTER_RSCALE_PC": "ks" if CLUSTER_RSCALE_PC is None else CLUSTER_RSCALE_PC,
+        "CHEM_NETWORK": _chemistry_network_version(),
+    }
+    return {f"CGOLS_{name}": renamed[name] if name in renamed else globals()[name] for name in names}
+
+
+NUMERICS = _switch_values(_NUMERICS_SWITCHES)
+PHYSICS = _switch_values(_PHYSICS_SWITCHES)
+
+
+def _recorded_switches(ckpt_dir):
+    """``(path, legs)`` of the record of ``ckpt_dir``: ``legs`` maps the first step a leg writes to its switches."""
     path = os.path.normpath(ckpt_dir) + ".numerics.json"
     if not os.path.exists(path):
         return path, {}
     with open(path) as record:
-        return path, {int(first): numerics for first, numerics in json.load(record).items()}
+        return path, {int(first): switches for first, switches in json.load(record).items()}
 
 
-def _record_numerics(ckpt_dir):
+def _record_switches(ckpt_dir):
     """Add this leg to the record of ``ckpt_dir`` (a cold start begins a new one). A collective."""
     first = (latest_checkpoint_step(ckpt_dir) or 0) + 1
     if RANK0:
-        path, legs = _recorded_numerics(ckpt_dir)
-        legs = {leg: numerics for leg, numerics in legs.items() if leg < first}
+        path, legs = _recorded_switches(ckpt_dir)
+        legs = {leg: switches for leg, switches in legs.items() if leg < first}
         with open(path + ".tmp", "w") as record:
-            json.dump({**legs, first: NUMERICS}, record, indent=1)
+            json.dump({**legs, first: {**NUMERICS, **PHYSICS}}, record, indent=1)
         os.replace(path + ".tmp", path)
 
 
-def _check_restart_numerics(ckpt_dir, step):
-    """Stop if checkpoint ``step`` was written with other numerics than this run's; warn if that is not known."""
-    path, legs = _recorded_numerics(ckpt_dir)
+def _check_restart_switches(ckpt_dir, step):
+    """Stop if checkpoint ``step`` was written with other switches than this run's; warn if that is not known."""
+    path, legs = _recorded_switches(ckpt_dir)
     written = legs.get(max((first for first in legs if first <= step), default=None))
     if written is None:
-        rprint(f"WARNING: no record of the numerics of checkpoint {step} ({path}): check that this run's are the same")
-        return
-    changed = [f"{k} {written[k]!r} -> {v!r}" for k, v in NUMERICS.items() if k in written and written[k] != v]
-    if changed and os.environ.get("CGOLS_RESTART_CHANGE_NUMERICS", "0") != "1":
-        raise SystemExit(
-            f"Checkpoint {step} of {ckpt_dir} was written with other numerics: {', '.join(changed)}. Restart with "
-            "the same switches, or set CGOLS_RESTART_CHANGE_NUMERICS=1 to continue with the new ones."
+        rprint(
+            f"WARNING: no record of the numerics and the physics of checkpoint {step} ({path}): "
+            "check that this run's are the same"
         )
-    if changed:
-        rprint(f"WARNING: continuing checkpoint {step} with other numerics: {', '.join(changed)}")
+        return
+    unknown = [name for name in {**NUMERICS, **PHYSICS} if name not in written]
+    if unknown:
+        rprint(f"WARNING: {path} does not hold {', '.join(unknown)}: check that they are the same as this run's")
+    refused, overrides = [], []
+    for kind, switches, change in (
+        ("numerics", NUMERICS, os.environ.get("CGOLS_RESTART_CHANGE_NUMERICS", "0") == "1"),
+        ("physics", PHYSICS, os.environ.get("CGOLS_RESTART_CHANGE_PHYSICS", "0") == "1"),
+    ):
+        changed = [f"{k} {written[k]!r} -> {v!r}" for k, v in switches.items() if k in written and written[k] != v]
+        if changed and change:
+            rprint(f"WARNING: continuing checkpoint {step} with other {kind}: {', '.join(changed)}")
+        elif changed:
+            refused.append(f"other {kind}: {', '.join(changed)}")
+            overrides.append(f"CGOLS_RESTART_CHANGE_{kind.upper()}=1")
+    if refused:
+        raise SystemExit(
+            f"Checkpoint {step} of {ckpt_dir} was written with {'; '.join(refused)}. Restart with the same switches, "
+            f"or set {' '.join(overrides)} to continue with the new ones."
+        )
 
 
 def _restart_step(ckpt_dir):
@@ -3154,7 +3223,7 @@ def _restart_step(ckpt_dir):
             + "This astronomix (upstream API) does not restart from it: resume the run "
             "with the code that wrote it, or start a new run (new CGOLS_RUN_TAG)."
         )
-    _check_restart_numerics(ckpt_dir, step)
+    _check_restart_switches(ckpt_dir, step)
     return step
 
 
@@ -5079,7 +5148,7 @@ if __name__ == "__main__":
             )
         )
         if config.snapshot_storage_mode == TO_DISK:
-            _record_numerics(config.snapshot_storage_path)
+            _record_switches(config.snapshot_storage_path)
 
         # Wall-clock timing of the full run (includes JAX compile time). JAX
         # dispatches asynchronously, so block_until_ready forces the device to
