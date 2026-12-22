@@ -63,13 +63,14 @@ from astronomix.option_classes.simulation_config import (
     CONSTRAINED_TRANSPORT,
     DONOR_CELL,
     GHOST_CELLS,
+    HLLC,  # fork: F12
     LAX_FRIEDRICHS,
     PERIODIC_ROLL,
     PIECEWISE_PARABOLIC,  # fork: F12
 )
 
 # astronomix containers
-from astronomix.option_classes.simulation_config import SimulationConfig
+from astronomix.option_classes.simulation_config import SimulationConfig, riemann_solver_to_string  # fork: F12
 from astronomix.option_classes.simulation_params import SimulationParams
 from astronomix.variable_registry.registered_variables import RegisteredVariables
 
@@ -172,6 +173,20 @@ def _fv_stage_pallas_supported(state, config: SimulationConfig) -> bool:
         if extent % block != 0:
             return False
     if not _shards_hold_the_stencil(state, config):  # fork: F12
+        return False
+    # fork: F12 (PORT_SPEC D13), the compiled max and min return the operand that is a number, so the wave speeds
+    # ``min(v_roe - c_roe, v - c)`` of the other solvers lose the NaN of an unphysical parabolic face state.
+    if (
+        config.solver_config.reconstruction == PIECEWISE_PARABOLIC
+        and config.solver_config.riemann_solver != HLLC
+    ):
+        warnings.warn(
+            "Finite-volume Pallas stage: with the PIECEWISE_PARABOLIC reconstruction (PPM) the kernel runs with the "
+            f"HLLC Riemann solver only, not with {riemann_solver_to_string(config.solver_config.riemann_solver)}: the "
+            "max and min of the compiled kernel drop the NaN wave speeds of unphysical PPM face states, so it would "
+            "not equal the native stage; the stages run on the native backend.",
+            stacklevel=2,
+        )
         return False
     if ghost_cells_on_mesh:  # fork: F15
         return _ghost_cell_shards_supported(state, config)

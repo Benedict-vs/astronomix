@@ -199,25 +199,50 @@ parse it).
     the project lead. Production uses PLM (`CGOLS_FV_RECON=plm`, the default).
   - Pinned by `pytests/port/test_vl2_ppm.py::test_known_limitation_negative_ppm_face_state_keeps_its_flux`; a fix has
     to change that test.
-- **PPM with HLL, HLLD or HLLC_EINFELDT: the kernel compiled for a GPU differs from the native stage at unphysical
-  faces.** Pallas lowers `max` / `min` to Triton's `maxnumf` / `minnumf`, which return the operand that is a number;
-  natively and in the interpreted kernel NaN propagates. Two places are affected: (1) the floors of the conversion to
-  primitives turn a NaN density or pressure into the floor, after the failure code of the cell is computed: harmless,
-  the cell is flagged on both sides; (2) the wave speeds `min(v_roe - c_roe, v - c)` of HLL, HLLD and HLLC_EINFELDT.
-  HLLC (production) has no such difference: its contact speed carries the NaN of either sound speed.
-  Main's HLL and HLLD hold the same expression (`_athena_riemann_solvers.py`), read, not run.
-  - Seen on one H200 (`port/gpu_diag/ppm_nan_cells.py`, float32, one full VL2 step of the test state, largest
-    difference over largest value): HLLC 3e-7 with equal failure codes, only the floors of point (1) differ (68 values
-    in the stage of `test_vl2_shard_layout_gpu.py`); HLL 7.8e-3 (43 cells above 1e-4); HLLC_EINFELDT 5.6e-3 (220 cells;
-    33 faces whose native flux is NaN are used in 64 unflagged cells). HLLC equals the native stage on the smallest
-    example too.
-  - Prediction of the interpreted kernel with Triton's rule (`--emulate-maxnum`, float64), which gives the same numbers
-    for the test state: HLLC at most 1e-12 on the cold state and 5e-15 on the vacuum of `_ppm_cases.py`, no face used
-    that is NaN natively. HLL 5.5e-2 on the smallest example, 0.42 on the cold state, 7.6e-3 on the vacuum;
-    HLLC_EINFELDT 5.2e-2, 0.85 and 0.15. HLLD holds the same expression; not measured.
-  - Smallest fix, not done: a face whose reconstructed density or pressure is not positive gets a NaN flux by a
-    comparison (`where`) before the Riemann solver, natively and through `pallasify` in the kernel. Both sides then flag
-    its cells. It is the fix of the entry above as well and changes PPM results relative to main.
+- **PPM takes the fused Pallas kernel with HLLC only** (lead's decision, FV3 review 3). Pallas lowers `max` / `min` to
+  Triton's `maxnumf` / `minnumf`, which return the operand that is a number; natively and in the interpreted kernel NaN
+  propagates. At unphysical face states two places are affected: (1) the floors of the conversion to primitives turn a
+  NaN density or pressure into the floor, after the failure code of the cell is computed: harmless, the cell is flagged
+  on both sides; (2) the wave speeds `min(v_roe - c_roe, v - c)` of HLL, HLLD and HLLC_EINFELDT, so the compiled kernel
+  would use a flux that the native stage does not have. HLLC (production) has no such difference: its contact speed
+  carries the NaN of either sound speed. Main's HLL and HLLD hold the same expression (`_athena_riemann_solvers.py`),
+  read, not run.
+  - Decision: `_fv_stage_pallas_supported` refuses PPM with any solver but HLLC, with a warning; those stages run
+    natively. PLM and donor cell keep the kernel with every solver. `cgols.py` refuses `CGOLS_FV_RECON=ppm` with
+    `CGOLS_RIEMANN=hlle` at import (no runner sets it).
+  - Measured on one H200 (`port/gpu_diag/ppm_nan_cells.py` at `9056b356`, before the fallback): the full VL2 step with
+    the compiled kernel against the native step, largest difference over largest value (cells above 1e-4). "Silent":
+    faces whose native flux is NaN and whose finite kernel flux enters unflagged cells.
+
+    | state | HLLC | HLL | HLLC_EINFELDT | silent faces in cells (HLLC_EINFELDT) |
+    |---|---|---|---|---|
+    | test state, float64 | 5e-16 (0) | 7.8e-3 (43) | 5.6e-3 (224) | 33 in 64 |
+    | smallest example, float64 | 1e-16 (0) | 5.5e-2 (128) | 5.2e-2 (256) | 64 in 128 |
+    | strong cold, float64 | 2.8e-9 (0) | 0.42 (669) | 0.85 (821) | 87 in 155 |
+    | strong vacuum, float64 | 5e-15 (0) | 1e-16 (0) | 0.15 (248) | 16 in 32 |
+    | test state, float32 | 3e-7 (0) | 7.8e-3 (43) | 5.6e-3 (220) | 33 in 64 |
+    | smallest example, float32 | 3e-8 (0) | 5.5e-2 (128) | 5.2e-2 (256) | 64 in 128 |
+    | strong cold, float32 | 0.29 (64) | 0.42 (667) | 0.85 (814) | 85 in 151 |
+    | strong vacuum, float32 | 0.32 (309) | 0 (0) | 0.15 (524) | 16 in 32 |
+
+  - HLLC: no silent face and equal failure codes in every case. Its two large float32 numbers are rounding, not the
+    kernel: the native step against itself moves as far (`port/gpu_diag/ppm_float32_rounding.py`, CPU, float32).
+    Evaluated op by op instead of compiled: 0.29 on the cold state (137 cells) and 0.29 on the vacuum (99 cells). With
+    every input value moved by 1 ulp: 0.63 and 0.53. PLM does the same (0.31 and 0.20 op by op). The causes differ:
+    - cold state: the Mach numbers are 4e4 (median) to 4e7, and in 1871 of 2048 cells the internal energy is below the
+      float32 epsilon of the total energy, so the pressure from the total energy has no correct digit. In float64 the 1
+      ulp response is 1e-8;
+    - vacuum: the Mach numbers are 400 to 600 and the pressure keeps two digits, so this is not the energy. The state
+      sits on switching points, and the 1 ulp response is as large in float64 (0.6), where the kernel happens to round
+      alike. HLLC with the PVRS wave speeds is discontinuous between exactly mirror-symmetric colliding hypersonic
+      streams: with clamped outer speeds the flux of the contact becomes the full flux of one side as soon as the
+      contact speed is not exactly zero (mass flux 0 against 4.7e-7 = rho v for 1 ulp in one velocity). With HLL or
+      HLLC_EINFELDT and PLM the response is 1e-5 in float32 and 3e-14 in float64; PPM's limiter at plateaus adds 0.06.
+      The HLLC formula is upstream's (transcribed from AthenaPK), so this holds for PLM as well.
+  - Smallest fix, open for the project lead: a face whose reconstructed density or pressure is not positive gets a NaN
+    flux by a comparison (`where`) before the Riemann solver, natively and through `pallasify` in the kernel. Both
+    sides then flag its cells. It is the fix of the entry above as well, would lift the restriction to HLLC, and
+    changes PPM results relative to main.
 - **Derivatives in float32.** The gradient through a PPM step is tested in float64. In float32 extreme states still give
   derivatives that are not finite, with PLM and on upstream as well (`_finite_volume/_discarded_faces.py`).
 - Not inherited, but decided with the above: `finalize_config` rejects PPM for a barotropic gas (new combination of the

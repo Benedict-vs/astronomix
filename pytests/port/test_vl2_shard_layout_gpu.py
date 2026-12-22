@@ -16,6 +16,10 @@ block (4, 4, 8), float32 and float64; and the same with AthenaPK's PPM in the co
   failure codes are equal (no global ghost cell is flagged), the updated cells are equal where both are finite, a cell
   that is not finite on either side is flagged on both, and the global ghost cells the kernel writes keep their stage
   values. The CPU variant (interpret mode) runs in the default suite.
+  The PPM case holds with HLLC, the only solver with which PPM takes the kernel.
+* ``test_ppm_falls_back_to_native_without_hllc``: with HLL and HLLC_EINFELDT a PPM step on the Pallas backend runs the
+  native stages and equals the native step bit for bit; the compiled kernel would not (``port/PORT_SPEC.md`` D13).
+  With HLLC the same step takes the kernel.
 * ``test_split_run_equals_one_device``: two fixed steps of the problem of ``test_vl2_sharded_ghost_cells.py`` on a
   real split over two (1, 2, 1, 1) or four (1, 2, 2, 1) devices, against one device; the fused kernel runs on the
   shards with their layout. Runs with several GPUs (HoreKa); the interpret variant on four CPU devices is slow.
@@ -42,12 +46,17 @@ import numpy as np
 # astronomix constants
 from astronomix import (
     DONOR_CELL,
+    HLL,
+    HLLC,
+    HLLC_EINFELDT,
+    NATIVE_JAX,
     PIECEWISE_LINEAR,
     PIECEWISE_PARABOLIC,
 )
 
 # astronomix functions
 import astronomix._finite_volume._stage_pallas as stage_pallas
+from astronomix._finite_volume._integrators import vl2_step
 from astronomix._finite_volume._reconstruction_ppm import STENCIL_REACH
 from astronomix._finite_volume._stage import _native_stage_from_primitive_base, _update_ghost_cells
 from astronomix._pallas_helpers import _shard_alignment, _shard_context
@@ -78,6 +87,10 @@ NUM_SHARDS = 2
 
 #: Tolerances against the native stage (relative to each variable's largest magnitude), per precision.
 TOLERANCES = {"float32": 2e-5, "float64": 1e-12}
+
+#: Tolerances of a whole PPM step with the kernel. In float32 the failure code of one cell of the state can differ by
+#: rounding, which changes the step by 3.8e-3 (CPU; 3e-7 on an H200).
+STEP_TOLERANCES = {"float32": 1e-2, "float64": 1e-12}
 
 #: The kernel compiled for the GPU, and the interpreted kernel on the CPU.
 KERNELS = [
@@ -134,6 +147,7 @@ def test_emulated_shard_equals_native_stage(interpret, stage, precision):
         )
         config = _with_kernel(config, interpret)
         assert config.num_ghost_cells == NUM_GHOST_CELLS
+        assert config.solver_config.riemann_solver == HLLC
         stage_state = _update_ghost_cells(_pad(state, config), config, params, registered_variables)
         # The run takes the fused stage on one device (the block tiles the interior).
         assert stage_pallas._fv_stage_pallas_supported(stage_state, config)
@@ -244,6 +258,52 @@ def test_emulated_shard_equals_native_stage(interpret, stage, precision):
             np.testing.assert_array_equal(
                 result_state[:, written_ghosts], np.asarray(stage_state)[:, cells][:, written_ghosts]
             )
+
+
+@pytest.mark.parametrize("precision", PRECISIONS)
+@pytest.mark.parametrize(
+    "interpret, riemann_solver",
+    [
+        pytest.param(False, HLL, marks=pytest.mark.gpu, id="gpu-hll"),
+        pytest.param(False, HLLC_EINFELDT, marks=pytest.mark.gpu, id="gpu-hllc_einfeldt"),
+        pytest.param(False, HLLC, marks=pytest.mark.gpu, id="gpu-hllc"),
+        pytest.param(True, HLL, id="interpret-hll"),
+        pytest.param(True, HLLC_EINFELDT, id="interpret-hllc_einfeldt"),
+        pytest.param(True, HLLC, marks=pytest.mark.slow, id="interpret-hllc"),
+    ],
+)
+def test_ppm_falls_back_to_native_without_hllc(interpret, riemann_solver, precision, kernel_builds):  # noqa: F811
+    """One PPM step of the cold test state, whose face states overshoot, on the Pallas backend against the native
+    backend: the native stages bit for bit with HLL and HLLC_EINFELDT, the kernel to rounding with HLLC."""
+    _, stages = kernel_builds
+    with jax.enable_x64(precision == "float64"):
+        config, params, registered_variables, state = _problem(
+            EMULATED_CELLS, _DIODE, True, num_ghost_cells=NUM_GHOST_CELLS, reconstruction=PIECEWISE_PARABOLIC
+        )
+        config = _with_kernel(config, interpret)
+        config = config._replace(
+            solver_config=config.solver_config._replace(riemann_solver=riemann_solver),
+            gravity_config=config.gravity_config._replace(external_potential=False, gravity=False),
+        )
+        native_config = config._replace(backend_config=config.backend_config._replace(backend=NATIVE_JAX))
+        state = _pad(state, config)
+
+        def step(config):
+            return np.asarray(vl2_step(state, TIME_STEP, params.gamma, config, params, None, registered_variables))
+
+        expected = step(native_config)
+        assert not stages and np.all(np.isfinite(expected))
+        if riemann_solver == HLLC:
+            result = step(config)
+            assert stages, "the step did not take the fused kernel"
+            difference = _relative_difference(result, expected)
+            print(f"{precision}: largest relative difference of the step with the kernel {difference:.2e}")
+            assert difference < STEP_TOLERANCES[precision]
+        else:
+            with pytest.warns(UserWarning, match="HLLC Riemann solver only"):
+                result = step(config)
+            assert not stages, "the step took the fused kernel"
+            np.testing.assert_array_equal(result, expected)
 
 
 # -------------------------------------------------------------

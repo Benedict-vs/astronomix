@@ -17,7 +17,9 @@ negative, HLL and HLLD already where the pressure alone is; ``HLLC_EINFELDT`` ne
 there, so both cells are corrected), and the face states of PLM are never negative. This holds for the native stage and
 the interpreted kernel. In the kernel compiled for a GPU ``max`` and ``min`` return the operand that is a number, which
 changes the wave speeds of such faces: HLLC gives the same fluxes there, but HLLC_EINFELDT returns finite ones and HLL
-and HLLD other values than the native stage. Smallest example and counts: ``port/PORT_SPEC.md`` D13; pinned by
+and HLLD other values than the native stage. The stage therefore takes the kernel with PPM and HLLC only and runs
+natively with the other solvers (``_stage_pallas._fv_stage_pallas_supported``). Smallest example and counts:
+``port/PORT_SPEC.md`` D13; pinned by
 ``pytests/port/test_vl2_ppm.py::test_known_limitation_negative_ppm_face_state_keeps_its_flux``.
 """
 

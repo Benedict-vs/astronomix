@@ -1573,13 +1573,20 @@ if PP_SHEAR == "own" and (SOLVER != "fd" or MHD):
 # density and pressure, and its flux is kept if it is finite (hllc: both
 # negative, hlle: one is enough) and both cells stay positive. Only the
 # HLLC_EINFELDT solver, which this driver does not offer, is free of it, and
-# only natively. With hlle the compiled kernel differs from the native stage
-# at such faces: use ppm with hllc (port/PORT_SPEC.md D13).
+# only natively (port/PORT_SPEC.md D13). ppm needs CGOLS_RIEMANN=hllc: with
+# hlle the library runs the native stages (slower, twice the memory), as the
+# compiled kernel would differ from them at such faces.
 FV_RECON = os.environ.get("CGOLS_FV_RECON", "plm")
 if FV_RECON not in ("plm", "ppm"):
     raise ValueError(f"CGOLS_FV_RECON must be 'plm' or 'ppm', got {FV_RECON!r}")
 if FV_RECON != "plm" and SOLVER != "fv":
     raise ValueError("CGOLS_FV_RECON=ppm requires CGOLS_SOLVER=fv")
+if FV_RECON == "ppm" and RIEMANN != "hllc":
+    raise ValueError(
+        f"CGOLS_FV_RECON=ppm requires CGOLS_RIEMANN=hllc, got {RIEMANN!r}: the compiled PPM stage kernel equals the "
+        "native stage with HLLC only, and the library runs every other solver on the slow native stages "
+        "(port/PORT_SPEC.md D13)."
+    )
 
 
 def _fv_num_ghost_cells(split, num_cells, recon, requested="auto"):

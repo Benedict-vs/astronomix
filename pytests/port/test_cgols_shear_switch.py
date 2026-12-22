@@ -6,6 +6,8 @@ MHD, an unknown value) or without its net (no dual energy) stop at the import of
 numerics and the physics switches of a run are recorded beside its checkpoints and compared at a restart; every switch
 of the driver is in the table of the recorded or of the deliberately unrecorded ones.
 
+The last test is about another switch of the driver: ``CGOLS_FV_RECON=ppm`` needs ``CGOLS_RIEMANN=hllc``.
+
 Each case imports the driver in a process of its own (it reads its switches at import) through a symlink in a scratch
 folder, as ``port_smoke.sh`` does, so that nothing is written into the checkout. No run starts.
 
@@ -243,3 +245,10 @@ def test_every_switch_is_recorded_or_deliberately_not(tmp_path):
     assert len(tables) == len(set(tables))
     switches = set().union(*(_environment_switches(os.path.join(_CGOLS, f)) for f in ("cgols.py", "cgols_chemistry.py")))
     assert set(tables) == switches
+
+
+def test_ppm_with_another_solver_than_hllc_stops_the_driver(tmp_path):
+    """``CGOLS_FV_RECON=ppm`` with ``CGOLS_RIEMANN=hlle`` is refused at import with the reason (PORT_SPEC D13)."""
+    process = _import_driver(tmp_path, CGOLS_SOLVER="fv", CGOLS_FV_RECON="ppm", CGOLS_RIEMANN="hlle")
+    assert process.returncode != 0 and "RESULT" not in process.stdout
+    assert "CGOLS_FV_RECON=ppm requires CGOLS_RIEMANN=hllc, got 'hlle'" in process.stderr

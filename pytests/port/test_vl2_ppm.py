@@ -11,6 +11,9 @@ The PPM corrector of the VL2 scheme (fork feature F12, ``port/PORT_SPEC.md`` tas
   fork's final states to rounding.
 * ``test_pallas_equals_native``: the fused Pallas stage (interpret mode) runs the PPM corrector (asserted, not a
   fallback) and equals the native stages to rounding, with ghost cells and on the periodic-roll layout.
+* ``test_pallas_takes_the_ppm_kernel_with_hllc_only`` / ``test_ppm_without_hllc_equals_native``: with the other
+  Riemann solvers the stages run natively on the Pallas backend, with a warning, as the compiled kernel would differ
+  from the native stage at unphysical face states (``port/PORT_SPEC.md`` D13).
 * ``test_ppm_converges_at_second_order`` / ``test_ppm_shock_tube_not_worse_than_plm``: a smooth density wave advected
   once through a periodic box converges at second order (the order of the VL2 time integration) with a smaller error
   than PLM; on the Sod shock tube the L1 error of the density is not larger than PLM's.
@@ -30,6 +33,7 @@ The four-device tests are in ``test_vl2_ppm_sharded.py``, the compiled GPU kerne
 # general
 import os
 import sys
+import warnings
 
 # testing
 import pytest
@@ -109,6 +113,7 @@ if _HERE not in sys.path:
 
 import _ppm_cases as ppm_cases  # noqa: E402
 import _vl2_gravity_cases as cases  # noqa: E402
+from _triton_max_min import triton_max_min  # noqa: E402
 
 GOLDEN_PATH = os.path.join(_HERE, "golden", "vl2_ppm.npz")
 
@@ -366,6 +371,94 @@ def test_pallas_equals_native_periodic_roll(kernel_reconstructions):
     assert _relative_difference(native_final, plm_final) > 1e-4
 
 
+def _supported(config, num_cells=(8, 8, 8)):
+    """Whether the stages of ``config`` take the fused kernel, and the warnings of the predicate."""
+    registered_variables = get_registered_variables(config)
+    padded_shape = tuple(cells + 2 * config.num_ghost_cells for cells in num_cells)
+    state = jnp.ones((registered_variables.num_vars, *padded_shape))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        supported = stage_pallas._fv_stage_pallas_supported(state, config)
+        adjoint = stage_pallas._fv_stage_adjoint_kernels_selected(state, config, registered_variables)
+    return supported, adjoint, [str(warning.message) for warning in caught]
+
+
+@pytest.mark.parametrize(
+    "riemann_solver, mhd",
+    [(HLLC, False), (HLL, False), (HLLC_EINFELDT, False), (HLL, True), (HLLD, True)],
+    ids=["hllc", "hll", "hllc_einfeldt", "hll_mhd", "hlld"],
+)
+def test_pallas_takes_the_ppm_kernel_with_hllc_only(riemann_solver, mhd):
+    """PPM takes the fused kernel with HLLC; with any other solver the predicate (and with it the adjoint kernels)
+    refuses it with a warning that names the reason. PLM and donor cell keep the kernel with every solver."""
+    pallas = BackendConfig(backend=PALLAS, pallas_interpret=True, pallas_adjoint=True)
+    solver_config = _PPM_SOLVER._replace(riemann_solver=riemann_solver)
+    options = dict(mhd=mhd, differentiation_mode=BACKWARDS, backend_config=pallas)
+    for boundary in (_DIODE, _PERIODIC):
+        supported, adjoint, messages = _supported(_finalized(solver_config, boundary, **options))
+        assert supported == (riemann_solver == HLLC) and not adjoint
+        assert bool(messages) == (not supported)
+        assert all("HLLC Riemann solver only" in message and "native backend" in message for message in messages)
+        for reconstruction in (PIECEWISE_LINEAR, DONOR_CELL):
+            config = _finalized(solver_config._replace(reconstruction=reconstruction), boundary, **options)
+            supported, _, messages = _supported(config)
+            assert supported and not messages
+    # The native backend asks for no kernel: no warning.
+    options["backend_config"] = _NATIVE
+    assert _supported(_finalized(solver_config, _DIODE, **options)) == (False, False, [])
+
+
+def _row_with_unphysical_faces(riemann_solver, backend_config):
+    """The smallest example with a negative parabolic face state (``port/PORT_SPEC.md`` D13), a periodic row of eight
+    cells at rest: the finalized configuration, registry, state, time step and face index of that state."""
+    row = jnp.asarray([0.01, 0.1, 0.01, 0.01, 0.1, 1.0, 0.01, 0.1])
+    config = SimulationConfig(
+        dimensionality=1,
+        box_size=0.5,
+        num_cells=8,
+        solver_mode=FINITE_VOLUME,
+        solver_config=_PPM_SOLVER._replace(riemann_solver=riemann_solver),
+        boundary_settings=_PERIODIC,
+        backend_config=backend_config,
+    )
+    registered_variables = get_registered_variables(config)
+    state = construct_primitive_state(
+        config=config,
+        registered_variables=registered_variables,
+        density=row,
+        velocity_x=jnp.zeros(8),
+        gas_pressure=row,
+    )
+    return finalize_config(config, state.shape), registered_variables, state, 6.455e-3, 3
+
+
+@pytest.mark.parametrize("triton_rule", [False, True], ids=["interpret", "triton_max_min"])
+@pytest.mark.parametrize("riemann_solver", [HLL, HLLC_EINFELDT], ids=["hll", "hllc_einfeldt"])
+def test_ppm_without_hllc_equals_native(riemann_solver, triton_rule, monkeypatch, kernel_reconstructions):
+    """A PPM step with HLL or HLLC_EINFELDT on the Pallas backend is the native step bit for bit, also with the ``max``
+    and ``min`` of the compiled kernel. The control: with that rule the kernel itself, taken in spite of the
+    predicate, differs from the native step by more than a percent."""
+    _, stages = kernel_reconstructions
+    row_backend = _PALLAS_INTERPRET._replace(pallas_block_shape=(4,))
+
+    def step(backend_config):
+        config, registered_variables, state, time_step, _ = _row_with_unphysical_faces(riemann_solver, backend_config)
+        return np.asarray(vl2_step(state, time_step, 5.0 / 3.0, config, SimulationParams(), None, registered_variables))
+
+    native_state = step(_NATIVE)
+    with triton_max_min(triton_rule):
+        with pytest.warns(UserWarning, match="HLLC Riemann solver only"):
+            state = step(row_backend)
+        assert not stages, "the step took the fused kernel"
+        np.testing.assert_array_equal(state, native_state)
+        if triton_rule:
+            monkeypatch.setattr(fv_integrators, "_fv_stage_pallas_supported", lambda state, config: True)
+            jax.clear_caches()
+            kernel_state = step(row_backend)
+            assert PIECEWISE_PARABOLIC in stages
+            assert _relative_difference(kernel_state, native_state) > 0.01
+
+
 # -------------------------------------------------------------
 # ================= ↑ Pallas equals native ↑ ==================
 # -------------------------------------------------------------
@@ -418,26 +511,9 @@ def test_known_limitation_negative_ppm_face_state_keeps_its_flux(riemann_solver)
     change the ``HLLC`` case. ``HLLC_EINFELDT`` returns no number for the face, so both its cells are flagged (natively;
     the kernel compiled for a GPU returns a finite flux, see D13).
     """
-    row = jnp.asarray([0.01, 0.1, 0.01, 0.01, 0.1, 1.0, 0.01, 0.1])
-    face, gamma, time_step = 3, 5.0 / 3.0, 6.455e-3  # the face i - 1/2 of cell i = 3
-    config = SimulationConfig(
-        dimensionality=1,
-        box_size=0.5,
-        num_cells=8,
-        solver_mode=FINITE_VOLUME,
-        solver_config=_PPM_SOLVER._replace(riemann_solver=riemann_solver),
-        boundary_settings=_PERIODIC,
-        backend_config=_NATIVE,
-    )
-    registered_variables = get_registered_variables(config)
-    state = construct_primitive_state(
-        config=config,
-        registered_variables=registered_variables,
-        density=row,
-        velocity_x=jnp.zeros(8),
-        gas_pressure=row,
-    )
-    config = finalize_config(config, state.shape)
+    # The face i - 1/2 of cell i = 3.
+    config, registered_variables, state, time_step, face = _row_with_unphysical_faces(riemann_solver, _NATIVE)
+    gamma = 5.0 / 3.0
     left_states, right_states = _port_face_states(state, 1)
     for index in (registered_variables.density_index, registered_variables.pressure_index):
         np.testing.assert_allclose(left_states[index, face], 0.01, rtol=1e-12)

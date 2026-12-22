@@ -586,7 +586,8 @@ class FVSolverConfig(NamedTuple):
     #: Face states: ``PIECEWISE_LINEAR``, or ``DONOR_CELL`` for the first-order
     #: Godunov scheme.
     #: (fork: F12) With ``time_integrator = VL2`` also ``PIECEWISE_PARABOLIC``
-    #: (AthenaPK's PPM in the corrector).
+    #: (AthenaPK's PPM in the corrector; on the Pallas backend with ``HLLC``
+    #: only, natively with the other solvers).
     reconstruction: int = PIECEWISE_LINEAR
 
     #: The limiter of the piecewise-linear reconstruction (``MINMOD``,

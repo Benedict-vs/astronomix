@@ -17,7 +17,9 @@ For every problem the script runs the corrector stage before any correction, the
 * the cells whose failure codes differ, before the correction and in the final masks;
 * the silent faces: high-order faces kept by the kernel's final mask whose native flux is not a number, and those
   whose reconstructed density or pressure is negative (HLL is finite natively as well, with another value);
-* the largest difference of the full step.
+* the largest difference of the full step on the Pallas backend. Since the fallback of D13 a PPM step takes the kernel
+  with HLLC only; with the other solvers it runs the native stages and the difference is zero. The numbers of D13 for
+  a full step with the kernel are from commit 9056b356.
 
 In float32 the failure code of a cell at the threshold can differ by rounding alone (one cell of ``test_stage``, also
 on the CPU without the emulation), which changes the step in the cells around it; float64 separates the two effects.
@@ -31,7 +33,6 @@ inside the kernel by the Triton rule, which predicts the GPU result.
 
 # general
 import argparse
-import contextlib
 import os
 import sys
 
@@ -77,6 +78,7 @@ from astronomix.time_stepping._utils import _pad  # noqa: E402
 
 import _ppm_cases as ppm_cases  # noqa: E402
 import test_vl2_sharded_ghost_cells as shard_cases  # noqa: E402
+from _triton_max_min import triton_max_min  # noqa: E402
 
 SOLVERS = {"hllc": HLLC, "hll": HLL, "hllc_einfeldt": HLLC_EINFELDT}
 
@@ -159,38 +161,6 @@ def _problems():
 # -------------------------------------------------------------
 
 
-@contextlib.contextmanager
-def _triton_max_min(active):
-    """Inside the kernel, ``jnp.maximum`` and ``jnp.minimum`` that return the operand that is a number."""
-    if not active:
-        yield
-        return
-    build, maximum, minimum = stage_pallas._fv_stage_pallas_local, jnp.maximum, jnp.minimum
-
-    def number_of(function):
-        def evaluate(first, second):
-            value = function(first, second)
-            value = jnp.where(jnp.isnan(first), second, value)
-            return jnp.where(jnp.isnan(second), first, value)
-
-        return evaluate
-
-    def patched_build(*args, **kwargs):
-        jnp.maximum, jnp.minimum = number_of(maximum), number_of(minimum)
-        try:
-            return build(*args, **kwargs)
-        finally:
-            jnp.maximum, jnp.minimum = maximum, minimum
-
-    stage_pallas._fv_stage_pallas_local = patched_build
-    jax.clear_caches()
-    try:
-        yield
-    finally:
-        stage_pallas._fv_stage_pallas_local = build
-        jax.clear_caches()
-
-
 def _final_mask(evaluate, codes):
     """The final correction mask of the attempts of ``_fv_stage_pallas`` (``evaluate(mask) -> (state, codes)``)."""
     mask = np.zeros_like(codes)
@@ -217,7 +187,8 @@ def _compare(name, solver_name, problem, interpret, emulate, report):
     native_config = config._replace(backend_config=config.backend_config._replace(backend=NATIVE_JAX))
     if config.num_ghost_cells and state.shape[1] == config.num_cells.x:
         state = _pad(state, config)
-    assert stage_pallas._fv_stage_pallas_supported(state, config), f"{name}: the kernel does not run"
+    # The stages call the kernel directly; a step takes it where the library supports it (with PPM: HLLC only).
+    step_takes_kernel = stage_pallas._fv_stage_pallas_supported(state, config)
     interior = np.asarray(_interior_mask(state, config))
     dtype, gamma = state.dtype, params.gamma
     stage_state = state
@@ -247,7 +218,7 @@ def _compare(name, solver_name, problem, interpret, emulate, report):
     def evaluated(stage):
         return lambda mask: tuple(np.asarray(value) for value in stage(jnp.asarray(mask, dtype)))
 
-    with _triton_max_min(emulate):
+    with triton_max_min(emulate):
         (native_state, native_codes), (kernel_state, kernel_codes) = (
             evaluated(stage)(mask) for stage in (native_stage, kernel_stage)
         )
@@ -323,7 +294,8 @@ def _compare(name, solver_name, problem, interpret, emulate, report):
     scale = np.max(np.abs(native_step[:, interior]), axis=1)[:, None]
     scale = np.where(scale > 0.0, scale, 1.0)
     differences = np.max(np.abs(kernel_step - native_step)[:, interior] / scale, axis=0)
-    report(f"full vl2_step: all finite native {bool(np.isfinite(native_step).all())}, kernel "
+    report(f"full vl2_step ({'with the kernel' if step_takes_kernel else 'falls back to the native stages'}): "
+           f"all finite native {bool(np.isfinite(native_step).all())}, kernel "
            f"{bool(np.isfinite(kernel_step).all())}; largest difference / largest value {np.max(differences):.2e}; "
            f"cells above 1e-4: {int(np.sum(~(differences <= 1e-4)))}")
 

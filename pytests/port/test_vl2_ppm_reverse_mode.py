@@ -475,7 +475,7 @@ OTHER_STAGES = {
 
 
 #: The cases of ``test_reverse_mode_of_other_stages`` that run by default.
-FAST_STAGES = (("hll_1d", "native"), ("hll_1d", "pallas"), ("without_flux_correction", "native"))
+FAST_STAGES = (("hll_1d", "native"), ("without_flux_correction", "native"))
 
 
 @pytest.mark.parametrize(
@@ -483,6 +483,8 @@ FAST_STAGES = (("hll_1d", "native"), ("hll_1d", "pallas"), ("without_flux_correc
     [
         pytest.param(*case, marks=[] if case in FAST_STAGES else [pytest.mark.slow])
         for case in itertools.product(OTHER_STAGES, _BACKENDS)
+        # With HLL and HLLD the PPM stages run natively on either backend (PORT_SPEC D13).
+        if case[1] == "native" or case[0] == "without_flux_correction"
     ],
 )
 def test_reverse_mode_of_other_stages(case, backend):
