@@ -150,6 +150,11 @@ upstream's code, and the four golden default runs are bit-identical to upstream 
   for the radiation field, `shard_map` over the Pallas mesh on several devices, g resync. Sub-cycling:
   `LoopState.chemistry_clock`, `chemistry_dt` passed into `per_step_updates` as a keyword.
 - Hard floor scales the FD species.
+- Ghost layers (review of M3, F4): the species count like passive scalars in `_required_ghost_cells`, because they are
+  advected by the same SSPRK3 sub-step without a boundary fill inside: 9 layers, 12 in 3D, where main has 4. With 4
+  the last right-hand sides read the opposite edge of the padded array. On ghost cells the port therefore differs from
+  main in the species next to the boundaries (2.5e-6 of the abundances per unit mass after three steps with inflow);
+  with 4 layers forced it is main bit for bit.
 - FV: not our job (Benedict 12-13). `chemistry` with `FINITE_VOLUME` raises in `finalize_config`. Whether and how
   chemistry is attached to upstream's new FV schemes is decided after Lorenzo answers (possible route M3b: the same
   species block and transport in `_finite_volume/_evolve_state.py`). The species reconstruction inside the old FV
@@ -297,7 +302,8 @@ Hard rule: a port run never uses an existing run tag. Tags are `_port<name>` (fr
       JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= WARP_CACHE_PATH=<scratch>/warp_cache \
           PYTHONPATH=$PWD:/export/scratch/bschuber/port_tools/pytest_site nice -n 10 taskset -c <32 free cores> \
           /export/scratch/bschuber/envs/chemenv/bin/python -m pytest -p no:cacheprovider -q -m "" \
-          --basetemp=<scratch>/<fresh name> pytests/chemistry pytests/port/test_chemistry_port.py
+          --basetemp=<scratch>/<fresh name> pytests/chemistry pytests/port/test_chemistry_port.py \
+          pytests/port/test_chemistry_ghost_cells.py
 
   No test may be skipped for a missing package; the only skips left are those of a full KROME network and of the
   carbox network, which need data files (see the skip reasons).

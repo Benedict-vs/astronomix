@@ -30,7 +30,7 @@ traceability, typed containers, test setups, the docs site) stay valid.
    > JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= WARP_CACHE_PATH=<scratch>/warp_cache \
    >     PYTHONPATH=$PWD:/export/scratch/bschuber/port_tools/pytest_site \
    >     /export/scratch/bschuber/envs/chemenv/bin/python -m pytest -p no:cacheprovider -q -m "" \
-   >     pytests/chemistry pytests/port/test_chemistry_port.py
+   >     pytests/chemistry pytests/port/test_chemistry_port.py pytests/port/test_chemistry_ghost_cells.py
    > ```
 
 2. "Everything test-related lives under `pytests/`, organized by physics (`hydrodynamics/`, `mhd/`, `self_gravity/`,

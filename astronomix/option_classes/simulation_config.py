@@ -1339,7 +1339,8 @@ def _module_reach(config: SimulationConfig) -> int:
     if gravity.gravity and gravity.self_gravity_version == FOURTH_ORDER_CONSERVATIVE:
         # The sixth-order slope of the potential (3), averaged onto the faces (1).
         reach = max(reach, 4)
-    if config.passive_scalar_config.num_scalars > 0:
+    # fork: the chemical species are advected like passive scalars, with the same scalar advection (PORT_SPEC D9).
+    if config.passive_scalar_config.num_scalars > 0 or config.chemistry_config.chemistry:
         # One SSPRK3 sub-step per step without a boundary fill inside: three right-hand sides with the WENO5
         # reach 3. (A sub-cycled step would need 9 per sub-step.)
         reach = max(reach, 9)
@@ -1419,7 +1420,8 @@ def _required_ghost_cells(config: SimulationConfig) -> int:
         if solver.weno_positivity_preserving and config.equation_of_state == IDEAL_GAS:
             field_reach = 8 if config.dimensionality > 1 and not solver.dual_energy else 7
         layers = max(layers, 3 + field_reach)
-    if config.passive_scalar_config.num_scalars > 0:
+    # fork: the chemical species are advected like passive scalars, with the same scalar advection (PORT_SPEC D9).
+    if config.passive_scalar_config.num_scalars > 0 or config.chemistry_config.chemistry:
         # The scalar advection is one SSPRK3 sub-step per step without a boundary fill inside: three
         # right-hand sides with the WENO5 reach 3. (A sub-cycled step would need 9 per sub-step.)
         layers = max(layers, 9)
