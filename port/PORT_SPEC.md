@@ -154,8 +154,12 @@ upstream's code, and the four golden default runs are bit-identical to upstream 
   advected by the same SSPRK3 sub-step without a boundary fill inside: 9 layers, 12 in 3D, where main has 4. With 4
   the last right-hand sides read the opposite edge of the padded array. On ghost cells the port therefore differs from
   main in the species next to the boundaries (2.5e-6 of the abundances per unit mass after three steps with inflow);
-  with 4 layers forced it is main bit for bit. For the same reason the dust columns of the radiation field per cell
-  hold the cells of the box only (main summed the ghost cells too).
+  with 4 layers forced it is main bit for bit. In the CGOLS chemistry driver (D=32, 20 Myr) this error of main stays at
+  2e-10 of the hydrogen in the cells at the box faces and does not grow (without reactions; the gas is the same).
+  The larger error of main on ghost cells is the radiation field per cell: its gas columns along z (disk field, slab
+  attenuation) summed the ghost cells too, so the field near the box edge was up to 16 % too high at D=32 and up to 2 %
+  at D=256. The columns of the reaction now hold the cells of the box only; those of the cooling curve (model B) still
+  count the ghost cells, as on main.
 - FV: not our job (Benedict 12-13). `chemistry` with `FINITE_VOLUME` raises in `finalize_config`. Whether and how
   chemistry is attached to upstream's new FV schemes is decided after Lorenzo answers (possible route M3b: the same
   species block and transport in `_finite_volume/_evolve_state.py`). The species reconstruction inside the old FV
