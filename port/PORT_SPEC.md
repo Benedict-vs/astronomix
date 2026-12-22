@@ -239,9 +239,13 @@ do not have to reproduce the old numbers. They have to show that our physics is 
 headline numbers of each model are still the same physical picture. Agreed by Benedict 12-13. No full run starts
 before everything is ported and merged (phases 2-4 done, L0 and L1 passed).
 
-Hard rule: a port run never uses an existing run tag. Tags are `_port<name>` (frames, checkpoints, logs).
+Hard rule: a port run never uses an existing run tag. Tags are `_port<name>` (frames, checkpoints, logs). A run with
+`CGOLS_PP_SHEAR=own` gets a tag of its own next to the default one: `_port<name>own`.
 
-- L0, CPU and one GPU: all module acceptance tests above, upstream suite, gpu-marked tests.
+- L0, CPU and one GPU: all module acceptance tests above, upstream suite, gpu-marked tests, and the driver smoke. Its
+  chemistry cases on one free GPU (`CHEM_PYTHON` as in `run_chemistry_local.sh`; the `chem_sharded4*` cases need four):
+  `CUDA_VISIBLE_DEVICES=<gpu> SMOKE_DEVICE=gpu DIM=64 SMOKE_ONLY="chem chem_restart chem_restart2 chem_step
+  chem_step_restart chem_refused" pytests/self_gravity/cgols/port_smoke.sh <fresh directory>`.
 - L1, wiring test: E1 (same short run on main and on the port, N fixed steps with the wind on). For the FD path
   Leonard changed almost nothing, so agreement at rounding level is expected; every larger difference is traced to a
   named upstream change and listed. This is the test that finds mistakes of the port.
@@ -257,7 +261,13 @@ Hard rule: a port run never uses an existing run tag. Tags are `_port<name>` (fr
   the switch; Benedict decides on the table.
 - L3, HoreKa (the lead submits): `run_horeka_restart_determinism.sh` (restart bit-identical),
   `run_horeka_launch_determinism.sh`, `run_dist_sanity.sh`, two-node `run_horeka_c2048_pretest.sh` (FD model C) and
-  `run_horeka_fv_multinode_smoke.sh` (FV, after FV2), `run_dev.sh`.
+  `run_horeka_fv_multinode_smoke.sh` (FV, after FV2), `run_dev.sh`, and for the chemistry `run_horeka_chemistry.sh`:
+  its 256^3 test over 2.5 Myr on 4 GPUs of the dev queue (81 s on main), which also checks the chemistry packages of
+  the node (tag `_port_chem256b200x4t1`):
+
+  ```bash
+  sbatch --partition=dev-gpu-b200 --export=ALL,CGOLS_TAG_PREFIX=_port,CGOLS_DIM=256,SPLIT=1-2-2-1,CGOLS_END_FRACTION=0.03333333333333333,CGOLS_NUM_SNAPSHOTS=2,CGOLS_CHECKPOINT_EVERY=0,CGOLS_RUN_TAG=_chem256b200x4t1 run_horeka_chemistry.sh
+  ```
 
 ## 6. Switch (phase 6)
 
@@ -267,12 +277,22 @@ upstream tests from the port and everything else (figures, cost data, analysis s
 A merge, never a rewrite of main's history: the tags `paper1-results-v*` are pinned by the paper repository and
 must stay reachable. Tell session ASGARD before the switch (its export scripts need a check against the new API).
 
-Merge procedure (from the G2 review, trial merge of origin/main 16ee5301 and the port: 61 conflicts). A plain merge
-does not implement the rule above by itself:
+Merge procedure (from the G2 review; trial merge of the port `c9c36da4` into origin/main `16ee5301`: 85 conflicts, 33 in
+`astronomix/` and 52 outside; 56 add/add, 22 content, 7 modify/delete; 17 are chemistry files). A plain merge does not
+implement the rule above by itself:
 - Library: after the merge, check out the port's `astronomix/` wholesale and require `git diff <port head> --
   astronomix` to be empty. A plain merge would keep main-only library files (`_finite_volume/_sharding.py`, the old
   chemistry modules, main's `setup_helpers/__init__.py`).
-- Conflicting tests (3 add/add), `cgols.py` and the G2-adapted scripts: the port's version.
+- Conflicting tests (3 add/add: `test_emission_kernels.py`, `test_fuv_point_source_heating.py`,
+  `test_ki02_gf12_cooling.py`), `cgols.py` and the G2-adapted scripts: the port's version.
+- Chemistry files: the port's version of all of them (add/add conflicts; main's are written for the old API and mostly
+  set `FINITE_VOLUME`, which the port rejects with chemistry). Outside the library: `examples/chemistry_cells.py`,
+  `examples/chemistry_krome_network.py`; in `pytests/chemistry/`: `chemistry_multidevice.py`,
+  `krome_cgols_conditions.py` and the six `test_*.py`; in `pytests/self_gravity/cgols/`:
+  `cgols_chemistry_cooling_vs_model_b.py`, `run_chemistry_local.sh`, `run_horeka_chemistry.sh`;
+  `CHEMISTRY_SETUP_INSTRUCTIONS.txt`, `requirements-chemistry.txt`. The two in the library
+  (`_chemistry/_species_transport.py`, `setup_helpers/chemistry_setup.py`) come with the first rule.
+  `.gitmodules` and `external/carbox` stay main's (the port does not have them; the merge keeps them by itself).
 - Remove with `git rm` in the merge commit: `pytests/cooling/cie_cooling.py` and
   `pytests/hydrodynamics/diagnostics_interval.py` (fork-added standalone scripts, replaced by pytest files on the
   port; the first imports `RK4_LSRK`). The other 34 superseded scripts are deleted by the merge itself.
@@ -284,6 +304,9 @@ does not implement the rule above by itself:
   them). The 924 cgols figures and the cost data stay.
 - Untracked scripts in the main checkout that use the registry or `load_loop_checkpoint` (`cgols_mock_ifu.py`,
   `cgols_setup_render.py`, `cgols_setup_rotate.py`) need the same API check if they are committed before the switch.
+- Checkpoints of the port have a sibling file `<checkpoint directory>.numerics.json`: the numerics and physics
+  switches of every leg, which cgols.py compares at a restart. It belongs to the checkpoint directory: copy, move and
+  archive it along (without it a restart only warns). The checkpoints of main have none.
 - Re-run the trial merge against the then-current origin/main first: main may have moved.
 
 ## 7. Questions and answers (Benedict, 12-13)

@@ -11,7 +11,7 @@ script makes (``export X=v``, inline ``X=v cmd``, ``env X=v``, bash arrays of ``
   assignments of the same command line and the runner's earlier ``export`` lines, so companions such as
   ``CGOLS_SOLVER=fv`` for ``CGOLS_FV_RECON`` are present) and calls ``build_config()``: the driver parses and
   validates every switch at import, which is where an unported value (``CGOLS_RIEMANN=hllce``,
-  ``CGOLS_FV_FOFC``) fails loudly. No run starts and no IC is built.
+  ``CGOLS_FV_FOFC=stepstart``) fails loudly. No run starts and no IC is built.
   The checks of a chemistry runner (``CGOLS_CHEMISTRY=1``) build the network and its kernel: run this script with the
   chemistry environment (diffrax, gradsolve, warp-lang) for them. The network file and the KROME data, which the
   runners set through shell expansions, are taken from ``CHEM_NETWORK`` / ``CHEM_KROME_DATA`` (default: the files of
@@ -35,6 +35,7 @@ Also asserted (exit 1 otherwise):
   with stub ``python``/``srun``/``timeout``/``ssh``/``nvidia-smi``/Slurm commands (nothing starts, no remote access)
   and ``CGOLS_TAG_PREFIX=PREFIX``; every cgols.py call must carry an explicit ``CGOLS_RUN_TAG`` starting with PREFIX,
   every resume folder and every tag handed to a comparison script must carry it too.
+  Name the runners with ``--tag-runners``: ``ckpt1024_test.sh`` waits for ever for its IC file here.
 """
 
 import argparse

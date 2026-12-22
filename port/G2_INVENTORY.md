@@ -47,7 +47,8 @@ Classes:
   (the cost tools store the `CGOLS_*` env strings). Nothing to map.
 - Runner switches: `port/g2/check_runner_env.py` (all 38 shell files of the cgols folder incl. gpuq/, 31 with
   assignments): 400 literal assignments accepted by the driver, 92 dynamic (name checked), no UNKNOWN switch;
-  REJECTED only in comment lines (rerun after FV3). The same run asserts that every file the runners and the 87 cgols Python
+  REJECTED only in comment lines (rerun after FV3: the PPM line of `run_horeka_fv_validate.sh` is accepted) and, in
+  `port_smoke.sh`, on the run that must be refused (`# port-note`). The same run asserts that every file the runners and the 87 cgols Python
   scripts name or import is on the branch, and (`--tag-dry-run _port`) that with `CGOLS_TAG_PREFIX=_port` every
   run tag, resume folder and compared tag of `run_series_local.sh` and the L3 runners carries the prefix (the
   runners run against stub python/srun/nvidia-smi on a scratch copy; their compare.py heredocs run for real).
@@ -81,12 +82,14 @@ stops with a message, as `CGOLS_SOLVER=fv` with chemistry does.
 
 Checks (CPU, D=32, float64, 6 Myr, 4 ghost layers, chem environment): with `CGOLS_PP_WENO=0` main and port are
 bit-identical on one device (every checkpoint row and frame array, also with `CGOLS_CHEM_STEP_MYR=1`); with it on, they
-are bit-identical once main's shear rule is patched into the port. On 4 devices they differ by rounding that the stiff
+are bit-identical once main's shear rule AND main's limiter are patched into the port. The shear rule alone
+(`CGOLS_PP_SHEAR=own`, which keeps upstream's corrected limiter) leaves 1.5e-3 (hydro) and 3.4e-3 (species) of a
+variable's largest value at D=32 (review of G1b). On 4 devices they differ by rounding that the stiff
 kernel amplifies (species 3e-5, hydro 2e-8): the port builds the 1D cell centres outside the jit, main inside (4 ulp),
 and the radiation field of the cells reads them; with `CGOLS_CHEM_FUV=0` one step is bit-identical there too. The
 driver leaves the ghost layer of a chemistry run to `finalize_config` and prints it (run with 4 and with 12 layers).
 
-At the merge every chemistry file main also has is an add/add conflict: the port's version.
+At the merge every chemistry file main also has is an add/add conflict: the port's version (listed in PORT_SPEC 6).
 
 README.md of main has a chemistry section that the merge brings back; to correct there: "adds the chemistry module to
 the finite-volume solver" (FD only on the port), and the CO cooling table path (argument or
