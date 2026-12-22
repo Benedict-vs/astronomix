@@ -2,8 +2,9 @@
 # Smoke runs of cgols.py on the upstream API (port task G1): models A, B, C (both cluster kernels) and FV-A (with the PLM
 # corrector and, port task FV3, the PPM corrector) at a small
 # grid and a short end time, a restart from a checkpoint (same final state and frames as the uninterrupted run, bit for
-# bit on one process), a run that is already complete, a 2-process run (gloo on the CPU; frames from rank 0 only) and
-# its restart, and 4-device sharded runs (equal to one device to rounding).
+# bit on one process; on a GPU the emission maps of the frames only to rounding, see EMISSION_RTOL), a run that is
+# already complete, a 2-process run (gloo on the CPU; frames from rank 0 only) and its restart, and 4-device sharded
+# runs (equal to one device to rounding).
 #
 #   pytests/self_gravity/cgols/port_smoke.sh OUTDIR
 #
@@ -31,8 +32,10 @@
 #                    the summary, when unset)
 #   PYTHON           the interpreter (python)
 #
-# GPU, e.g. on compgpu12 through gpuq (one GPU; sharded4, FV_sharded4 and FV_ppm_sharded4 need four, mp2 two):
-#   SMOKE_DEVICE=gpu DIM=64 SMOKE_ONLY="A A_restart A_done B B_restart C Clocal FV FV_ppm" port_smoke.sh /path/to/fresh/dir
+# GPU, e.g. on compgpu12 through gpuq: everything one GPU can run (add A_oldckpt with OLD_CKPT set; the sharded4 runs and
+# their restarts need four GPUs, mp2 and mp2_restart two):
+#   SMOKE_DEVICE=gpu DIM=64 SMOKE_ONLY="A A_restart A_restart3 A_latest A_done B B_restart C C_restart Clocal FV \
+#       FV_restart3 FV_ppm" port_smoke.sh /path/to/fresh/dir
 #
 # Exit code: non-zero if a run fails or a check prints FAIL. Summary: OUTDIR/SUMMARY.
 set -u
@@ -42,12 +45,12 @@ if [ $# -ne 1 ]; then
     exit 2
 fi
 OUT=$1
-if [ -e "$OUT" ]; then
+if [ -e "$OUT" ] || [ -L "$OUT" ]; then
     echo "$OUT exists; give a fresh directory (this script deletes nothing)" >&2
     exit 2
 fi
-mkdir -p "$OUT"
-OUT=$(cd "$OUT" && pwd)
+# Stop here if that fails: with an empty OUT every path below would start at /.
+mkdir -p "$OUT" && OUT=$(CDPATH='' cd -- "$OUT" && pwd) && [ -n "$OUT" ] || exit 2
 
 # Nothing inherited may steer cgols.py: an exported ASTRONOMIX_DIAG_LOG would send the diag lines outside OUT, an
 # inherited CGOLS_* switch would change the runs. CGOLS_PALLAS_INTERPRET is read below (documented above).
@@ -72,10 +75,17 @@ ONLY=${SMOKE_ONLY:-A A_restart A_restart3 A_latest A_done A_oldckpt mp2 mp2_rest
 SHARDED_RTOL=${SHARDED_RTOL:-2e-3}
 # Four devices from the one-device run's checkpoint (identical input state): measured 7.5e-6 on the CPU.
 SHARDED_RESTART_RTOL=${SHARDED_RESTART_RTOL:-5e-5}
+# Emission maps of a restarted against the uninterrupted run's frames, max |diff| / max |map|: bit for bit on the CPU. On
+# a GPU the maps summed along x come out in one of two variants per process, equal to rounding, although the states are
+# bit-identical (H200, D=64: 3 of 6 restarts, up to 1.8e-7; also between cold runs at t = 0). So 4 float32 epsilons
+# (4 * 2^-23) are allowed there, for the emission maps only.
+EMISSION_RTOL=0
+[ "$DEVICE" = cpu ] || EMISSION_RTOL=4.8e-7
 CHECK="$PYTHON $HERE/_port_smoke_check.py"
 
 export PYTHONPATH="$REPO:$HERE/gpuq/autocvd_shim${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONUNBUFFERED=1
+export PYTHONDONTWRITEBYTECODE=1  # no __pycache__ in the checkout: every write stays in OUT
 if [ "$DEVICE" = cpu ]; then
     export JAX_PLATFORMS=cpu
     export CUDA_VISIBLE_DEVICES=
@@ -193,6 +203,8 @@ off_grid() {
 }
 # check_run RUNDIR TAG NUM_FRAMES [--checkpoints LIST]: the run check, with the emission maps of EMISSION
 check_run() { check run "$@" --emission "$EMISSION"; }
+# check_frames DIR_A DIR_B: the frames of a restart (DIR_B) against the uninterrupted run's, maps within EMISSION_RTOL
+check_frames() { check frames "$@" --emission-rtol "$EMISSION_RTOL"; }
 
 echo "port_smoke: device $DEVICE, D=$DIM, end fraction $END, $NSNAP frames, emission frames '$EMISSION', runs: $ONLY" \
     | tee "$OUT/SUMMARY"
@@ -207,7 +219,7 @@ if wants A_restart && run A_restart CGOLS_RUN_TAG=_portA_r \
         CGOLS_RESTART_FROM="$OUT/A/data/cgols_checkpoints_portA" CGOLS_RESTART_STEP=2; then
     check_run "$OUT/A_restart" _portA_r $((NSNAP - 2))
     check same "$(final A _portA)" "$(final A_restart _portA_r)"
-    check frames "$OUT/A/cgols_snapshots_portA" "$OUT/A_restart/cgols_snapshots_portA_r"
+    check_frames "$OUT/A/cgols_snapshots_portA" "$OUT/A_restart/cgols_snapshots_portA_r"
 fi
 # The same from step NSNAP - 1, whose checkpoint time the upstream clock leaves one float32 unit above the frame grid
 # (4.5000005 Myr): cgols.py restarts on the grid time, as the uninterrupted run does (fails without that).
@@ -216,7 +228,7 @@ if wants A_restart3 && run A_restart3 CGOLS_RUN_TAG=_portA_r3 \
     check_run "$OUT/A_restart3" _portA_r3 $((NSNAP - LATE))
     off_grid A_restart3
     check same "$(final A _portA)" "$(final A_restart3 _portA_r3)"
-    check frames "$OUT/A/cgols_snapshots_portA" "$OUT/A_restart3/cgols_snapshots_portA_r3"
+    check_frames "$OUT/A/cgols_snapshots_portA" "$OUT/A_restart3/cgols_snapshots_portA_r3"
 fi
 # Two legs in one tag, as the production runners chain them: leg 1 runs the first half of the frame grid (half the
 # frames to half the end time: the same grid), leg 2 resumes with CGOLS_RESTART_FROM=latest and the run's own frame
@@ -230,7 +242,7 @@ if wants A_latest && [ $((NSNAP % 2)) -eq 0 ]; then
         if run A_latest CGOLS_RUN_TAG=_portA_l CGOLS_RESTART_FROM=latest; then
             check_run "$OUT/A_latest" _portA_l "$FRAMES" --checkpoints "$KEPT"
             check same "$(final A _portA)" "$(final A_latest _portA_l)"
-            check frames "$OUT/A/cgols_snapshots_portA" "$OUT/A_latest/cgols_snapshots_portA_l"
+            check_frames "$OUT/A/cgols_snapshots_portA" "$OUT/A_latest/cgols_snapshots_portA_l"
             LEG2_DIAG=$(grep -c '^\[diag\]' "$OUT/A_latest/cgols_logs/cgols_diag_portA_l.log")
             A_DIAG=$(grep -c '^\[diag\]' "$OUT/A/cgols_logs/cgols_diag_portA.log")
             if [ "$LEG2_DIAG" -gt "$LEG1_DIAG" ] && [ "$LEG2_DIAG" -ge "$A_DIAG" ]; then
@@ -272,7 +284,7 @@ fi
 if wants mp2_restart && multiprocess mp2_restart 2 1 CGOLS_RUN_TAG=_portAmp2_r \
         CGOLS_RESTART_FROM="$OUT/mp2/data/cgols_checkpoints_portAmp2" CGOLS_RESTART_STEP=2; then
     check same "$(final mp2 _portAmp2)" "$(final mp2_restart _portAmp2_r)"
-    check frames "$OUT/mp2/cgols_snapshots_portAmp2" "$OUT/mp2_restart/cgols_snapshots_portAmp2_r"
+    check_frames "$OUT/mp2/cgols_snapshots_portAmp2" "$OUT/mp2_restart/cgols_snapshots_portAmp2_r"
 fi
 # Four devices in one process, split (1, 2, 2, 1): equal to one device to rounding.
 if wants sharded4; then
@@ -300,7 +312,7 @@ fi
 if wants B_restart && run B_restart CGOLS_RUN_TAG=_portB_r "${B_ENV[@]}" \
         CGOLS_RESTART_FROM="$OUT/B/data/cgols_checkpoints_portB" CGOLS_RESTART_STEP=2; then
     check same "$(final B _portB)" "$(final B_restart _portB_r)"
-    check frames "$OUT/B/cgols_snapshots_portB" "$OUT/B_restart/cgols_snapshots_portB_r"
+    check_frames "$OUT/B/cgols_snapshots_portB" "$OUT/B_restart/cgols_snapshots_portB_r"
 fi
 
 # ---- model C (star clusters; full-grid and local-box kernels) ----
@@ -310,7 +322,7 @@ fi
 if wants C_restart && run C_restart CGOLS_RUN_TAG=_portC_r CGOLS_FEEDBACK=clusters \
         CGOLS_RESTART_FROM="$OUT/C/data/cgols_checkpoints_portC" CGOLS_RESTART_STEP=2; then
     check same "$(final C _portC)" "$(final C_restart _portC_r)"
-    check frames "$OUT/C/cgols_snapshots_portC" "$OUT/C_restart/cgols_snapshots_portC_r"
+    check_frames "$OUT/C/cgols_snapshots_portC" "$OUT/C_restart/cgols_snapshots_portC_r"
 fi
 if wants Clocal && run Clocal CGOLS_RUN_TAG=_portClocal CGOLS_FEEDBACK=clusters CGOLS_CLUSTER_KERNEL=local \
         CGOLS_CLUSTER_OVERLAP=sum; then
@@ -325,7 +337,7 @@ if wants FV_restart3 && run FV_restart3 CGOLS_RUN_TAG=_portFV_r3 CGOLS_SOLVER=fv
         CGOLS_RESTART_FROM="$OUT/FV/data/cgols_checkpoints_portFV" CGOLS_RESTART_STEP="$LATE"; then
     off_grid FV_restart3
     check same "$(final FV _portFV)" "$(final FV_restart3 _portFV_r3)"
-    check frames "$OUT/FV/cgols_snapshots_portFV" "$OUT/FV_restart3/cgols_snapshots_portFV_r3"
+    check_frames "$OUT/FV/cgols_snapshots_portFV" "$OUT/FV_restart3/cgols_snapshots_portFV_r3"
 fi
 if wants FV_sharded4; then
     SHARD_ENV=(CGOLS_SHARD_SPLIT="(1, 2, 2, 1)")
@@ -338,7 +350,7 @@ fi
 
 # ---- FV-A with the PPM corrector (CGOLS_FV_RECON=ppm, three ghost cells) ----
 if wants FV_ppm && run FV_ppm CGOLS_RUN_TAG=_portFVppm CGOLS_SOLVER=fv CGOLS_FV_RECON=ppm; then
-    check run "$OUT/FV_ppm" _portFVppm "$FRAMES" --checkpoints "$KEPT"
+    check_run "$OUT/FV_ppm" _portFVppm "$FRAMES" --checkpoints "$KEPT"
     # PPM, not the PLM corrector under a ppm tag.
     [ -e "$(final FV _portFV)" ] && check differs "$(final FV _portFV)" "$(final FV_ppm _portFVppm)" --rtol 1e-6
 fi
@@ -352,7 +364,7 @@ SHARD_ENV=(CGOLS_SHARD_SPLIT="(1, 2, 2, 1)")
 [ "$DEVICE" = cpu ] && SHARD_ENV+=(XLA_FLAGS=--xla_force_host_platform_device_count=4)
 if wants FV_ppm_sharded4 && run FV_ppm_sharded4 CGOLS_RUN_TAG=_portFVppm4 CGOLS_SOLVER=fv CGOLS_FV_RECON=ppm \
         "${SHARD_ENV[@]}"; then
-    check run "$OUT/FV_ppm_sharded4" _portFVppm4 "$FRAMES" --checkpoints "$KEPT"
+    check_run "$OUT/FV_ppm_sharded4" _portFVppm4 "$FRAMES" --checkpoints "$KEPT"
 fi
 if wants FV_ppm_sharded4_restart && run FV_ppm_sharded4_restart CGOLS_RUN_TAG=_portFVppm4_r CGOLS_SOLVER=fv \
         CGOLS_FV_RECON=ppm "${SHARD_ENV[@]}" CGOLS_RESTART_FROM="$OUT/FV_ppm/data/cgols_checkpoints_portFVppm" \

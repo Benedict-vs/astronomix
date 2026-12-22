@@ -9,8 +9,10 @@
     python _port_smoke_check.py differs A.npy B.npy --rtol R
         two final states differ by more than R relative to the largest value of
         some variable (e.g. a PPM run is not the PLM run under another tag)
-    python _port_smoke_check.py frames DIR_A DIR_B
-        the frames of DIR_B equal the frames of DIR_A at the same times (same keys, bit for bit)
+    python _port_smoke_check.py frames DIR_A DIR_B [--emission-rtol R]
+        the frames of DIR_B equal the frames of DIR_A at the same times (same keys, bit for bit;
+        with R > 0 the emission maps, and only they, may differ by R times the largest value
+        of the map, which one INFO line then reports)
     python _port_smoke_check.py ranks LOG_RANK0 LOG_RANK1
         only rank 0 prints the [diag] lines
 """
@@ -129,9 +131,19 @@ def differs(path_a, path_b, rtol):
     )
 
 
-def frames(dir_a, dir_b):
+def _map_difference(a, b):
+    """max |b - a| / max |a| of two maps (inf where it is undefined: shapes, NaN)."""
+    if a.shape != b.shape:
+        return np.inf
+    diff = np.max(np.abs(a.astype(np.float64) - b))
+    scale = np.max(np.abs(a.astype(np.float64)))
+    return diff / scale if scale > 0 and np.isfinite(diff) else np.inf
+
+
+def frames(dir_a, dir_b, emission_rtol=0.0):
     fa, fb = _frames(dir_a), _frames(dir_b)
     check(bool(fb) and set(fb) <= set(fa), f"frame times of {dir_b} {sorted(fb)} within {sorted(fa)}")
+    rounding = {}  # "time key": relative difference of the emission maps accepted within emission_rtol
     for t, f in sorted(fb.items()):
         if t not in fa:
             continue
@@ -143,7 +155,24 @@ def frames(dir_a, dir_b):
         )
         keys = sorted(set(da.files) & set(db.files))
         unequal = [k for k in keys if not np.array_equal(da[k], db[k])]
-        check(not unequal, f"frame at {t!r} Myr: {len(keys)} keys bit for bit" + (f" (differ: {unequal})" if unequal else ""))
+        accepted = {}
+        if emission_rtol > 0:
+            differences = {k: _map_difference(da[k], db[k]) for k in unequal if k.startswith("emission_")}
+            accepted = {k: d for k, d in differences.items() if d <= emission_rtol}
+        rounding.update({f"{t:g} Myr {k}": d for k, d in accepted.items()})
+        unequal = [k for k in unequal if k not in accepted]
+        check(
+            not unequal,
+            f"frame at {t!r} Myr: {len(keys) - len(accepted)} keys bit for bit"
+            + (f", {len(accepted)} emission maps within {emission_rtol:g}" if accepted else "")
+            + (f" (differ: {unequal})" if unequal else ""),
+        )
+    if rounding:
+        worst = max(rounding, key=rounding.get)
+        print(
+            f"INFO {os.path.basename(os.path.normpath(dir_b))}: {len(rounding)} emission maps differ at rounding level "
+            f"(max |diff| / max |map| {rounding[worst]:.2e} at {worst}; allowed {emission_rtol:g})"
+        )
 
 
 def ranks(log0, log1):
@@ -152,7 +181,7 @@ def ranks(log0, log1):
     check(n0 > 0 and n1 == 0, f"[diag] lines: rank 0 {n0}, rank 1 {n1} (only rank 0 prints)")
 
 
-def _parse(args, valued=("--checkpoints", "--rtol", "--emission")):
+def _parse(args, valued=("--checkpoints", "--rtol", "--emission", "--emission-rtol")):
     positional, options = [], {}
     it = iter(args)
     for arg in it:
@@ -183,7 +212,7 @@ if __name__ == "__main__":
     elif command == "differs":
         differs(positional[0], positional[1], float(options["--rtol"]))
     elif command == "frames":
-        frames(positional[0], positional[1])
+        frames(positional[0], positional[1], emission_rtol=float(options.get("--emission-rtol", 0)))
     elif command == "ranks":
         ranks(positional[0], positional[1])
     else:
