@@ -23,6 +23,8 @@ defect:
   CPU of the same process, in units of the last place, of the largest value of the species and of the response of the
   CPU itself to an input that moves by one ulp; the precision of every input and of the compiled program; the
   reactions in units of the solver's error test, next to the solver's own error; the step and the clock per variable.
+* ``chemistry_boundary`` (needs diffrax): the open-boundary runs of ``test_chemistry_ghost_cells.py``: the fork's four
+  layers against the golden, and the layers the port sets against four more.
 * ``not_run_on_one_gpu``: the one-device parts of bit-for-bit comparisons in tests that need four devices or are
   marked slow, which therefore did not run on the one GPU.
 
@@ -1101,6 +1103,35 @@ def measure_chemistry():
     return result
 
 
+def measure_chemistry_boundary():
+    import importlib.util
+
+    if importlib.util.find_spec("diffrax") is None:
+        return {"skipped": "this interpreter has no diffrax"}
+    import _chemistry_cases as cases
+
+    def differences(value, reference):
+        rows = by_row(value, reference)
+        return {**rows_summary(rows), "max_abs": float(np.max(np.abs(value - reference))), "rows": rows}
+
+    result = {}
+    with np.load(os.path.join(TESTS, "golden", "chemistry_main.npz")) as golden, jax.enable_x64(True):
+        for name in cases.BOUNDARY_CASES:
+            required, more, four = [
+                np.asarray(cases.boundary_run(name, layers)) for layers in (None, 16, cases.MAIN_GHOST_LAYERS)
+            ]
+            stored = golden[f"boundary/{name}"]
+            start = stored.shape[0] - len(cases.HYDROGEN_HELIUM)
+            per_mass = [array[start:] / array[0][None] for array in (required, stored)]
+            result[name] = {
+                "four_layers_against_golden": differences(four, stored),
+                "gas_against_golden": differences(required[:start], stored[:start]),
+                "species_per_mass_against_golden": differences(*per_mass),
+                "four_more_layers": differences(required, more),
+            }
+    return result
+
+
 def _per_variable(value, reference):
     """The largest difference of a variable relative to its largest magnitude, and the comparison of the arrays."""
     scale = np.max(np.abs(reference), axis=tuple(range(1, reference.ndim)))
@@ -1171,6 +1202,7 @@ SECTIONS = {
     "radius": measure_radius,
     "not_run_on_one_gpu": measure_not_run_on_one_gpu,
     "chemistry": measure_chemistry,
+    "chemistry_boundary": measure_chemistry_boundary,
 }
 
 
