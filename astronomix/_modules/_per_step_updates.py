@@ -25,6 +25,7 @@ import jax.numpy as jnp
 
 # astronomix constants
 from astronomix.option_classes.simulation_config import (
+    FINITE_DIFFERENCE,  # fork: the species of the density floor
     IDEAL_GAS,
     POSITIVITY_HARD_FLOOR,
     STATE_TYPE,
@@ -39,6 +40,7 @@ from astronomix.variable_registry.registered_variables import RegisteredVariable
 # astronomix functions
 from astronomix._modules._explicit_sources import wind_source_active
 from astronomix._modules._stellar_wind.stellar_wind import _wind_injection
+from astronomix._modules._chemistry._reaction_step import react_chemistry  # fork: the chemistry (PORT_SPEC D9)
 
 
 @partial(jax.jit, static_argnames=["config", "registered_variables"])
@@ -115,6 +117,18 @@ def _apply_density_floor(
     primitive_state = primitive_state.at[density_index].set(floored_density)
     for index in velocity_indices:
         primitive_state = primitive_state.at[index].multiply(momentum_ratio)
+
+    # fork: the chemical species (PORT_SPEC D9). The finite-difference solver
+    # moves them as abundances per unit mass, so the mass the floor adds has to
+    # come with the composition of its cell, or the species of a floored cell
+    # would stop adding up to its density for good. (Cells above the floor: a
+    # factor of exactly 1.)
+    if registered_variables.chemistry_species_active and config.solver_mode == FINITE_DIFFERENCE:
+        species_start = registered_variables.chemistry_species_index
+        species_stop = species_start + registered_variables.num_chemical_species
+        primitive_state = primitive_state.at[species_start:species_stop].multiply(
+            (floored_density / density)[None, ...]
+        )
     return primitive_state
 
 
@@ -140,8 +154,8 @@ def per_step_updates(
         registered_variables: The registered variables.
         current_time: The time at the end of the step that follows.
         chemistry_dt: The time over which the chemistry reacts in this step
-            (its sub-cycling clock), or ``None`` for the step's ``dt``. Not
-            used yet (the chemistry task fills it in).
+            (its sub-cycling clock, 0 on a step without a reaction), or
+            ``None`` for the step's ``dt``.
 
     Returns:
         The primitive state with the updates applied.
@@ -157,6 +171,20 @@ def per_step_updates(
             params,
             helper_data,
             registered_variables,
+        )
+
+    # fork: the reaction of the chemical species (PORT_SPEC D9), the radiation
+    # field at the middle of the step; before the user-supplied update.
+    if config.chemistry_config.chemistry:
+        primitive_state = react_chemistry(
+            primitive_state,
+            dt,
+            config,
+            params,
+            helper_data,
+            registered_variables,
+            current_time,
+            chemistry_dt,
         )
 
     # User-supplied per-step update (config.per_step_update).

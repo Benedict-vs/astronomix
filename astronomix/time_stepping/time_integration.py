@@ -86,6 +86,10 @@ from astronomix._modules._source_time_step_limits import (
     has_source_time_step_limit,
     source_time_step_limit,
 )
+from astronomix.time_stepping._chemistry_clock import (  # fork: the chemistry sub-cycling (PORT_SPEC D9)
+    chemistry_schedule,
+    initial_chemistry_clock,
+)
 from astronomix.time_stepping._step_params import (
     _place_params_on_mesh,
     prepare_step_params,
@@ -843,6 +847,10 @@ def _integrate_core(
         initial_loop_state.primitive_state.shape,
     )
 
+    # fork: every integration call (every TO_DISK segment) starts with an empty
+    # chemistry clock and flushes it on its last step (PORT_SPEC D8, D9).
+    initial_loop_state = initial_loop_state._replace(chemistry_clock=initial_chemistry_clock(config))
+
     # -------------------------------------------------------------
     # ================ ↓ step / record closures ↓ =================
     # -------------------------------------------------------------
@@ -990,6 +998,8 @@ def _integrate_core(
                     params.turbulence_driving_params,
                     measured_dispersion,
                 )
+            # fork: the time the chemistry reacts over in a step of this size (PORT_SPEC D9)
+            chemistry_dt, _ = chemistry_schedule(state.chemistry_clock, time, step_size, params.t_end, config)
             new_state = per_step_updates(
                 primitive_state,
                 step_size,
@@ -998,7 +1008,7 @@ def _integrate_core(
                 helper_data_pad,
                 registered_variables,
                 time + step_size,
-                chemistry_dt=None,  # fork: task M3 passes the time of the chemistry sub-cycling
+                chemistry_dt=chemistry_dt,  # fork
             )
             if config.solver_mode == FINITE_VOLUME:
                 new_state = _evolve_state_fv(
@@ -1070,6 +1080,10 @@ def _integrate_core(
         else:
             driving_state, primitive_state = advance(dt)
 
+        # fork: the chemistry clock advances with the step actually taken (once,
+        # after a step retry too), PORT_SPEC D3 step 5.
+        _, chemistry_clock = chemistry_schedule(state.chemistry_clock, time, dt, params.t_end, config)
+
         # AthenaPK floors the density in every stage's conversion to
         # primitives, so its time step and output see the floored state; the
         # per-step hard floor does the same at the end of the step.
@@ -1083,8 +1097,7 @@ def _integrate_core(
                 params.maximum_alfven_speed,
             )
 
-        # fork: the chemistry clock passes through unchanged until task M3 updates it.
-        return dt, LoopState(primitive_state, driving_state, state.chemistry_clock)
+        return dt, LoopState(primitive_state, driving_state, chemistry_clock)  # fork: the chemistry clock
 
     def _record_snapshot(time, state, store, idx):
         """Record snapshot ``idx`` (the requested diagnostics)."""

@@ -68,6 +68,10 @@ from astronomix._finite_difference._time_integrators._ssprk import (
 )
 from astronomix._geometry.boundaries import _boundary_handler
 from astronomix._modules._turbulence_driving import apply_turbulence_driving
+from astronomix._modules._chemistry._species_transport import (  # fork: the chemistry (PORT_SPEC D9)
+    reattach_chemical_species,
+    split_off_chemical_species,
+)
 
 
 @partial(
@@ -108,6 +112,18 @@ def _evolve_state_fd(
     Returns:
         The primitive state after one time step.
     """
+
+    # fork: the chemical species (PORT_SPEC D9) are the last block of the
+    # state, behind the passive scalars. They are split off before anything
+    # else, so the rest of this function sees the state it was written for,
+    # advected with the pre-step flow as abundances per unit mass, and
+    # reattached last as number densities with the updated density
+    # (``_modules/_chemistry/_species_transport.py``).
+    chemistry_species_active = registered_variables.chemistry_species_active
+    if chemistry_species_active:
+        primitive_state, transported_species, registered_variables = split_off_chemical_species(
+            primitive_state, dt, config, params, helper_data, registered_variables
+        )
 
     # -------------------------------------------------------------
     # ============= ↓ Split off and advect passive scalars ↓ =======
@@ -348,5 +364,11 @@ def _evolve_state_fd(
     # -------------------------------------------------------------
     # =================== ↑ Reattaching the scalars ↑ ==============
     # -------------------------------------------------------------
+
+    # fork: the chemical species, reattached last (PORT_SPEC D9).
+    if chemistry_species_active:
+        primitive_state = reattach_chemical_species(
+            primitive_state, transported_species, config, params, registered_variables
+        )
 
     return primitive_state

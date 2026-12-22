@@ -144,6 +144,18 @@ class RegisteredVariables(NamedTuple):
     num_passive_scalars: int = 0
     passive_scalars_active: bool = False
 
+    # fork: the chemistry module (PORT_SPEC D9).
+    #: Chemical species: the number densities of the species of the reaction
+    #: network (code units, in the order of ``ChemistryConfig.species_names``),
+    #: one contiguous block of ``num_chemical_species`` rows starting at
+    #: ``chemistry_species_index``. It is the last block of the state, behind
+    #: the passive scalars; ``_evolve_state_fd`` splits it off before
+    #: everything else and moves the species operator-split as abundances per
+    #: unit mass (``_modules/_chemistry/_species_transport.py``).
+    chemistry_species_index: int = -1
+    num_chemical_species: int = 0
+    chemistry_species_active: bool = False
+
     # here you can add more variables
 
 
@@ -383,6 +395,17 @@ def get_registered_variables(config: SimulationConfig) -> RegisteredVariables:
             num_passive_scalars=num_scalars,
             num_vars=registered_variables.num_vars + num_scalars,
             passive_scalars_active=True,
+        )
+
+    # fork: the chemical species (PORT_SPEC D9): the last block, behind the
+    # passive scalars, so that splitting it off first leaves the layout above.
+    if config.chemistry_config.chemistry:
+        num_species = int(config.chemistry_config.number_of_chemical_species)
+        registered_variables = registered_variables._replace(
+            chemistry_species_index=registered_variables.num_vars,
+            num_chemical_species=num_species,
+            num_vars=registered_variables.num_vars + num_species,
+            chemistry_species_active=True,
         )
 
     # shorthands

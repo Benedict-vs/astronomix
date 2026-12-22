@@ -504,7 +504,9 @@ def test_the_step_runs_with_the_prepared_params(monkeypatch, evolve_records):
     ids=["adaptive_while", "step_retry", "fixed_step", "checkpointed"],
 )
 def test_chemistry_clock_passes_through_the_loop(case):
-    """A non-None ``LoopState.chemistry_clock`` comes back unchanged from ``_integrate_core``."""
+    """``_integrate_core`` starts every call with the clock of its configuration (task M3): without the chemistry
+    sub-cycling a clock handed in is dropped and the loop carries none. (The clock of a run with sub-cycling, in
+    every loop backend: ``test_chemistry_port.py::test_clock_in_every_loop_backend``.)"""
     state, config, params, registered_variables = _build(t_end=0.005, **case)
     padded_state = time_integration_module._prepare_padded_state(
         time_integration_module._seed_internal_energy(state, params, registered_variables),
@@ -522,5 +524,5 @@ def test_chemistry_clock_passes_through_the_loop(case):
 
     _, final_loop_state, _, num_iterations = run(loop_state, params)
     assert int(num_iterations) > 0
-    assert float(final_loop_state.chemistry_clock) == 0.25
+    assert final_loop_state.chemistry_clock is None
     assert np.all(np.isfinite(np.asarray(final_loop_state.primitive_state)))
