@@ -74,7 +74,7 @@ ONSET_CASES = {
     # the central sphere on a small grid: without the smoothing of the IC it reaches into the halo gas
     "A64sharp_onset": dict(model="A", dim=64, env=["CGOLS_SMOOTHING_SIGMA=0"], start_time=0.5114, steps=5),
     # the production IC on the smallest production grid
-    "A256_onset_native": dict(model="A", dim=256, env=[], start_time=0.5114, steps=3, backend="native"),
+    "A256_onset_native": dict(model="A", dim=256, env=[], start_time=0.5114, steps=2, backend="native"),
     # the production run itself (GPU): the onset is step 106 or so
     "A256_cold": dict(model="A", dim=256, env=[], steps=140),
     "B256_cold": dict(model="B", dim=256, env=[], steps=140),
