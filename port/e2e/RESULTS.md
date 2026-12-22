@@ -23,7 +23,7 @@ Raw data (scratch, not backed up), each run with its states, `steps.json`, diag 
 | `e1/{prep,runs,bisect}` | the first matrix (sections 6 and 7) | `68b778bb` |
 | `review_e1/{runs,neg,prodloop,prodshard,onset}` | the reviewer's runs; commands in `jobs_e1.py`, `prep_jobs.py`, `shard_jobs.py`, `onset_jobs.py` | `6c0c5f0b` (and `68b778bb`) |
 | `e1b/{prep,runs,onset,limits,loop,loop_control}` | the runs of sections 5.1 to 5.4; commands in `q_*.sh` | `21b19ea2` |
-| `bcol/e2e/runs` | the runs of section 5.5 | `2972f6cc` |
+| `bcol/{e2e,e2e2}/runs` | the runs of section 5.5 | `2972f6cc`, `8d40918c` |
 
 `astronomix/` is the same in `6c0c5f0b` and `21b19ea2`; `cgols.py` differs in the restart record only. The reviewer
 found the default and pp1m runs of `68b778bb` and `6c0c5f0b` bit-identical for A, B, C and Clocal, so the first matrix
@@ -297,6 +297,11 @@ Pairs at D=32, 50 steps, float32, wind-on start, adaptive (port `2972f6cc`; star
   6e-12 in the median cell. The gas mass of the box agrees to 6e-7 and its thermal energy to 3e-5. The error of main's
   field is smallest there (at most 1e-3), so this is the flow amplifying a small change, as it does with U2 (9e-2 in the
   same case).
+- **Run again with the sums in a fixed order** (port `8d40918c`, `bcol/e2e2/runs`; PORT_SPEC D14: the gas columns and
+  the optical-depth table no longer use `jnp.sum`; `revert_fuv_column.py` puts main's sums back as well). pp1r: B and
+  Ccool bit-identical to main over 50 steps, as before. u4: B 6e-04 / 4e-03 / 8e-02, dt from s3 8e-08; Ccool 6e-04 /
+  3e-04 / 1e-03, dt from s3 7e-06. Only the value of B at step 10 moved (it was 1e-03). The other numbers of this
+  section are from `2972f6cc`.
 - Tested with a perturbed run of main (review of the late changes, 3(g):
   `/export/scratch/bschuber/port_tools/review_late/REVIEW.md`):
   main's own B run (D=32, float32, 50 steps) with the start pressure times (1 + 1e-6 noise) differs from the unperturbed
