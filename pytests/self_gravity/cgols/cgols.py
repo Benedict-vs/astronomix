@@ -4912,6 +4912,16 @@ if __name__ == "__main__":
                         f"restarting at the grid time {_t_grid!r}, as the uninterrupted run"
                     )
                 params = params._replace(t_start=_t_grid)
+                if config.snapshot_storage_mode == TO_DISK:
+                    # The ends of the remaining segments too: the library would
+                    # recompute them from t_start (rounded to float32 on a device
+                    # mesh) and miss those of the uninterrupted run by rounding.
+                    _segment_ends = [
+                        _segment_grid_time(params, k, NUM_SNAPSHOTS, sharding)
+                        for k in range(NUM_SNAPSHOTS - _remaining + 1, NUM_SNAPSHOTS + 1)
+                    ]
+                    params = params._replace(snapshot_timepoints=np.array(_segment_ends))
+                    config = config._replace(use_specific_snapshot_timepoints=True)
             else:
                 rprint(
                     f"WARNING: the checkpoint time {_t0!r} is not on the frame grid of this run "

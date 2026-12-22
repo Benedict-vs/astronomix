@@ -1375,7 +1375,8 @@ def _time_integration_to_disk(
     TO_DISK``).
 
     The run is split into ``config.num_snapshots`` segments spanning
-    ``[params.t_start, params.t_end]``. Each segment is integrated by the JIT'd
+    ``[params.t_start, params.t_end]``, or ending at ``params.snapshot_timepoints``
+    with ``config.use_specific_snapshot_timepoints`` (fork). Each segment is integrated by the JIT'd
     :func:`_run_segment`; afterwards the loop carry (primitive state, driving
     state) plus the time and cumulative iteration count are written to
     ``config.snapshot_storage_path`` via Orbax. The carry stays on device
@@ -1419,6 +1420,8 @@ def _time_integration_to_disk(
         # segment (whose t_end is the segment end, not the run's end); the
         # monitor itself stays on and prints every step, as in the fork.
         progress_bar=False,
+        # fork: a segment ends at its t_end, also with explicit segment ends (see ``times``)
+        use_specific_snapshot_timepoints=False,
     )
 
     # snapshot times spanning [t_start, t_end] (host-side floats)
@@ -1426,6 +1429,16 @@ def _time_integration_to_disk(
     t1 = float(params.t_end)
     n = config.num_snapshots
     times = [t0 + (t1 - t0) * k / n for k in range(n + 1)]
+    # fork: explicit segment ends (PORT_SPEC D8). The grid above, recomputed from the t_start of a restarted run,
+    # can miss the segment ends of the uninterrupted run by rounding (with a sharding t_start is rounded to the
+    # precision of the state first), and the restart is then not bit-identical. The caller can hand on the ends.
+    if config.use_specific_snapshot_timepoints:
+        times = [t0] + [float(time) for time in np.asarray(params.snapshot_timepoints)]
+        if len(times) != n + 1:
+            raise ValueError(f"TO_DISK: {len(times) - 1} snapshot_timepoints for num_snapshots = {n} segments.")
+        # The segments do not read the points: take them out, so that the segment program is the one of a run without.
+        params = params._replace(snapshot_timepoints=SimulationParams().snapshot_timepoints)
+        params = _place_params_on_mesh(params, sharding, config)
 
     # With donate_state the segment reuses the buffers of its input carry;
     # without donation every segment holds that carry next to its workspace

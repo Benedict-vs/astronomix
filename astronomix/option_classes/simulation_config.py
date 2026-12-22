@@ -1110,6 +1110,7 @@ class SimulationConfig(NamedTuple):
     activate_snapshot_callback: bool = False
 
     #: Return snapshots at specific time points.
+    #: fork: with ``TO_DISK`` the segments end at these points (``num_snapshots`` of them).
     use_specific_snapshot_timepoints: bool = False
 
     #: The number of snapshots to return.
