@@ -27,6 +27,7 @@ from astronomix.option_classes.simulation_config import (
     POLYTROPIC,
     DONOR_CELL,
     PIECEWISE_LINEAR,
+    PIECEWISE_PARABOLIC,  # fork: F12, PPM in the VL2 corrector
     MINMOD,
     VAN_LEER,
     SUPERBEE,

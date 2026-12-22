@@ -2,13 +2,15 @@
 The shard-layout path of the fused finite-volume stage kernel (fork feature F15, ``port/PORT_SPEC.md`` task FV2)
 compiled for the GPU (``pallas_interpret=False``), in the production settings of the CGOLS finite-volume runs: 3D
 hydrodynamics, VL2, HLLC, van Leer limited PLM, the first-order flux correction, diode boundaries, four ghost layers,
-block (4, 4, 8), float32 and float64.
+block (4, 4, 8), float32 and float64; and the same with AthenaPK's PPM in the corrector (fork feature F12, task FV3,
+``CGOLS_FV_RECON=ppm``), whose kernel reads and exchanges three cells instead of two.
 
 * ``test_emulated_shard_equals_native_stage``: runs on one device. ``_pallas_call_sharded`` calls the kernel build
   directly when the mesh has one device (as upstream), so a one-device mesh never reaches the layout path; the test
   builds the inputs of one shard of a two-way split along x as the wrapper does (the stage state and the correction
   mask with their halos from the neighbouring shard, wrapped around the box like the ring exchange; the base state
-  without a halo; the aligning cells appended on the right), and calls the kernel build with the shard's layout
+  without a halo; the aligning cells appended on the right; the halo is the stencil reach of the stage: 1 for the
+  donor-cell predictor, 2 for the PLM and 3 for the PPM corrector), and calls the kernel build with the shard's layout
   (``shard_layout``, origin 0 and 15) inside the wrapper's shard context. Each shard is 15 cells long, which the
   block does not tile, so the wrapper appends an aligning cell. Against the native stage on the whole array: the
   updated cells and the failure codes are equal (no global ghost cell is flagged), and the global ghost cells the
@@ -40,10 +42,12 @@ import numpy as np
 from astronomix import (
     DONOR_CELL,
     PIECEWISE_LINEAR,
+    PIECEWISE_PARABOLIC,
 )
 
 # astronomix functions
 import astronomix._finite_volume._stage_pallas as stage_pallas
+from astronomix._finite_volume._reconstruction_ppm import STENCIL_REACH
 from astronomix._finite_volume._stage import _native_stage_from_primitive_base, _update_ghost_cells
 from astronomix._pallas_helpers import _shard_alignment, _shard_context
 from astronomix.time_stepping._utils import _pad
@@ -81,6 +85,13 @@ KERNELS = [
 ]
 PRECISIONS = ["float32", "float64"]
 
+#: The stages of the emulated shard: the reconstruction and whether the stage has a base state (the corrector).
+STAGES = {
+    "predictor": (DONOR_CELL, False),
+    "corrector": (PIECEWISE_LINEAR, True),
+    "ppm_corrector": (PIECEWISE_PARABOLIC, True),
+}
+
 
 def _with_kernel(config, interpret):
     """``config`` with the kernel compiled (``interpret`` False) or interpreted."""
@@ -106,14 +117,19 @@ def _shard_input(array, origin, extent, halo, aligning_cells):
 
 
 @pytest.mark.parametrize("precision", PRECISIONS)
-@pytest.mark.parametrize("corrector", [False, True], ids=["predictor", "corrector"])
+@pytest.mark.parametrize("stage", list(STAGES))
 @pytest.mark.parametrize("interpret", KERNELS)
-def test_emulated_shard_equals_native_stage(interpret, corrector, precision):
+def test_emulated_shard_equals_native_stage(interpret, stage, precision):
     """Both shards of a two-way split along x, with a correction mask that flags cells at the shard edge: the kernel
     with the shard's layout equals the native stage on the whole array."""
+    reconstruction, corrector = STAGES[stage]
     with jax.enable_x64(precision == "float64"):
         config, params, registered_variables, state = _problem(
-            EMULATED_CELLS, _DIODE, True, num_ghost_cells=NUM_GHOST_CELLS
+            EMULATED_CELLS,
+            _DIODE,
+            True,
+            num_ghost_cells=NUM_GHOST_CELLS,
+            reconstruction=PIECEWISE_PARABOLIC if reconstruction == PIECEWISE_PARABOLIC else PIECEWISE_LINEAR,
         )
         config = _with_kernel(config, interpret)
         assert config.num_ghost_cells == NUM_GHOST_CELLS
@@ -136,8 +152,7 @@ def test_emulated_shard_equals_native_stage(interpret, corrector, precision):
         base_state = None
         if corrector:
             base_state = stage_state * (1.0 + 0.01 * jnp.asarray(rng.uniform(-1.0, 1.0, stage_state.shape), dtype))
-        reconstruction = PIECEWISE_LINEAR if corrector else DONOR_CELL
-        halo = 2 if corrector else 1
+        halo = STENCIL_REACH[reconstruction]
 
         expected_state, expected_codes = (
             np.asarray(array)
@@ -204,9 +219,16 @@ def test_emulated_shard_equals_native_stage(interpret, corrector, precision):
             assert np.all(result_codes[0][~shard_interior] == 0)
             mismatches = int(np.sum(result_codes[0] != expected_codes[0][cells]))
             assert mismatches <= (0 if precision == "float64" else 2), f"{mismatches} failure codes differ"
-            # The updated cells.
+            # The updated cells. On this cold gas (pressure 1e-7, Mach numbers of hundreds) the PPM face states of
+            # some cells that the mask does not flag overshoot to a negative pressure, and the stage gives NaN there
+            # on both backends (in a step the flux correction flags them); those cells must coincide.
+            result_cells = result_state[:, shard_interior]
+            expected_cells = expected_state[:, cells][:, shard_interior]
+            finite = np.isfinite(expected_cells)
+            np.testing.assert_array_equal(np.isfinite(result_cells), finite)
+            assert reconstruction == PIECEWISE_PARABOLIC or np.all(finite)
             difference = _relative_difference(
-                result_state[:, shard_interior], expected_state[:, cells][:, shard_interior]
+                np.where(finite, result_cells, 0.0), np.where(finite, expected_cells, 0.0)
             )
             print(f"shard {shard}: largest relative difference to the native stage {difference:.2e}")
             assert difference < tolerance
@@ -242,18 +264,19 @@ SPLIT_TOLERANCES = {"float32": 1e-5, "float64": 1e-10}
 
 
 @pytest.mark.parametrize("precision", PRECISIONS)
+@pytest.mark.parametrize("reconstruction", [PIECEWISE_LINEAR, PIECEWISE_PARABOLIC], ids=["plm", "ppm"])
 @pytest.mark.parametrize("split", list(SPLITS.values()))
 @pytest.mark.parametrize(
     "interpret",
     [pytest.param(False, marks=pytest.mark.gpu, id="gpu"), pytest.param(True, marks=pytest.mark.slow, id="interpret")],
 )
-def test_split_run_equals_one_device(interpret, split, precision, without_shardy, kernel_builds):
-    """Two fixed steps with the flux correction and gravity: the fused kernel runs on the shards with their layout
-    and the result equals one device."""
+def test_split_run_equals_one_device(interpret, split, reconstruction, precision, without_shardy, kernel_builds):
+    """Two fixed steps with the flux correction and gravity, with the PLM or the PPM corrector: the fused kernel runs
+    on the shards with their layout and the result equals one device."""
     layouts, _ = kernel_builds
     with jax.enable_x64(precision == "float64"):
         config, params, registered_variables, state = _problem(
-            SPLIT_CELLS, _DIODE, True, num_ghost_cells=NUM_GHOST_CELLS
+            SPLIT_CELLS, _DIODE, True, num_ghost_cells=NUM_GHOST_CELLS, reconstruction=reconstruction
         )
         config = _with_kernel(config, interpret)._replace(num_timesteps=2)
         params = params._replace(t_end=2 * TIME_STEP)

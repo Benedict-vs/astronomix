@@ -2,8 +2,8 @@
 The fused stage kernel: the Pallas backend of the finite-volume stage (``_stage.py``).
 
 Each stage is a single fused Pallas kernel: for a block of cells it reads
-the stage's primitive stencil, reconstructs (donor cell, or piecewise linear
-with the configured limiter) the
+the stage's primitive stencil, reconstructs (donor cell, piecewise linear
+with the configured limiter, or (fork: F12) AthenaPK's piecewise parabolic) the
 two interface states on every face of the cell, evaluates the configured
 Riemann solver on all ``2 * dim`` faces, forms the flux divergence, applies the
 Dedner GLM source, and converts the updated conserved state back to primitives.
@@ -65,6 +65,7 @@ from astronomix.option_classes.simulation_config import (
     GHOST_CELLS,
     LAX_FRIEDRICHS,
     PERIODIC_ROLL,
+    PIECEWISE_PARABOLIC,  # fork: F12
 )
 
 # astronomix containers
@@ -87,6 +88,7 @@ from astronomix._finite_volume._interface_frame import (
     _state_components_from_frame,
 )
 from astronomix._finite_volume._reconstruction import _limited_slopes
+from astronomix._finite_volume._reconstruction_ppm import STENCIL_REACH, _ppm_face_values  # fork: F12
 from astronomix._finite_volume._stage import (
     _conserved_components_from_primitive,
     _native_stage_from_primitive_base,
@@ -396,7 +398,7 @@ def _face_states_of_cell(stencil, reconstruction: int, limiter: int, num_vars: i
     """
     The (left, right) states of the faces i - 1/2 and i + 1/2 of a cell from
     the stencil of one axis (``stencil[offset]``: the values at the offset, a
-    list indexed like the state).
+    list indexed like the state; offsets up to ``STENCIL_REACH[reconstruction]``).
 
     Returns:
         ``(minus_face, plus_face)``, each a pair (left values, right values).
@@ -405,15 +407,27 @@ def _face_states_of_cell(stencil, reconstruction: int, limiter: int, num_vars: i
         right_face_values = {}
         left_face_values = {}
         for center in (-1, 0, 1):
-            faces = [
-                _limited_slopes(
-                    stencil[center - 1][variable],
-                    stencil[center][variable],
-                    stencil[center + 1][variable],
-                    limiter,
-                )
-                for variable in range(num_vars)
-            ]
+            if reconstruction == PIECEWISE_PARABOLIC:  # fork: F12, AthenaPK's PPM (``_reconstruction_ppm.py``)
+                faces = [
+                    _ppm_face_values(
+                        stencil[center - 2][variable],
+                        stencil[center - 1][variable],
+                        stencil[center][variable],
+                        stencil[center + 1][variable],
+                        stencil[center + 2][variable],
+                    )
+                    for variable in range(num_vars)
+                ]
+            else:
+                faces = [
+                    _limited_slopes(
+                        stencil[center - 1][variable],
+                        stencil[center][variable],
+                        stencil[center + 1][variable],
+                        limiter,
+                    )
+                    for variable in range(num_vars)
+                ]
             right_face_values[center], left_face_values[center] = zip(*faces)
         return (right_face_values[-1], left_face_values[0]), (right_face_values[0], left_face_values[1])
     return (stencil[-1], stencil[0]), (stencil[0], stencil[1])
@@ -438,7 +452,7 @@ def _stage_flux_difference(
         load: The stencil read (``_stencil_reader``).
         stage_ref: The primitive state the fluxes are computed from.
         mask_ref: The correction mask, or ``None``.
-        reconstruction: ``DONOR_CELL`` or ``PIECEWISE_LINEAR``.
+        reconstruction: ``DONOR_CELL``, ``PIECEWISE_LINEAR`` or (fork: F12) ``PIECEWISE_PARABOLIC``.
         interface_flux: ``interface_flux(left_values, right_values,
             frame_indices, riemann_solver)``, the flux of a face.
         frame_indices_per_axis: The frame indices of every axis.
@@ -450,7 +464,7 @@ def _stage_flux_difference(
         the stage state per axis (``stencil[offset]``).
     """
     ndim = int(config.dimensionality)
-    stencil_reach = 1 if reconstruction == DONOR_CELL else 2
+    stencil_reach = STENCIL_REACH[reconstruction]  # fork: F12 (3 for PPM)
     flux_difference = [None] * num_vars
     stencil_per_axis = []
     for axis in range(ndim):
@@ -559,7 +573,7 @@ def _fv_stage_pallas_local(
         law_parameters: A barotropic gas: the isothermal sound speed, the
             polytropic constant and the polytropic exponent; empty for the
             ideal gas.
-        reconstruction: ``DONOR_CELL`` or ``PIECEWISE_LINEAR``.
+        reconstruction: ``DONOR_CELL``, ``PIECEWISE_LINEAR`` or (fork: F12) ``PIECEWISE_PARABOLIC``.
         report_failures: Also return the positivity failure code of every
             cell's update (for the first-order flux correction).
         config: The simulation configuration.
@@ -883,7 +897,9 @@ def _fv_stage_pallas_local(
 
     base_name = "base_state" if has_base else "own_base"
     reconstruction_name = "donor_cell"
-    if reconstruction != DONOR_CELL:
+    if reconstruction == PIECEWISE_PARABOLIC:  # fork: F12
+        reconstruction_name = "piecewise_parabolic"
+    elif reconstruction != DONOR_CELL:
         reconstruction_name = f"piecewise_linear_limiter_{config.solver_config.limiter}"
     kernel_name = f"fv_stage_{base_name}_{reconstruction_name}"
     if has_mask:
@@ -951,7 +967,7 @@ def _fv_stage_pallas_once(
         cleaning_speed: The GLM cleaning speed (zero for hydrodynamics).
         damping_factor: The stage's psi damping factor.
         gamma: The adiabatic index.
-        reconstruction: ``DONOR_CELL`` or ``PIECEWISE_LINEAR``.
+        reconstruction: ``DONOR_CELL``, ``PIECEWISE_LINEAR`` or (fork: F12) ``PIECEWISE_PARABOLIC``.
         report_failures: Also return the positivity failure codes.
         config: The simulation configuration.
         params: The simulation parameters (floors).
@@ -963,7 +979,7 @@ def _fv_stage_pallas_once(
     """
     ndim = int(config.dimensionality)
     block_shape = _fv_stage_block_shape(stage_primitive_state, config)
-    halo = (1 if reconstruction == DONOR_CELL else 2,) * ndim
+    halo = (STENCIL_REACH[reconstruction],) * ndim  # fork: F12 (3 for PPM)
     has_base = base_primitive_state is not None
     has_mask = correction_mask is not None
     dtype = stage_primitive_state.dtype
@@ -1117,7 +1133,7 @@ def _fv_stage_pallas(
         base_primitive_state: ``W^n`` (``None`` in the predictor stage, where it
             is the stage state).
         stage_time_step: The stage's time-step weight ``beta * dt``.
-        reconstruction: ``DONOR_CELL`` or ``PIECEWISE_LINEAR``.
+        reconstruction: ``DONOR_CELL``, ``PIECEWISE_LINEAR`` or (fork: F12) ``PIECEWISE_PARABOLIC``.
         cleaning_speed: The GLM cleaning speed (zero for hydrodynamics).
         damping_factor: The stage's psi damping factor.
         gamma: The adiabatic index.
@@ -1247,6 +1263,9 @@ def _fv_stage_adjoint_kernels_selected(
         # takes the tangent of the native stage, as before. In the FV2 review the adjoint kernels gave the
         # one-device gradient on such meshes as well (CPU, interpret mode); they stay off until tested on GPUs.
         and not (config.boundary_handling == GHOST_CELLS and _mesh_split_axes(state))
+        # fork: F12, the adjoint kernels hold the piecewise-linear reconstruction only: with PPM the reverse mode
+        # takes the tangent of the native stage.
+        and config.solver_config.reconstruction != PIECEWISE_PARABOLIC
     )
 
 

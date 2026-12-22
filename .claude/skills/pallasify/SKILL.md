@@ -468,7 +468,10 @@ device mesh").
   split axis.
 - Global ghost cells keep their stage values and get failure code ``0``.
 - The predicate warns whenever it refuses a ghost-cell mesh.
-- Validate with ``pytests/port/test_vl2_sharded_ghost_cells.py`` (-m "").
+- The halo and the stencil offsets are ``STENCIL_REACH[reconstruction]``
+  (``_finite_volume/_reconstruction_ppm.py``; 3 for the PPM corrector, F12).
+- Validate with ``pytests/port/test_vl2_sharded_ghost_cells.py`` and
+  ``pytests/port/test_vl2_ppm_sharded.py`` (-m "").
 
 ### 4c. Multi-stage pipeline: split, don't fuse
 

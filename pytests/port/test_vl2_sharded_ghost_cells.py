@@ -180,8 +180,10 @@ def _problem(
     fixed_timestep=True,
     time_integrator=VL2,
     num_ghost_cells=None,
+    reconstruction=PIECEWISE_LINEAR,
 ):
-    """The finalized configuration, parameters, registry and initial state (bare grid) of the test problem."""
+    """The finalized configuration, parameters, registry and initial state (bare grid) of the test problem (the
+    corrector's ``reconstruction``: PLM, or PPM for the tests of ``test_vl2_ppm_sharded.py``)."""
     extra = {} if num_ghost_cells is None else {"num_ghost_cells": num_ghost_cells}
     config = SimulationConfig(
         dimensionality=3,
@@ -191,7 +193,7 @@ def _problem(
         solver_config=FVSolverConfig(
             time_integrator=time_integrator,
             riemann_solver=HLLC,
-            reconstruction=PIECEWISE_LINEAR,
+            reconstruction=reconstruction,
             limiter=VAN_LEER,
             first_order_flux_correction=flux_correction,
         ),

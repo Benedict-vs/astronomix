@@ -6,6 +6,9 @@
     python _port_smoke_check.py same A.npy B.npy [--rtol R]
         two final states: bit for bit (default) or within a relative tolerance
         of the largest value of each variable
+    python _port_smoke_check.py differs A.npy B.npy --rtol R
+        two final states differ by more than R relative to the largest value of
+        some variable (e.g. a PPM run is not the PLM run under another tag)
     python _port_smoke_check.py frames DIR_A DIR_B
         the frames of DIR_B equal the frames of DIR_A at the same times (same keys, bit for bit)
     python _port_smoke_check.py ranks LOG_RANK0 LOG_RANK1
@@ -112,6 +115,20 @@ def same(path_a, path_b, rtol=None):
     )
 
 
+def differs(path_a, path_b, rtol):
+    a, b = np.load(path_a).astype(np.float64), np.load(path_b).astype(np.float64)
+    if a.shape != b.shape:
+        check(True, f"{os.path.basename(path_b)} differs from {os.path.basename(path_a)} (shapes {b.shape}, {a.shape})")
+        return
+    scale = np.max(np.abs(a.reshape(a.shape[0], -1)), axis=1)
+    diff = np.max(np.abs(a - b).reshape(a.shape[0], -1), axis=1) / np.maximum(scale, 1e-30)
+    check(
+        np.any(diff > rtol),
+        f"{os.path.basename(path_b)} differs from {os.path.basename(path_a)}: max |diff| / max |value| per variable "
+        f"{np.array2string(diff, precision=2)} (more than {rtol:g} somewhere)",
+    )
+
+
 def frames(dir_a, dir_b):
     fa, fb = _frames(dir_a), _frames(dir_b)
     check(bool(fb) and set(fb) <= set(fa), f"frame times of {dir_b} {sorted(fb)} within {sorted(fa)}")
@@ -163,6 +180,8 @@ if __name__ == "__main__":
         )
     elif command == "same":
         same(positional[0], positional[1], float(options["--rtol"]) if "--rtol" in options else None)
+    elif command == "differs":
+        differs(positional[0], positional[1], float(options["--rtol"]))
     elif command == "frames":
         frames(positional[0], positional[1])
     elif command == "ranks":

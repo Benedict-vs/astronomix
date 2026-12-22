@@ -94,8 +94,10 @@ import jax
 from astronomix.option_classes.simulation_config import (
     CONSTRAINED_TRANSPORT,
     DONOR_CELL,
+    GHOST_CELLS,  # fork: F12
     GLM,
     INDUCTION_SOURCE,
+    PIECEWISE_PARABOLIC,  # fork: F12
     STATE_TYPE,
 )
 
@@ -113,6 +115,7 @@ from astronomix._finite_volume._divergence._constrained_transport import (
 from astronomix._finite_volume._divergence._glm import _cleaning_speed_and_damping
 from astronomix._finite_volume._divergence._induction_source import _parabolic_cleaning
 from astronomix._finite_volume._gravity_coupling import _vl2_gravitational_potential
+from astronomix._finite_volume._reconstruction_ppm import STENCIL_REACH  # fork: F12
 # fork: the cell-centred coupling of a static external potential (PORT_SPEC D6)
 from astronomix._finite_volume._gravity_coupling import (
     _external_gravitational_acceleration,
@@ -343,7 +346,8 @@ def vl2_step(
     Advance the primitive state by one VL2 step: a donor-cell predictor to the
     half step, then the corrector with the van Leer limited PLM, or with donor
     cell when ``reconstruction=DONOR_CELL`` is set (``finalize_config`` sets the
-    ``VAN_LEER`` limiter). Runs on the Pallas backend when it supports the configuration and
+    ``VAN_LEER`` limiter); (fork: F12) with AthenaPK's PPM when
+    ``reconstruction=PIECEWISE_PARABOLIC``. Runs on the Pallas backend when it supports the configuration and
     natively otherwise; with gravity or constrained transport always natively
     (fork: with Athena++'s gravity coupling; the cell-centred coupling of a
     static external potential adds its source after either backend's stages,
@@ -363,6 +367,18 @@ def vl2_step(
     Returns:
         The primitive state ``W^{n+1}``.
     """
+    # fork: F12, the parabolic corrector reads three cells to either side: with fewer ghost cells the cells next to
+    # a boundary would read the opposite edge (``finalize_config`` sets three).
+    if (
+        config.solver_config.reconstruction == PIECEWISE_PARABOLIC
+        and config.boundary_handling == GHOST_CELLS
+        and config.num_ghost_cells < STENCIL_REACH[PIECEWISE_PARABOLIC]
+    ):
+        raise ValueError(
+            f"The PPM corrector of the VL2 scheme needs {STENCIL_REACH[PIECEWISE_PARABOLIC]} ghost cells, the "
+            f"configuration has {config.num_ghost_cells} (run finalize_config)."
+        )
+
     # Constrained transport works on a layout of its own (three spatial axes,
     # faces stored at their lower index); the step converts on entry and exit.
     if config.solver_config.divergence_control == CONSTRAINED_TRANSPORT:

@@ -339,6 +339,7 @@ from astronomix.option_classes.simulation_config import (
     OPEN_BOUNDARY_DIODE,
     PALLAS,
     PIECEWISE_LINEAR,
+    PIECEWISE_PARABOLIC,
     POSITIVITY_HARD_FLOOR,
     VAN_LEER,
     VL2,
@@ -1528,15 +1529,6 @@ if FV_RECON not in ("plm", "ppm"):
     raise ValueError(f"CGOLS_FV_RECON must be 'plm' or 'ppm', got {FV_RECON!r}")
 if FV_RECON != "plm" and SOLVER != "fv":
     raise ValueError("CGOLS_FV_RECON=ppm requires CGOLS_SOLVER=fv")
-# The PPM corrector of the VL2 scheme is not ported yet (port task FV3): the
-# library has no PPM reconstruction, so the run stops here instead of running
-# PLM under a ppm tag.
-if FV_RECON == "ppm":
-    raise SystemExit(
-        "CGOLS_FV_RECON=ppm: the PPM reconstruction of the VL2 corrector is not "
-        "available in this astronomix (upstream port; it comes with task FV3). "
-        "Use CGOLS_FV_RECON=plm."
-    )
 
 
 def _fv_num_ghost_cells(split, num_cells, recon, requested="auto"):
@@ -2537,11 +2529,11 @@ def _solver_config_kwargs():
         solver_mode=FINITE_VOLUME,
         solver_config=FVSolverConfig(
             time_integrator=VL2,
-            # AthenaPK's van Leer PLM corrector (CGOLS_FV_RECON=plm, the only
-            # reconstruction available here, see FV_RECON). Explicit: the
-            # container's default limiter is MINMOD, which finalize_config
-            # would replace for VL2.
-            reconstruction=PIECEWISE_LINEAR,
+            # AthenaPK's van Leer PLM corrector (CGOLS_FV_RECON=plm) or its PPM
+            # corrector (ppm, see FV_RECON). Explicit limiter: the container's
+            # default is MINMOD, which finalize_config would replace for VL2
+            # (PPM does not read it).
+            reconstruction=PIECEWISE_PARABOLIC if FV_RECON == "ppm" else PIECEWISE_LINEAR,
             limiter=VAN_LEER,
             riemann_solver=HLLC if RIEMANN == "hllc" else HLL,
             first_order_flux_correction=True,

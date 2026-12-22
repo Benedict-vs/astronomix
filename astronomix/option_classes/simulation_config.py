@@ -126,6 +126,16 @@ HLLD_BOUNDED = 6
 # Face states of the finite-volume solver (``FVSolverConfig.reconstruction``).
 DONOR_CELL = 0
 PIECEWISE_LINEAR = 1
+# fork: F12 (PORT_SPEC task FV3)
+#: AthenaPK's piecewise-parabolic reconstruction (``ppm_simple.hpp``): the
+#: Colella & Woodward (1984) interface values with the smooth-extremum
+#: preserving limiter of Colella & Sekora (2008) / McCorquodale & Colella
+#: (2011), per primitive variable, without characteristic projection. Only the
+#: corrector of the VL2 scheme implements it (its predictor stays donor cell,
+#: as in AthenaPK); its stencil reaches three cells, so a run with ghost cells
+#: carries three layers instead of two. ``finalize_config`` rejects it for the
+#: other finite-volume time integrators and for the constrained transport.
+PIECEWISE_PARABOLIC = 2
 
 # Slope limiters of the piecewise-linear reconstruction
 # (``FVSolverConfig.limiter``).
@@ -575,6 +585,8 @@ class FVSolverConfig(NamedTuple):
 
     #: Face states: ``PIECEWISE_LINEAR``, or ``DONOR_CELL`` for the first-order
     #: Godunov scheme.
+    #: (fork: F12) With ``time_integrator = VL2`` also ``PIECEWISE_PARABOLIC``
+    #: (AthenaPK's PPM in the corrector).
     reconstruction: int = PIECEWISE_LINEAR
 
     #: The limiter of the piecewise-linear reconstruction (``MINMOD``,
@@ -1313,6 +1325,9 @@ def _required_ghost_cells(config: SimulationConfig) -> int:
         # Every stage ends with a boundary fill. The flux at a face reads the limited slopes of its two cells,
         # and a slope reads both neighbours of its cell: 2 (first-order flux correction and GLM included). The
         # explicit sources of a stage read the stage's state, filled before the stage.
+        # fork: F12, with PPM the face values of a cell read two cells to either side instead of one: 3.
+        if config.solver_config.reconstruction == PIECEWISE_PARABOLIC:
+            return max(3, _module_reach(config))
         return max(2, _module_reach(config))
 
     solver = config.solver_config
@@ -1564,6 +1579,20 @@ def finalize_config(config: SimulationConfig, state_shape) -> SimulationConfig:
     ))
 
     uses_vl2 = finite_volume and config.solver_config.time_integrator == VL2
+
+    # fork: F12, the parabolic reconstruction is implemented in the corrector of the VL2 scheme only, and not with
+    # its constrained transport (not tested there).
+    if finite_volume and config.solver_config.reconstruction == PIECEWISE_PARABOLIC:
+        if not uses_vl2:
+            raise ValueError(
+                "The PIECEWISE_PARABOLIC reconstruction (PPM) is only available with the VL2 time "
+                "integrator (time_integrator=VL2)."
+            )
+        if config.solver_config.divergence_control == CONSTRAINED_TRANSPORT:
+            raise ValueError(
+                "The PIECEWISE_PARABOLIC reconstruction (PPM) is not available with "
+                "divergence_control=CONSTRAINED_TRANSPORT; use GLM."
+            )
 
     # The trial updates of the first-order flux correction use the Cartesian
     # flux divergence.

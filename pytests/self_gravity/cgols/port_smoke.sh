@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Smoke runs of cgols.py on the upstream API (port task G1): models A, B, C (both cluster kernels) and FV-A at a small
+# Smoke runs of cgols.py on the upstream API (port task G1): models A, B, C (both cluster kernels) and FV-A (with the PLM
+# corrector and, port task FV3, the PPM corrector) at a small
 # grid and a short end time, a restart from a checkpoint (same final state and frames as the uninterrupted run, bit for
 # bit on one process), a run that is already complete, a 2-process run (gloo on the CPU; frames from rank 0 only) and
 # its restart, and 4-device sharded runs (equal to one device to rounding).
@@ -13,11 +14,13 @@
 # Environment (defaults for the CPU):
 #   SMOKE_ONLY       names of the runs to do, space-separated (default: all, in this order):
 #                    A A_restart A_restart3 A_latest A_done A_oldckpt mp2 mp2_restart sharded4 sharded4_restart B
-#                    B_restart C C_restart Clocal FV FV_restart3 FV_sharded4 (the A_* runs, mp2, sharded4 and
-#                    sharded4_restart compare with A; B_restart with B; C_restart with C; FV_* with FV). A and FV keep
-#                    every checkpoint (CGOLS_CHECKPOINT_KEEP=0) for the restarts from step NSNAP - 1, whose time the
-#                    upstream clock can leave one float32 unit off the frame grid; the other runs check main's
-#                    retention (every second checkpoint plus the newest).
+#                    B_restart C C_restart Clocal FV FV_restart3 FV_sharded4 FV_ppm FV_ppm_sharded4
+#                    FV_ppm_sharded4_restart (the A_* runs, mp2, sharded4 and sharded4_restart compare with A; B_restart
+#                    with B; C_restart with C; FV_restart3 and FV_sharded4 with FV; FV_ppm must differ from FV;
+#                    FV_ppm_sharded4_restart compares with FV_ppm). A and FV keep every checkpoint
+#                    (CGOLS_CHECKPOINT_KEEP=0) for the restarts from step NSNAP - 1, whose time the upstream clock can
+#                    leave one float32 unit off the frame grid; the other runs check main's retention (every second
+#                    checkpoint plus the newest).
 #   SMOKE_DEVICE     cpu (default: JAX_PLATFORMS=cpu, CGOLS_PALLAS_INTERPRET=1) or gpu (the caller picks the GPUs with
 #                    CUDA_VISIBLE_DEVICES; compiled Pallas kernels; mp2 runs one process per visible GPU)
 #   DIM              CGOLS_DIM (32); END: CGOLS_END_FRACTION (0.08 = 6 Myr, one Myr past the wind onset); NSNAP:
@@ -28,8 +31,8 @@
 #                    the summary, when unset)
 #   PYTHON           the interpreter (python)
 #
-# GPU, e.g. on compgpu12 through gpuq (one GPU; sharded4 and FV_sharded4 need four, mp2 two):
-#   SMOKE_DEVICE=gpu DIM=64 SMOKE_ONLY="A A_restart A_done B B_restart C Clocal FV" port_smoke.sh /path/to/fresh/dir
+# GPU, e.g. on compgpu12 through gpuq (one GPU; sharded4, FV_sharded4 and FV_ppm_sharded4 need four, mp2 two):
+#   SMOKE_DEVICE=gpu DIM=64 SMOKE_ONLY="A A_restart A_done B B_restart C Clocal FV FV_ppm" port_smoke.sh /path/to/fresh/dir
 #
 # Exit code: non-zero if a run fails or a check prints FAIL. Summary: OUTDIR/SUMMARY.
 set -u
@@ -61,7 +64,7 @@ DIM=${DIM:-32}
 END=${END:-0.08}
 NSNAP=${NSNAP:-4}
 DEVICE=${SMOKE_DEVICE:-cpu}
-ONLY=${SMOKE_ONLY:-A A_restart A_restart3 A_latest A_done A_oldckpt mp2 mp2_restart sharded4 sharded4_restart B B_restart C C_restart Clocal FV FV_restart3 FV_sharded4}
+ONLY=${SMOKE_ONLY:-A A_restart A_restart3 A_latest A_done A_oldckpt mp2 mp2_restart sharded4 sharded4_restart B B_restart C C_restart Clocal FV FV_restart3 FV_sharded4 FV_ppm FV_ppm_sharded4 FV_ppm_sharded4_restart}
 # Sharded against one device: the in-situ IC built in a jit with out_shardings differs from the one-device build by
 # rounding (4e-8), and the wind onset amplifies it to ~1e-6 of the largest density / pressure and ~1e-3 of the largest
 # velocity at 6 Myr (main itself: 1.2e-6 and 8.5e-4 on the same run). SHARDED_RTOL bounds max |diff| / max |value| per
@@ -331,6 +334,30 @@ if wants FV_sharded4; then
         check_run "$OUT/FV_sharded4" _portFV4 "$FRAMES" --checkpoints "$KEPT"
         [ -e "$(final FV _portFV)" ] && check same "$(final FV _portFV)" "$(final FV_sharded4 _portFV4)" --rtol "$SHARDED_RTOL"
     fi
+fi
+
+# ---- FV-A with the PPM corrector (CGOLS_FV_RECON=ppm, three ghost cells) ----
+if wants FV_ppm && run FV_ppm CGOLS_RUN_TAG=_portFVppm CGOLS_SOLVER=fv CGOLS_FV_RECON=ppm; then
+    check run "$OUT/FV_ppm" _portFVppm "$FRAMES" --checkpoints "$KEPT"
+    # PPM, not the PLM corrector under a ppm tag.
+    [ -e "$(final FV _portFV)" ] && check differs "$(final FV _portFV)" "$(final FV_ppm _portFVppm)" --rtol 1e-6
+fi
+# PPM's limiter is discontinuous in its data (_reconstruction_ppm._ppm_face_values): a round-off difference flips
+# it in single cells. The in-situ IC of a sharded run differs from the one-device IC by rounding (4e-8), which PPM turns
+# into differences of 2 % (density) to 20 % (velocity) of the largest values by 1.5 Myr at D=32, as large as a seeded
+# 4e-8 perturbation of the one-device IC gives (CGOLS_IC_SEED; PLM: below 1e-6). So the cold sharded run is checked on
+# its own, and the comparison with one device starts from the one-device run's checkpoint of step 2 (identical input
+# state; 3.8e-4 of the largest velocity at 6 Myr, measured on the CPU).
+SHARD_ENV=(CGOLS_SHARD_SPLIT="(1, 2, 2, 1)")
+[ "$DEVICE" = cpu ] && SHARD_ENV+=(XLA_FLAGS=--xla_force_host_platform_device_count=4)
+if wants FV_ppm_sharded4 && run FV_ppm_sharded4 CGOLS_RUN_TAG=_portFVppm4 CGOLS_SOLVER=fv CGOLS_FV_RECON=ppm \
+        "${SHARD_ENV[@]}"; then
+    check run "$OUT/FV_ppm_sharded4" _portFVppm4 "$FRAMES" --checkpoints "$KEPT"
+fi
+if wants FV_ppm_sharded4_restart && run FV_ppm_sharded4_restart CGOLS_RUN_TAG=_portFVppm4_r CGOLS_SOLVER=fv \
+        CGOLS_FV_RECON=ppm "${SHARD_ENV[@]}" CGOLS_RESTART_FROM="$OUT/FV_ppm/data/cgols_checkpoints_portFVppm" \
+        CGOLS_RESTART_STEP=2; then
+    check same "$(final FV_ppm _portFVppm)" "$(final FV_ppm_sharded4_restart _portFVppm4_r)" --rtol "$SHARDED_RTOL"
 fi
 
 if [ "$NFAIL" -eq 0 ]; then

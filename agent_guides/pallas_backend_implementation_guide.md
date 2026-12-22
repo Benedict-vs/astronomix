@@ -317,6 +317,7 @@ Halo widths in use today:
 | Per-axis flux divergence | 1 (offset −1) | 4 |
 | Pointwise positivity floor / EOS / source | 0 | 0 (shard_map only, no ppermute) |
 | CT modified-flux / edge-EMF / curl | 2–4 per kernel | 4 |
+| Fused FV stage: donor cell / PLM / PPM (fork F12) | 1 / 2 / 3 (``STENCIL_REACH``) | 4 |
 
 Single-device runs (``mesh is None`` or ``mesh.size == 1``) get a
 transparent forward to the kernel build — no shard_map, no halo, no
@@ -417,9 +418,14 @@ regenerated.
   axis split over several mesh axes, an extent ``N + 2 g`` that does not
   divide into the shards, and a block that does not tile the cells the
   kernel updates on the aligned shard.
+- (fork: F12) The halo of the stage, the offsets of its stencil reads and
+  the smallest ghost layer are the reach of its reconstruction,
+  ``STENCIL_REACH`` in ``_finite_volume/_reconstruction_ppm.py`` (donor cell
+  1, PLM 2, PPM 3), never a literal. With PPM both the bare extent ``N`` and
+  ``N + 2 g`` must split: a four-way split needs an even ``g`` (4).
 - Tests: ``pytests/port/test_vl2_sharded_ghost_cells.py`` (interpret mode,
-  4 or 8 CPU devices) and ``pytests/port/test_vl2_shard_layout_gpu.py``
-  (compiled, GPU).
+  4 or 8 CPU devices), ``pytests/port/test_vl2_ppm_sharded.py`` (PPM) and
+  ``pytests/port/test_vl2_shard_layout_gpu.py`` (compiled, GPU).
 
 ### 2.4 Backend-aware dispatch
 

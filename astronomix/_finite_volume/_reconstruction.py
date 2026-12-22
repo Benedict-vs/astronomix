@@ -41,6 +41,7 @@ from astronomix.option_classes.simulation_config import (
     DONOR_CELL,
     DOUBLE_MINMOD,
     MINMOD,
+    PIECEWISE_PARABOLIC,  # fork: F12
     SPHERICAL,
     STATE_TYPE,
     SUPERBEE,
@@ -50,6 +51,9 @@ from astronomix.option_classes.simulation_config import (
 # astronomix containers
 from astronomix.data_classes.simulation_helper_data import HelperData
 from astronomix.option_classes.simulation_config import SimulationConfig
+
+# astronomix functions
+from astronomix._finite_volume._reconstruction_ppm import _ppm_face_values  # fork: F12
 
 
 # -------------------------------------------------------------
@@ -506,7 +510,8 @@ def _reconstructed_face_states(
     Args:
         primitive_state: The primitive state.
         axis: The spatial axis (1-based, i.e. the array axis).
-        reconstruction: ``DONOR_CELL`` or ``PIECEWISE_LINEAR``.
+        reconstruction: ``DONOR_CELL`` or ``PIECEWISE_LINEAR``; (fork: F12)
+            ``PIECEWISE_PARABOLIC`` without predictor (the VL2 corrector).
         limiter: The slope limiter of the piecewise-linear reconstruction.
         hancock: The predictor terms of the split scheme, or ``None`` for the
             reconstruction at the time level of the state. Donor cell has no
@@ -517,6 +522,19 @@ def _reconstructed_face_states(
     """
     if reconstruction == DONOR_CELL:
         return jnp.roll(primitive_state, 1, axis=axis), primitive_state
+
+    # fork: F12, AthenaPK's PPM (``_reconstruction_ppm.py``), read from two cells to either side.
+    if reconstruction == PIECEWISE_PARABOLIC:
+        if hancock is not None:
+            raise ValueError("The PIECEWISE_PARABOLIC reconstruction has no Hancock predictor (VL2 only).")
+        right_face_values, left_face_values = _ppm_face_values(
+            jnp.roll(primitive_state, 2, axis=axis),
+            jnp.roll(primitive_state, 1, axis=axis),
+            primitive_state,
+            jnp.roll(primitive_state, -1, axis=axis),
+            jnp.roll(primitive_state, -2, axis=axis),
+        )
+        return jnp.roll(right_face_values, 1, axis=axis), left_face_values
 
     cell_minus = jnp.roll(primitive_state, 1, axis=axis)
     cell_plus = jnp.roll(primitive_state, -1, axis=axis)
