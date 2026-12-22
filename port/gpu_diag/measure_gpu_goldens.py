@@ -18,6 +18,8 @@ defect:
 * ``emission``: every array of ``test_emission_golden.py`` that differs.
 * ``radius``: ``helper_data.r`` built from the axes, from the meshgrid and in the jitted (sharded) build, and what
   its users (the masks and weights of the winds) make of the difference.
+* ``not_run_on_one_gpu``: the one-device parts of bit-for-bit comparisons in tests that need four devices or are
+  marked slow, which therefore did not run on the one GPU.
 
 Runs on whatever backend JAX picks; on the CPU the goldens of the wind sources, the fork's cooling and the emission
 must come out bit for bit.
@@ -616,6 +618,67 @@ def measure_radius():
     return result
 
 
+def _per_variable(value, reference):
+    """The largest difference of a variable relative to its largest magnitude, and the comparison of the arrays."""
+    scale = np.max(np.abs(reference), axis=tuple(range(1, reference.ndim)))
+    difference = np.max(np.abs(value.astype(np.float64) - reference), axis=tuple(range(1, reference.ndim)))
+    return {
+        "all": compare(value, reference),
+        "variables_over_max": [float(d / s) if s else float(d) for d, s in zip(difference, scale)],
+    }
+
+
+def measure_not_run_on_one_gpu():
+    import test_cooling_port as cooling_tests
+    import test_diagnostics_monitor as monitor_tests
+    import test_helper_data as helper_tests
+    import test_step_params as step_tests
+    from astronomix._modules._cooling import _cooling as cooling
+    from astronomix.time_stepping import _diagnostics_monitor
+    from make_golden_cooling import operator_check_results
+
+    result = {}
+    # test_helper_data.py::test_stellar_wind_run_unchanged, the cases on one device
+    with np.load(helper_tests.GOLDEN_PATH) as golden, jax.enable_x64(True):
+        for name, (_, layout) in helper_tests.WIND_CASES.items():
+            if layout is None:
+                result[f"stellar_wind/{name}"] = _per_variable(helper_tests.run_case(name), golden[name])
+    # test_step_params.py::test_padding_once_gives_the_same_run, on one device
+    module, original = step_tests.time_integration_module, step_tests.time_integration_module.prepare_step_params
+    for solver in ("fd", "vl2"):
+        jax.clear_caches()
+        (prepared,) = step_tests._final_states(solver, [None])
+        jax.clear_caches()
+        module.prepare_step_params = lambda params, *arguments: params
+        try:
+            (per_stage,) = step_tests._final_states(solver, [None])
+        finally:
+            module.prepare_step_params = original
+            jax.clear_caches()
+        result[f"padding_once_vs_per_stage/{solver}"] = _per_variable(prepared, per_stage)
+    # test_diagnostics_monitor.py::test_monitor_on_one_and_four_devices, on one device
+    class Patch:
+        def setattr(self, target, name, value):
+            setattr(target, name, value)
+
+    original = _diagnostics_monitor._show_diagnostics
+    try:
+        for setup in monitor_tests.SETUPS:
+            off, _ = monitor_tests._run(setup, False, None, Patch())
+            on, _ = monitor_tests._run(setup, True, None, Patch())
+            result[f"monitor_on_vs_off/{setup}"] = _per_variable(on, off)
+    finally:
+        _diagnostics_monitor._show_diagnostics = original
+    # test_cooling_port.py::test_operator_check_reference_subcycles (slow)
+    with jax.enable_x64(False):
+        converged = operator_check_results(cooling.update_pressure_by_cooling)["operator/converged"]
+    reference = cooling_tests.GOLDEN_MAIN["operator/converged"]
+    result["cooling_converged_reference"] = {
+        "pressure": compare(converged, reference), "distribution": distribution(converged, reference)
+    }
+    return result
+
+
 SECTIONS = {
     "wind": measure_wind,
     "cooling_upstream": measure_cooling_upstream,
@@ -623,6 +686,7 @@ SECTIONS = {
     "cooling_kernel": measure_cooling_kernel,
     "emission": measure_emission,
     "radius": measure_radius,
+    "not_run_on_one_gpu": measure_not_run_on_one_gpu,
 }
 
 
