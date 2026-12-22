@@ -20,6 +20,9 @@ induction source (``_divergence/_induction_source.py``), which is added with
 the flux divergence.
 The stage has two halves: ``_flux_update`` (fluxes, correction, update) and
 ``_sources_and_conversion`` (sources, divergence control, conversion).
+(fork: F12) With the piecewise-parabolic reconstruction the stages take the
+first half through ``_differentiable_flux_update``, which has the same value
+and a derivative that is safe in the reverse mode.
 ``fv_stage`` is the stage on the native backend;
 ``_native_stage_from_primitive_base`` is the native form of the fused Pallas
 kernel (``_stage_pallas.py``). The time integrators (``_integrators.py``) are
@@ -61,6 +64,7 @@ from astronomix.option_classes.simulation_config import (
     GLM,
     INDUCTION_SOURCE,
     LAX_FRIEDRICHS,
+    PIECEWISE_PARABOLIC,  # fork: F12
     POSITIVITY_HARD_FLOOR,
     STATE_TYPE,
 )
@@ -78,6 +82,13 @@ from astronomix._finite_volume._divergence._constrained_transport import (
 )
 from astronomix._finite_volume._divergence._glm import _dedner_source
 from astronomix._finite_volume._divergence._induction_source import _sweep_fluxes_and_induction_source
+from astronomix._finite_volume._discarded_faces import (  # fork: F12
+    SOLVERS_FINITE_ON_UNPHYSICAL_STATES,
+    _discarded_faces_per_axis,
+    _flux_update_with_safe_derivative,
+    _with_forward_mode_partials,
+    _with_harmless_states,
+)
 from astronomix._finite_volume._flux_correction import (
     POSITIVE,
     _corrected_fluxes,
@@ -395,6 +406,7 @@ def _interface_fluxes(
     registered_variables: RegisteredVariables,
     hancock: HancockTerms = None,
     barotropic_law: BarotropicLaw = None,
+    discarded_faces=None,  # fork: F12
 ) -> STATE_TYPE:
     """
     The interface fluxes along one axis: ``flux[:, i]`` is the flux through
@@ -403,7 +415,8 @@ def _interface_fluxes(
     Args:
         primitive_state: The primitive state.
         axis: The spatial axis (1-based).
-        reconstruction: ``DONOR_CELL`` or ``PIECEWISE_LINEAR`` (with ``config.solver_config.limiter``).
+        reconstruction: ``DONOR_CELL``, ``PIECEWISE_LINEAR`` (with ``config.solver_config.limiter``) or (fork: F12)
+            ``PIECEWISE_PARABOLIC``.
         riemann_solver: The Riemann solver.
         gamma: The adiabatic index.
         cleaning_speed: The GLM cleaning speed (MHD only).
@@ -411,6 +424,9 @@ def _interface_fluxes(
         registered_variables: The registered variables.
         hancock: The predictor terms of the split scheme (``None`` without predictor).
         barotropic_law: ``None`` for the ideal gas, or the law of a barotropic gas.
+        discarded_faces: (fork: F12) ``None``, or a boolean mask of the faces
+            whose flux the stage discards: they take the donor-cell states
+            (``_discarded_faces.py``).
 
     Returns:
         The flux array, laid out like the state.
@@ -422,6 +438,10 @@ def _interface_fluxes(
         config.solver_config.limiter,
         hancock,
     )
+    if discarded_faces is not None:  # fork: F12
+        left_states, right_states = _with_harmless_states(
+            left_states, right_states, primitive_state, axis, discarded_faces
+        )
     frame_indices = _interface_frame_indices(axis, config, registered_variables)
 
     # Velocity components the layout lacks enter the solver as zeros (and so does the pressure of a barotropic
@@ -434,15 +454,23 @@ def _interface_fluxes(
         right_states[index] if index is not None else zero for index in frame_indices
     )
 
-    flux_values = _interface_flux_from_states(
-        left_values,
-        right_values,
-        gamma,
-        cleaning_speed,
-        riemann_solver,
-        config.mhd,
-        barotropic_law,
-    )
+    def interface_flux(left_values, right_values, gamma, cleaning_speed):
+        """The flux from the face states in the frame of the interface."""
+        return _interface_flux_from_states(
+            left_values,
+            right_values,
+            gamma,
+            cleaning_speed,
+            riemann_solver,
+            config.mhd,
+            barotropic_law,
+        )
+
+    flux_inputs = (left_values, right_values, gamma, cleaning_speed)
+    if discarded_faces is not None and riemann_solver in SOLVERS_FINITE_ON_UNPHYSICAL_STATES:  # fork: F12
+        flux_values = _with_forward_mode_partials(interface_flux, *flux_inputs)
+    else:
+        flux_values = interface_flux(*flux_inputs)
     flux_components = _state_components_from_frame(flux_values, frame_indices, registered_variables.num_vars)
 
     # A state row outside the frame is a density carried with the gas.
@@ -471,6 +499,7 @@ def _fluxes_per_axis(
     registered_variables: RegisteredVariables,
     predictor_half_step=None,
     helper_data: HelperData = None,
+    discarded_faces_per_axis=None,  # fork: F12
 ):
     """
     The interface fluxes of the given spatial axes, by the divergence control:
@@ -481,7 +510,8 @@ def _fluxes_per_axis(
     Args:
         primitive_state: The primitive state.
         axes: The spatial axes (1-based) the stage acts on.
-        reconstruction: ``DONOR_CELL`` or ``PIECEWISE_LINEAR`` (with ``config.solver_config.limiter``).
+        reconstruction: ``DONOR_CELL``, ``PIECEWISE_LINEAR`` (with ``config.solver_config.limiter``) or (fork: F12)
+            ``PIECEWISE_PARABOLIC``.
         riemann_solver: The Riemann solver.
         gamma: The adiabatic index.
         cleaning_speed: The GLM cleaning speed (GLM-MHD only).
@@ -491,6 +521,8 @@ def _fluxes_per_axis(
         predictor_half_step: Half the time step of the sweep (the split
             scheme), or ``None`` for face states at the time level of the state.
         helper_data: The helper data (the split scheme only).
+        discarded_faces_per_axis: (fork: F12) ``None``, or per axis the faces
+            whose flux the stage discards (see ``_interface_fluxes``).
 
     Returns:
         The interface fluxes (at ``i - 1/2``) per axis.
@@ -506,8 +538,10 @@ def _fluxes_per_axis(
             registered_variables,
             barotropic_law,
         )
+    if discarded_faces_per_axis is None:  # fork: F12
+        discarded_faces_per_axis = (None,) * len(axes)
     fluxes_per_axis = []
-    for axis in axes:
+    for axis, discarded_faces in zip(axes, discarded_faces_per_axis, strict=True):  # fork: F12
         hancock = None
         if predictor_half_step is not None:
             hancock = _hancock_terms(
@@ -525,6 +559,7 @@ def _fluxes_per_axis(
                 registered_variables,
                 hancock,
                 barotropic_law,
+                discarded_faces,  # fork: F12
             )
         )
     return fluxes_per_axis
@@ -601,6 +636,7 @@ def _flux_update(
     axes=None,
     predictor_half_step=None,
     helper_data: HelperData = None,
+    discarded_faces_per_axis=None,  # fork: F12
 ):
     """
     The first half of a stage: the interface fluxes, the first-order flux
@@ -611,7 +647,8 @@ def _flux_update(
         stage_primitive_state: The primitive state the fluxes are computed from.
         base_conserved_state: The conserved register the update starts from.
         stage_time_step: The stage's time-step weight ``beta * dt``.
-        reconstruction: The reconstruction of the stage (``DONOR_CELL`` or ``PIECEWISE_LINEAR``).
+        reconstruction: The reconstruction of the stage (``DONOR_CELL``, ``PIECEWISE_LINEAR`` or (fork: F12)
+            ``PIECEWISE_PARABOLIC``).
         cleaning_speed: The GLM cleaning speed (GLM-MHD only).
         gamma: The adiabatic index.
         config: The simulation configuration.
@@ -626,10 +663,13 @@ def _flux_update(
             predictor of the split scheme (``None``: no predictor).
         helper_data: The helper data (the split scheme only: the radii of the
             spherical 1D grid).
+        discarded_faces_per_axis: (fork: F12) ``None``, or per axis the faces
+            whose high-order flux is discarded (see ``_interface_fluxes``).
 
     Returns:
-        The updated conserved state and the interface fluxes (at ``i - 1/2``)
-        per axis.
+        The updated conserved state, the interface fluxes (at ``i - 1/2``) per
+        axis and (fork: F12) the final mask of the stage's own correction
+        attempts (``None`` without them).
     """
     if axes is None:
         # A constrained-transport state has three axes in 2D as well (the third one cell wide); its fluxes and
@@ -664,8 +704,10 @@ def _flux_update(
             registered_variables,
             predictor_half_step,
             helper_data,
+            discarded_faces_per_axis,  # fork: F12
         )
 
+    final_correction_mask = None  # fork: F12
     has_mask = correction_mask is not None
     if has_mask or config.solver_config.first_order_flux_correction:
         first_order_fluxes = _fluxes_per_axis(
@@ -687,7 +729,7 @@ def _flux_update(
                 axes,
             )
         else:
-            fluxes_per_axis = _first_order_flux_correction(
+            fluxes_per_axis, final_correction_mask = _first_order_flux_correction(  # fork: F12
                 fluxes_per_axis,
                 first_order_fluxes,
                 _interior_mask(stage_primitive_state, config),
@@ -712,7 +754,88 @@ def _flux_update(
     conserved_state = base_conserved_state - stage_time_step * flux_divergence
     if induction_source is not None:
         conserved_state = conserved_state - stage_time_step * induction_source
-    return conserved_state, fluxes_per_axis
+    return conserved_state, fluxes_per_axis, final_correction_mask  # fork: F12
+
+
+# fork: F12
+def _differentiable_flux_update(
+    stage_primitive_state: STATE_TYPE,
+    base_conserved_state: STATE_TYPE,
+    stage_time_step,
+    reconstruction: int,
+    cleaning_speed,
+    gamma,
+    config: SimulationConfig,
+    params: SimulationParams,
+    registered_variables: RegisteredVariables,
+    correction_mask=None,
+    axes=None,
+    predictor_half_step=None,
+    helper_data: HelperData = None,
+):
+    """
+    ``_flux_update`` as the stages call it: with the piecewise-parabolic
+    reconstruction (the VL2 corrector) its derivative evaluates the high-order
+    fluxes that the update discards on harmless states, so that the reverse
+    mode stays finite where a parabolic face state overshoots to a negative
+    pressure (``_discarded_faces.py``). The value is that of ``_flux_update``.
+
+    Args:
+        See ``_flux_update``.
+
+    Returns:
+        The updated conserved state and the interface fluxes (at ``i - 1/2``)
+        per axis.
+    """
+    # The parabolic reconstruction has no predictor (it raises with one).
+    if reconstruction != PIECEWISE_PARABOLIC or predictor_half_step is not None:
+        return _flux_update(
+            stage_primitive_state,
+            base_conserved_state,
+            stage_time_step,
+            reconstruction,
+            cleaning_speed,
+            gamma,
+            config,
+            params,
+            registered_variables,
+            correction_mask=correction_mask,
+            axes=axes,
+            predictor_half_step=predictor_half_step,
+            helper_data=helper_data,
+        )[:2]
+
+    if axes is None:
+        axes = tuple(range(1, config.dimensionality + 1))
+
+    def discarded_faces_of(stage_state, correction_mask):
+        """The faces per axis whose high-order flux the stage discards."""
+        return _discarded_faces_per_axis(correction_mask, _interior_mask(stage_state, config), axes)
+
+    def flux_update(inputs, correction_mask, discarded_faces_per_axis):
+        """The flux update as a function of its differentiable inputs."""
+        stage_state, base_state, time_step, speed, adiabatic_index, simulation_params = inputs
+        return _flux_update(
+            stage_state,
+            base_state,
+            time_step,
+            reconstruction,
+            speed,
+            adiabatic_index,
+            config,
+            simulation_params,
+            registered_variables,
+            correction_mask=correction_mask,
+            axes=axes,
+            discarded_faces_per_axis=discarded_faces_per_axis,
+        )
+
+    inputs = (stage_primitive_state, base_conserved_state, stage_time_step, cleaning_speed, gamma, params)
+    if correction_mask is not None:
+        # The tangent of the Pallas stage: the discarded faces are known beforehand.
+        discarded_faces_per_axis = discarded_faces_of(stage_primitive_state, correction_mask[0] > 0.5)
+        return flux_update(inputs, correction_mask, discarded_faces_per_axis)[:2]
+    return _flux_update_with_safe_derivative(flux_update, discarded_faces_of, inputs)
 
 
 def _sources_and_conversion(
@@ -839,7 +962,8 @@ def fv_stage(
         stage_primitive_state: The primitive state the fluxes are computed from.
         base_conserved_state: The conserved register the update starts from.
         stage_time_step: The stage's time-step weight ``beta * dt``.
-        reconstruction: The reconstruction of the stage (``DONOR_CELL`` or ``PIECEWISE_LINEAR``).
+        reconstruction: The reconstruction of the stage (``DONOR_CELL``, ``PIECEWISE_LINEAR`` or (fork: F12)
+            ``PIECEWISE_PARABOLIC``).
         cleaning_speed: The GLM cleaning speed (GLM-MHD only).
         damping_factor: The stage's psi damping factor (GLM-MHD only).
         gamma: The adiabatic index.
@@ -860,7 +984,7 @@ def fv_stage(
         new density if the time-centred energy source computed it (otherwise
         ``None``).
     """
-    conserved_state, fluxes_per_axis = _flux_update(
+    conserved_state, fluxes_per_axis = _differentiable_flux_update(  # fork: F12
         stage_primitive_state,
         base_conserved_state,
         stage_time_step,
@@ -962,7 +1086,8 @@ def _native_stage_from_primitive_base(
         base_primitive_state: The primitive state ``W^n`` whose conserved form
             the update starts from.
         stage_time_step: The stage's time-step weight ``beta * dt``.
-        reconstruction: The reconstruction of the stage (``DONOR_CELL`` or ``PIECEWISE_LINEAR``).
+        reconstruction: The reconstruction of the stage (``DONOR_CELL``, ``PIECEWISE_LINEAR`` or (fork: F12)
+            ``PIECEWISE_PARABOLIC``).
         cleaning_speed: The GLM cleaning speed (MHD only).
         damping_factor: The stage's psi damping factor (MHD only).
         gamma: The adiabatic index.
@@ -983,7 +1108,7 @@ def _native_stage_from_primitive_base(
         config,
         registered_variables,
     )
-    conserved_state, fluxes_per_axis = _flux_update(
+    conserved_state, fluxes_per_axis = _differentiable_flux_update(  # fork: F12
         stage_primitive_state,
         base_conserved_state,
         stage_time_step,

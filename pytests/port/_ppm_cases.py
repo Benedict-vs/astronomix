@@ -123,3 +123,61 @@ def run_settings(name, cases):
     fixed_timestep, boundary = RUNS[name]
     end_time = cases.FIXED_STEP if fixed_timestep else cases.ADAPTIVE_END_TIME
     return fixed_timestep, end_time, boundary
+
+
+#: The adiabatic index and the floors of the strong states.
+STRONG_GAMMA = 5.0 / 3.0
+STRONG_DENSITY_FLOOR = 1e-9
+STRONG_PRESSURE_FLOOR = 1e-12
+
+
+def strong_states(num_cells):
+    """
+    States on which the parabolic face values overshoot to negative pressures, so that the first-order flux
+    correction replaces faces whose high-order flux is not a number: cold noise (Mach numbers of 1e4, density
+    contrasts of e^3), jumps of 1e3 in density and 1e5 in pressure with supersonic shear, a dense ball in a near
+    vacuum of 1e-8 that streams outwards, and eight streams that leave the box centre at Mach 500.
+
+    Args:
+        num_cells: The cells per axis (3D).
+
+    Returns:
+        A dict ``name -> (density, velocity (3 components), pressure)`` and a time step of a fifth of a cell per
+        crossing time of the fastest signal per name (cell size 1/16), as a dict ``name -> float``.
+    """
+    rng = np.random.default_rng(3)
+    x, y, z = np.meshgrid(*[(np.arange(n) + 0.5) / n for n in num_cells], indexing="ij")
+    radius_squared = (x - 0.5) ** 2 + (y - 0.5) ** 2 + (z - 0.5) ** 2
+    ones = np.ones(num_cells)
+    ball = np.where(radius_squared < 0.06, 1.0, 1e-8)
+    states = {
+        "cold": (
+            np.exp(3.0 * rng.normal(size=num_cells)),
+            [10.0 * rng.normal(size=num_cells) for _ in range(3)],
+            1e-7 * np.exp(rng.normal(size=num_cells)),
+        ),
+        "jumps": (
+            np.where(x < 0.5, 1.0, 1e-3),
+            [
+                np.where(y < 0.5, 2.0, -2.0),
+                np.where(z < 0.4, 1.0, -1.0),
+                np.where((x - 0.5) ** 2 + (z - 0.5) ** 2 < 0.05, 8.0, 0.0),
+            ],
+            np.where(radius_squared < 0.04, 1e3, 1e-2),
+        ),
+        "vacuum": (
+            ball,
+            [100.0 * (x - 0.5), 100.0 * (y - 0.5), 100.0 * (z - 0.5)],
+            np.where(ball > 0.5, 1.0, 1e-10),
+        ),
+        "rarefaction": (
+            ones,
+            [np.where(position < 0.5, -20.0, 20.0) for position in (x, y, z)],
+            1e-3 * ones,
+        ),
+    }
+    time_steps = {}
+    for name, (density, velocity, pressure) in states.items():
+        signal_speed = np.max(np.abs(velocity)) + np.sqrt(STRONG_GAMMA * np.max(pressure / density))
+        time_steps[name] = float(0.2 / 16.0 / signal_speed)
+    return states, time_steps

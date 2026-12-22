@@ -281,7 +281,8 @@ def _first_order_flux_correction(
         registered_variables: The registered variables.
 
     Returns:
-        The corrected interface fluxes per axis.
+        The corrected interface fluxes per axis and (fork: F12) the final
+        correction mask.
     """
     correction_mask = jnp.zeros_like(correctable_cells)
     for attempt in range(NUM_FLUX_CORRECTION_ATTEMPTS):
@@ -290,7 +291,8 @@ def _first_order_flux_correction(
         failure_codes = _positivity_failure_code(list(new_state), config, registered_variables)
         correction_mask = correction_mask | (_newly_flagged_cells(failure_codes, attempt) & correctable_cells)
 
-    return _corrected_fluxes(fluxes_per_axis, first_order_fluxes, correction_mask, axes)
+    # fork: F12, with the mask (the derivative of the stage needs it, ``_discarded_faces.py``)
+    return _corrected_fluxes(fluxes_per_axis, first_order_fluxes, correction_mask, axes), correction_mask
 
 
 # -------------------------------------------------------------
