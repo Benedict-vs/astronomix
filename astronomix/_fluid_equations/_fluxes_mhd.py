@@ -92,13 +92,18 @@ def _mhd_flux_x(
     v_squared = v_x**2 + v_y**2 + v_z**2
     total_pressure = p_gas + 0.5 * b_squared
     v_dot_B = v_x * B_x + v_y * B_y + v_z * B_z
-    E = total_energy_from_primitives_mhd(
-        rho,
-        v_squared,
-        p_gas,
-        b_squared,
-        gamma,
-    )
+    # fork: with dual energy the stored E, not one rebuilt from the switched
+    # pressure: the native flux must equal the Pallas kernel, which uses it.
+    if internal_energy_density is None:
+        E = total_energy_from_primitives_mhd(
+            rho,
+            v_squared,
+            p_gas,
+            b_squared,
+            gamma,
+        )
+    else:
+        E = conserved_state[registered_variables.energy_index]
 
     # Assemble the MHD flux vector.
     flux = jnp.zeros_like(primitive_state)

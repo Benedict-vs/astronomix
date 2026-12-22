@@ -39,6 +39,7 @@ def _euler_flux(
     config: SimulationConfig,
     registered_variables: RegisteredVariables,
     flux_direction_index: int,
+    total_energy=None,  # fork: the stored E with dual energy (equal to the Pallas kernel)
 ) -> STATE_TYPE:
     """Compute the Euler fluxes for the given primitive states.
 
@@ -48,6 +49,9 @@ def _euler_flux(
         config: The simulation configuration.
         registered_variables: The registered variables.
         flux_direction_index: The index of the velocity component in the flux direction of interest.
+        total_energy: The total energy density of the energy flux, or None to
+            compute it from the primitive state. With an active dual-energy
+            switch the two differ.
 
     Returns:
         The Euler fluxes for the given primitive states.
@@ -61,9 +65,14 @@ def _euler_flux(
     flux_vector = primitive_state
 
     # Compute the total energy that enters the energy flux.
-    utotal = get_absolute_velocity(primitive_state, config, registered_variables)
+    # fork: with dual energy the stored E, not one rebuilt from the switched
+    # pressure: the native flux must equal the Pallas kernel, which uses it.
+    if total_energy is None:
+        utotal = get_absolute_velocity(primitive_state, config, registered_variables)
 
-    E = total_energy_from_primitives(rho, utotal, p, gamma)
+        E = total_energy_from_primitives(rho, utotal, p, gamma)
+    else:
+        E = total_energy
 
     # Add the total energy onto the pressure slot of the flux vector (the
     # pressure index doubles as the energy slot in the conserved layout).

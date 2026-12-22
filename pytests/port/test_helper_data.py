@@ -17,7 +17,7 @@ The helper data on the port (``port/PORT_SPEC.md`` D8, items F8 and F9; task C4c
   gives the eager values to rounding; so does ``time_integration`` with a sharding.
 * Upstream's stellar wind (the module that reads ``r`` and ``geometric_centers``) gives the final states stored by
   ``make_golden_helper_data.py`` from the code before this task, plain and inside an outer ``jax.jit``: to rounding
-  everywhere, bit for bit for the cases that do not depend on the CPU thread count.
+  everywhere, bit for bit for the cases that do not depend on the CPU thread count (with more than four cores).
 
 The two-process build is tested in ``pytests/parallel/test_helper_data_two_processes.py``.
 
@@ -471,15 +471,19 @@ def test_r_alone_forms_no_coordinate_field(monkeypatch, requirements_name):
 # ---------------------------------------------------------------------------------------------------------------
 
 
-#: The cases whose final state does not depend on the number of CPU threads XLA uses (checked under ``taskset -c``
-#: with 8, 16 and 32 cores): only these are compared bit for bit. ``open_one_device`` differs in 2 of 20480 values
-#: by 3.5e-18 between thread counts (the code before this task does the same).
+#: The cases whose final state does not depend on the number of CPU threads XLA uses, as long as there are more cores
+#: than the four devices (checked under ``taskset -c`` with 5, 6, 8, 12, 16 and 32 cores): only these are compared bit
+#: for bit. ``open_one_device`` differs in 2 of 20480 values by 3.5e-18 between thread counts (the code before this
+#: task does the same). With 2 to 4 cores XLA:CPU splits the loops of the mesh runs differently, and the ``open_mesh``
+#: cases differ in 5 % of the values by at most 2.2e-16 (values of order one): there ``FEW_CORES_ATOL`` applies.
 THREAD_COUNT_INDEPENDENT = {
     "periodic_one_device",
     "periodic_mesh_1x4x1x1",
     "open_mesh_1x4x1x1",
     "open_mesh_1x2x2x1",
 }
+NUM_DEVICES = 4
+FEW_CORES_ATOL = 1e-15
 
 WIND_RUNS = [(name, False) for name in WIND_CASES] + [
     (name, True) for name, (_, layout) in WIND_CASES.items() if layout is not None
@@ -493,7 +497,7 @@ WIND_RUNS = [(name, False) for name in WIND_CASES] + [
 def test_stellar_wind_run_unchanged(name, outer_jit):
     """The final state equals the one stored from the code before this task (also with ``time_integration`` inside
     an outer ``jax.jit``, where the helper data is built while tracing): to rounding (rtol 1e-12) everywhere, bit for
-    bit on the CPU for the cases that do not depend on the thread count."""
+    bit on the CPU for the cases that do not depend on the thread count (with more cores than devices)."""
     key = f"{name}/outer_jit" if outer_jit else name
     with np.load(GOLDEN_PATH) as golden:
         reference = golden[key]
@@ -503,4 +507,7 @@ def test_stellar_wind_run_unchanged(name, outer_jit):
     # one H200 (2026-12-22), the cases on one device: 1.5e-15 absolute; the meshes have not run on GPUs yet
     np.testing.assert_allclose(final, reference, rtol=1e-12, atol=1e-14)
     if name in THREAD_COUNT_INDEPENDENT and jax.default_backend() == "cpu":
-        np.testing.assert_array_equal(final, reference)
+        if len(os.sched_getaffinity(0)) > NUM_DEVICES:
+            np.testing.assert_array_equal(final, reference)
+        else:
+            np.testing.assert_allclose(final, reference, rtol=0.0, atol=FEW_CORES_ATOL)

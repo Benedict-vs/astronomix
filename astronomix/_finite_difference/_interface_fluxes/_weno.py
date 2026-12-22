@@ -264,6 +264,12 @@ def _weno_flux_x_native(
                 config,
                 registered_variables,
                 1,
+                # fork: the stored E with dual energy, as the Pallas kernel (see _euler_flux)
+                total_energy=(
+                    None
+                    if internal_energy_density is None
+                    else conserved_state[registered_variables.energy_index]
+                ),
             )
     else:
         if config.mhd:

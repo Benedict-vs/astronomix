@@ -10,7 +10,8 @@ fork's rule before the port) and keeps upstream's corrected limiter.
 * ``test_flag_off_equals_upstream``: the fluxes (bit for bit on the CPU) and one step equal clean upstream's.
 * ``test_smooth_*_equal_main``: where the limiter does not act the flag gives the fork's old result: fluxes bit for
   bit on the CPU, one step and short runs (LSRK4, WENO-Z; open and periodic, with and without the dual energy) to
-  rounding.
+  rounding (the switch is inactive in these states: e / E > 0.85; with the dual energy the energy flux takes the
+  stored E, port task O3, main one rebuilt from the pressure: at most 2.1e-15 of a variable's largest value).
 * ``test_strong_run_near_main`` / ``test_corrected_limiter_differs_from_main``: where the limiter acts the corrected
   limiter differs from the old one, within the bounds given here.
 * ``test_update_stays_positive*``: the forward-Euler update of adversarial states (random cells with densities over

@@ -1,6 +1,8 @@
 # Native and Pallas WENO flux differ where the dual-energy switch is active (O3)
 
-`astronomix/` is unchanged; pinned by the strict xfails in `pytests/port/test_native_pallas_dual_energy.py`.
+**Decided and done (22 Dec 2026):** the native flux now takes the stored `E` with dual energy, as the kernel. No kernel changed;
+production stays on the stored `E`. Checked by `pytests/port/test_native_pallas_dual_energy.py`. The sections below describe the state
+before the fix (line numbers of `82456d3b`); what was changed and what is left open is at the end.
 
 ## What and where
 In a cell with `e_E = E - KE < 1e-3 E` both backends take the pressure from `g`. The energy flux `(E + p) v` then uses
@@ -9,10 +11,10 @@ In a cell with `e_E = E - KE < 1e-3 E` both backends take the pressure from `g`.
 - **kernel**: the stored `E`: `_weno_pallas.py:674-677`; MHD `:2147`. The adjoint kernels run the same window functions.
 
 The cell fluxes differ by `(g - e_E) v` in the energy row; the projection on the eigenvectors carries it into the other rows.
-Everything else in the flux is equal: with the stored `E` in the native energy flux the two agree to 1e-15 ... 2e-12 (1D/2D/3D,
-positivity preservation (PP) on and off). The update of `g`, the switch, the final recovery and the time step are native code
+In hydrodynamics everything else in the flux is equal: with the stored `E` in the native energy flux the two agree to 1e-15 ... 2e-12
+(1D/2D/3D, positivity preservation (PP) on and off). The update of `g`, the switch, the final recovery and the time step are native code
 shared by both backends: they differ only through the state. The PP limiter differs only through its input flux. The
-adjoint kernel differs from the native gradient (5e-3 to 9e-3, review of PP1) even at `g = e_E`, since `dF/dE` differs.
+adjoint kernel differs from the native gradient even at `g = e_E`, since `dF/dE` differs.
 
 ## Size (float64, max over the cells / largest value)
 
@@ -35,10 +37,8 @@ in only one run. 100 steps of Mach-30..60 flow: density 1e-3 to 6e-2 (2D/3D), up
 4. Conservation does not decide: both fluxes are single-valued per interface. Periodic box, 1 and 100 steps: the flux update
    conserves E to 1e-16 in both. The drift comes from the reset `E := KE + g` of switched cells at the end of a step and has the same
    size in both (1e-5 to 4e-3 of E in 100 steps of an artificially cold box).
-5. Other codes. Cholla's HLLC takes the stored interface energy and the switched pressure, `f_E = (El + pl) vxl` (the kernel's form);
-   its reconstruction (`Write_Data`) however builds that `El` from the reconstructed pressure (the native form, unavoidable when
-   primitives are reconstructed), so Cholla supports either reading. Enzo (Bryan et al. 2014, 4.1.1): E for the hydrodynamics, `e` only for the pressure where
-   E - v^2/2 is unreliable. AthenaPK was not checked.
+5. Other codes do not decide: Cholla's HLLC takes the stored interface energy and the switched pressure (the kernel's form), but its
+   reconstruction builds that energy from the pressure (the native form); Enzo keeps E for the hydrodynamics. AthenaPK: not checked.
 
 ## Since when, whose code
 
@@ -67,14 +67,28 @@ the Pallas guide 4.6 comes from a script that is not in the repository. The PP1 
 - Energy: the reset adds ~1e-8 of E per step in both; single violent steps up to 3e-5 (D=64), 8e-3 (D=32).
 - Not tested: production resolution, a wind-driven phase with a strong outflow, MHD runs, compiled kernels on a GPU.
 
-## The change a fix needs
+## The fix
 
-- **Native (recommended)**: `_euler_flux(..., total_energy=None)`, given the stored `E` by `_weno_flux_x_native` when `g` is given; in
-  `_mhd_flux_x` `E = conserved_state[energy_index]` when `g` is given. 3 files, ~15 lines, no kernel regenerated, runs without dual
-  energy unchanged. Tried in a scratch copy: all 26 assertions of the new file hold, the xfails included. Pallas forward
-  runs do not call the changed code. Native runs and all gradients that use the native tangent change where the switch is active.
-- **Kernel**: `energy` -> `pressure / gm1 + 0.5 rho v2` in the two `flux_from_q`; changes every run with cooling, with worse positivity.
+`_euler_flux(..., total_energy=None)` gets the stored `E` from `_weno_flux_x_native` when `g` is given; `_mhd_flux_x` takes
+`conserved_state[energy_index]` when `g` is given (marked `# fork:`). Against `82456d3b`:
+- Without dual energy: jaxpr, lowered program and final state identical in 22 FD runs (hydro 1D-3D, isothermal, MHD, PP on/off, Riemann
+  flux, a gradient; native and Pallas). Also with dual energy on Pallas (hydro and MHD): the forward program is the same.
+- Native = kernel to 1e-10 in 1D/2D/3D and MHD without PP, and after one step. Gradients: native against the adjoint kernel to 4e-12 (before: 0.4 to
+  1.0 of the largest value).
+- Native runs with dual energy change at rounding level where the switch is inactive (`E` is no longer recomputed). The only goldens that
+  such runs meet are `shear_rule_main` / `shear_rule_upstream` (`e/E` >= 0.018, switch inactive): the smooth runs were bit-equal, now 4e-16 to
+  2.1e-15 (tolerance 1e-12); the strong ones keep their distance to main (7.1e-5, 4.7e-3). No golden changed. Golden
+  defaults, wind and cooling goldens have no dual energy or no flux; the chemistry golden with dual energy is the reaction update alone.
 
-## To decide (project lead)
-1. Fix the native side as above, and offer it upstream? Until then port and upstream share the mismatch.
-2. Confirm that production stays on the stored E, so that no published number changes.
+**Left open, on the Pallas side:** ideal MHD with PP and dual energy. The recombination behind the kernel (`_weno_pallas.py`, call of
+`mhd_physical_flux`) takes a cell flux with the pressure from `E`, not the switched one that the kernel's split fluxes have. Its
+docstring says so. Difference 4e-4 with an active switch; 3e-13 with the switched pressure put in. Strict xfail. This path is what
+MHD runs of `cgols.py` use, so changing it changes their numbers where the switch is active: a decision of its own.
+
+## For the upstream author
+
+In the FD solver with dual_energy the native WENO flux and the Pallas kernels differ in cells where the switch is active: _euler_flux
+and _mhd_flux_x rebuild E from the switched pressure for the energy flux, the kernels use the stored E. The stored E is consistent with
+the flux splitting and the eigenvectors, and it keeps the PP limiter effective; pallas_equivalence.py misses it because it passes
+g = e_E. We now pass the stored E to the native fluxes when g is given (3 files, runs without dual energy trace to the same program).
+A second one is open: with MHD + PP + dual energy the Pallas recombination calls mhd_physical_flux with the unswitched pressure.
