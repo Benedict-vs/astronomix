@@ -121,18 +121,19 @@ LIMITED_RUN_ROUNDING = 1e-10
 #: Off the CPU the fluxes without the flag are compared with the CPU golden to rounding (``_backend_rule.py``): the
 #: largest difference per direction and variable relative to its largest flux, and the largest fraction of values that
 #: differ by more than ``ROUNDING``. The largest difference is three times the response of the flux to one unit in the
-#: last place of the input (12 random perturbations on the CPU: 1.3e-5 and 1.9e-7; one H200 against the golden: 1.3e-12
-#: and 1.2e-7), the fraction about twice that of the values which respond by more (0.4 % and 7 %). What amplifies the
-#: rounding is the WENO reconstruction, not the limiter (the response is the same with theta = 1, and at most 1e-10
-#: with the first-order flux):
+#: last place of the input (12 random perturbations on the CPU: 1.3e-5 and 1.9e-7, on an H200 1.5e-5 and 3.0e-7; the
+#: H200 against the golden: 1.3e-12 and 1.2e-7), the fraction twice that of the values which one perturbation moves by
+#: more than ``ROUNDING`` (0.28 % and 5 %; the H200 differs in 0.08 % and 3.1 %). What amplifies the rounding is the
+#: WENO reconstruction, not the limiter (the response is the same with theta = 1, and at most 1e-10 with the first-
+#: order flux):
 #: * strong: next to the cloud two smoothness indicators of order 1e3 are equal and the third is zero, so the WENO-Z
 #:   weights read the rounding of ``tau = |IS_0 - IS_2|`` against ``epsilon`` = 1e-7 (2e-14 with constant weights);
 #: * adversarial: gas with a sound speed of 3e-4 next to gas at a velocity of 65. The left eigenvectors of the cold
 #:   interface scale with 1 / c^2 = 1e7, the characteristic differences reach 1e11 and cancel in the flux.
 #: The measurement: ``port/gpu_diag/measure_shear_rule.py``.
-FLUX_ROUNDING_OFF_CPU = {"smooth": (ROUNDING, 0.0), "strong": (4e-5, 0.01), "adversarial": (6e-7, 0.15)}
+FLUX_ROUNDING_OFF_CPU = {"smooth": (ROUNDING, 0.0), "strong": (4e-5, 0.006), "adversarial": (6e-7, 0.1)}
 
-#: The same for one step of the strong flow without the flag (response 4.2e-9).
+#: The same for one step of the strong flow without the flag (response 4.2e-9; an H200 against the golden: 7e-15).
 STRONG_STEP_ROUNDING_OFF_CPU = 1.3e-8
 
 _BOUNDARIES = {

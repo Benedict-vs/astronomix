@@ -31,6 +31,12 @@ docstring of ``_discarded_faces.py``.
 
     JAX_PLATFORMS=cpu python -m pytest -m "" pytests/port/test_vl2_ppm_reverse_mode.py
 
+On the CPU the programs are compiled at XLA's optimisation level 0 (``_FAST_COMPILE``), on a GPU with JAX's default
+options: at level 0 XLA (jax 0.10.1, H200) builds kernels for some of these derivatives, and for the same derivative
+of clean upstream, that stop with ``CUDA_ERROR_MISALIGNED_ADDRESS`` or ``CUDA_ERROR_ILLEGAL_ADDRESS`` and take the
+process's CUDA context with them; with the default options they run and agree with the CPU
+(``port/gpu_diag/xla_level0_fault.py``).
+
 The compilation of the derivatives of the 3D step takes up to a minute; those cases are marked slow (deselected by
 default) and a row of cells (1D) runs instead.
 """
@@ -112,6 +118,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import _ppm_cases as ppm_cases  # noqa: E402
+from _backend_rule import on_cpu  # noqa: E402
 from test_vl2_sharded_ghost_cells import _sharding, without_shardy  # noqa: E402, F401 (a fixture)
 
 pytestmark = pytest.mark.x64
@@ -141,7 +148,8 @@ ROUNDING = 1e-12
 #: PLM as well; the other states agree to 1e-15.
 DERIVATIVE_ROUNDING = 1e-10
 
-#: XLA:CPU spends minutes on the optimisation of these derivatives; the numerics differ at round-off only.
+#: XLA:CPU spends minutes on the optimisation of these derivatives; the numerics differ at round-off only. For the CPU
+#: only: on a GPU level 0 gives kernels that fault (see the module docstring).
 _FAST_COMPILE = {"xla_backend_optimization_level": 0, "xla_llvm_disable_expensive_passes": True}
 
 
@@ -219,8 +227,8 @@ def _strong_state(name, config, registered_variables):
 
 
 def _compiled(function, *arguments):
-    """``function`` compiled for the arguments without XLA's expensive optimisation."""
-    return jax.jit(function).lower(*arguments).compile(compiler_options=_FAST_COMPILE)
+    """``function`` compiled for the arguments, on the CPU without XLA's expensive optimisation."""
+    return jax.jit(function).lower(*arguments).compile(compiler_options=_FAST_COMPILE if on_cpu() else None)
 
 
 def _check_reverse_against_forward(problem, state_names, steps_before=STEPS_BEFORE, sharding=None):
