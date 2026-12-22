@@ -47,17 +47,23 @@ DEFAULT_STEPS = {32: 50, 64: 20, 128: 30, 256: 20}
 MODELS = os.environ.get("E1_MODELS", "A B C Clocal Ccool FV").split()
 #: the start state of each model at 6 Myr (the local-box kernel starts from model C's state)
 PREP_MODEL = {"A": "A", "B": "B", "C": "C", "Clocal": "C", "Ccool": "Ccool", "FV": "FV"}
-#: every named upstream change reverted in the port process: main's shear rule and limiter, the plain clock
-REVERTED = ["--shear-rule", "main-noshift", "--clock", "plain"]
-#: variant -> (arguments of both sides, arguments of the port side). FV has no PP-WENO: only the variants in
-#: FV_VARIANTS, and its pp1r is the plain clock alone.
+#: U4, our own change: main's FUV gas column (ghost cells included) in the port process. Acts in B and Ccool only.
+MAIN_COLUMN = ["--fuv-column", "main"]
+#: every named upstream change (U1-U3) reverted in the port process: main's shear rule and limiter, the plain clock
+UPSTREAM_REVERTED = ["--shear-rule", "main-noshift", "--clock", "plain"]
+#: every named change reverted (U1-U4)
+REVERTED = UPSTREAM_REVERTED + MAIN_COLUMN
+#: variant -> (arguments of both sides, arguments of the port side). Every variant that isolates an upstream change
+#: runs with main's FUV column. FV has no PP-WENO and no cooling here: only the variants in FV_VARIANTS, and its pp1r is
+#: the plain clock alone.
 VARIANTS = {
     "pp1": ([], []),  # the driver default
-    "pp0": (["--pp", "0"], []),
-    "pp0plain": (["--pp", "0"], ["--clock", "plain"]),
-    "pp1m": ([], ["--shear-rule", "main"]),  # main's shear rule, patched into the port process
-    "own": ([], ["--env", "CGOLS_PP_SHEAR=own"]),  # the same rule through the port's own switch
+    "pp0": (["--pp", "0"], MAIN_COLUMN),
+    "pp0plain": (["--pp", "0"], ["--clock", "plain"] + MAIN_COLUMN),
+    "pp1m": ([], ["--shear-rule", "main"] + MAIN_COLUMN),  # main's shear rule, patched into the port process
+    "own": ([], ["--env", "CGOLS_PP_SHEAR=own"] + MAIN_COLUMN),  # the same rule through the port's own switch
     "pp1r": ([], REVERTED),
+    "u4": ([], UPSTREAM_REVERTED),  # U1-U3 reverted, the FUV column as the port has it: the size of U4 alone
     "nolimit": ([], REVERTED + ["--env", "CGOLS_WIND_DT_LIMIT=0"]),  # negative control: must be detected
     "main-main": ([], []),
     "port-port": ([], []),
@@ -180,7 +186,8 @@ def _pair_jobs(folder, name, base_name, variant, model, common):
     """The runs of one pair and its links: ``(jobs, links)``. Main runs in the pair ``base_name`` once."""
     both, port = VARIANTS[variant]
     if model == "FV":
-        port = [a for i, a in enumerate(port) if "--shear-rule" not in (a, port[i - 1] if i else "")]
+        port = [a for i, a in enumerate(port)
+                if not {"--shear-rule", "--fuv-column"} & {a, port[i - 1] if i else ""}]
 
     def arguments(side, extra):
         return ["--side", side, "--model", model, *common, *both, *extra, "--tag", f"_porte1_{side}"]
@@ -288,7 +295,7 @@ def loop(pattern):
                 for item in LOOP_ENV + (SHARD_ENV if devices == 4 else []):
                     arguments += ["--env", item]
                 if side == "port" and model != "FV":
-                    arguments += ["--shear-rule", "main-noshift"]
+                    arguments += ["--shear-rule", "main-noshift", *MAIN_COLUMN]
                 jobs[os.path.join(ROOT, "loop", name, side)] = arguments
     _run_all(jobs)
     for base in dict.fromkeys(os.path.dirname(out) for out in jobs):

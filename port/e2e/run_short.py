@@ -469,6 +469,12 @@ def _child(meta):
                 if hasattr(module, name):
                     setattr(module, name, namespace[name])
         print("[e1] PP limiter -> inflow state without the neighbour shift (our main's)", flush=True)
+    if meta.get("fuv_column") == "main":
+        # U4, ours: the FUV gas columns of the port count the cells of the box only, main's the ghost cells too.
+        from revert_fuv_column import revert_fuv_column
+
+        revert_fuv_column()
+        print("[e1] FUV gas column -> our main's (ghost cells included)", flush=True)
     if meta["mode"] != "prep":
         for name in ("_cfl_time_step", "_source_term_aware_time_step", "_cfl_time_step_fd", "_cfl_time_step_fd_hydro"):
             setattr(ti, name, reporting(getattr(ti, name), "cfl"))
@@ -512,6 +518,9 @@ def main():
     parser.add_argument("--shear-rule", choices=("library", "main", "main-noshift"), default="library",
                         help="main: patch the PP-WENO mass_free_modes of the library to our main's rule (port); "
                              "main-noshift: also the limiter's inflow state of our main (no neighbour shift)")
+    parser.add_argument("--fuv-column", choices=("library", "main"), default="library",
+                        help="main: the FUV gas columns count the ghost cells, as on our main (port; "
+                             "revert_fuv_column.py)")
     parser.add_argument("--clock", choices=("library", "plain"), default="library",
                         help="plain: the harness's own loop with the plain clock t + dt (bisection)")
     parser.add_argument("--dt", type=float, help="fixed mode: the step, code units")
