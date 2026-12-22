@@ -22,7 +22,7 @@ import jax.numpy as jnp
 from jax.sharding import PartitionSpec
 
 # astronomix constants
-from astronomix.option_classes.simulation_config import STATE_TYPE
+from astronomix.option_classes.simulation_config import GHOST_CELLS, STATE_TYPE
 
 # astronomix containers
 from astronomix.data_classes.simulation_helper_data import HelperData
@@ -85,7 +85,8 @@ def react_chemistry(
     # The radiation field of every cell (``radiation_field_per_cell``): the FUV field J / J_0 of the sources at the
     # middle of the step, from the gas as it is now. It is the function that scales the photoelectric heating of a
     # cooling curve, evaluated here on the whole grid (its dust columns run along z and its geometry needs the cell
-    # centres), and handed to the reaction as one number per cell.
+    # centres), and handed to the reaction as one number per cell. The columns hold the cells of the box only, so the
+    # field does not depend on the number of ghost layers (the fork's main summed the ghost cells too).
     radiation = None
     if config.chemistry_config.radiation_field_per_cell:
         if primitive_state.ndim != 4 or helper_data.cell_centers_x.shape[0] != primitive_state.shape[1]:
@@ -101,6 +102,7 @@ def react_chemistry(
             config.chemistry_config.radiation_disk_source,
             helper_data,
             current_time - 0.5 * dt,
+            num_ghost_cells=config.num_ghost_cells if config.boundary_handling == GHOST_CELLS else 0,
         )
 
     def _reported(result):

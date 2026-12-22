@@ -154,7 +154,8 @@ upstream's code, and the four golden default runs are bit-identical to upstream 
   advected by the same SSPRK3 sub-step without a boundary fill inside: 9 layers, 12 in 3D, where main has 4. With 4
   the last right-hand sides read the opposite edge of the padded array. On ghost cells the port therefore differs from
   main in the species next to the boundaries (2.5e-6 of the abundances per unit mass after three steps with inflow);
-  with 4 layers forced it is main bit for bit.
+  with 4 layers forced it is main bit for bit. For the same reason the dust columns of the radiation field per cell
+  hold the cells of the box only (main summed the ghost cells too).
 - FV: not our job (Benedict 12-13). `chemistry` with `FINITE_VOLUME` raises in `finalize_config`. Whether and how
   chemistry is attached to upstream's new FV schemes is decided after Lorenzo answers (possible route M3b: the same
   species block and transport in `_finite_volume/_evolve_state.py`). The species reconstruction inside the old FV

@@ -11,6 +11,8 @@ port before this fix) kept four, and the last right-hand sides read the opposite
   the chemistry on: four more layers give the same result with inflow through an open boundary, with outflow, and
   for a rough state between walls; the old four layers do not.
 * ``test_sharded_with_ghost_cells``: the inflow run on four devices equals the one on one device.
+* ``test_radiation_columns_hold_the_box_only``: the dust columns of the radiation field per cell do not count the
+  ghost cells, so the field does not depend on the number of layers either (main summed them too).
 * ``test_four_layers_equal_main``, ``test_more_layers_against_main`` (golden d of ``make_golden_chemistry.py``): with
   the fork's four layers forced the port ends in main's state bit for bit, so the layers are the only difference; with
   the layers the port sets, the gas is still main's bit for bit and the species differ by at most the bound given.
@@ -43,6 +45,9 @@ from astronomix import (
     get_registered_variables,
     time_integration,
 )
+from astronomix._modules._cooling.cooling_options import FUV_ATTENUATION_LINE_OF_SIGHT, FUV_ATTENUATION_SLAB
+from astronomix._modules._per_step_updates import per_step_updates
+from astronomix.data_classes.simulation_helper_data import HelperData, _helper_data_requirements, get_helper_data
 from astronomix.option_classes.simulation_config import (
     OPEN_BOUNDARY,
     REFLECTIVE_BOUNDARY,
@@ -61,8 +66,10 @@ import _chemistry_cases as cases  # noqa: E402
 from test_chemistry_port import (  # noqa: E402
     GOLDEN,
     _assert_equal_to_rounding,
+    _cgols_like_fuv_sources,
     _four_device_sharding,
     _needs,
+    time_integration_module,
 )
 
 pytestmark = pytest.mark.x64
@@ -197,6 +204,51 @@ def test_sharded_with_ghost_cells():
     four = time_integration(jax.device_put(state, sharding), config, params, registered_variables, sharding=sharding)
     assert four.sharding.is_equivalent_to(sharding, 4)
     np.testing.assert_allclose(np.asarray(four), _boundary_run("inflow"), rtol=0.0, atol=ROUNDING)
+
+
+@pytest.mark.parametrize("attenuation", [FUV_ATTENUATION_LINE_OF_SIGHT, FUV_ATTENUATION_SLAB], ids=["los", "slab"])
+def test_radiation_columns_hold_the_box_only(monkeypatch, attenuation):
+    """The radiation field the reaction is given (point source, attenuated, plus the field of the disk from the gas
+    columns along z) is that of the box, whatever the number of ghost layers: in every cell of the box it equals
+    ``fuv_radiation_field`` of the state without ghost cells."""
+    from astronomix._modules._chemistry import _reaction_step
+    from astronomix._modules._cooling._cooling import fuv_radiation_field
+
+    fields = []
+
+    def record_the_field(state, registered_variables, chemistry_config, params, time_step, accumulated, radiation):
+        fields.append(np.asarray(radiation))
+        return state
+
+    monkeypatch.setattr(_reaction_step, "update_chemistry", record_the_field)
+    state, config, params, registered_variables = cases.boundary_problem("inflow")
+    sources = _cgols_like_fuv_sources()._replace(dust_opacity=1.0, disk_sfr_coefficient=1.0)
+    config = config._replace(
+        chemistry_config=config.chemistry_config._replace(
+            chemistry_step_target=0.0, radiation_field_per_cell=True, radiation_attenuation=attenuation,
+            radiation_disk_source=True,
+        )  # fmt: skip
+    )
+    params = params._replace(chemistry_params=params.chemistry_params._replace(fuv_source_params=sources))
+    config = finalize_config(config, state.shape)
+    dt, time = jnp.asarray(0.002), jnp.asarray(0.01)
+    for layers in (config.num_ghost_cells, 16):
+        padded_config = config._replace(num_ghost_cells=layers)
+        helper_data = get_helper_data(
+            padded_config, None, padded=True, requirements=_helper_data_requirements(padded_config)
+        )
+        padded = time_integration_module._prepare_padded_state(state, padded_config, params, registered_variables)
+        per_step_updates(padded, dt, padded_config, params, helper_data, registered_variables, time)
+        box = (slice(layers, -layers),) * 3
+        fields[-1] = fields[-1][box]
+    centres = jnp.asarray((np.arange(cases.BOUNDARY_CELLS) + 0.5) / cases.BOUNDARY_CELLS)
+    of_the_box = np.asarray(fuv_radiation_field(
+        state[registered_variables.density_index], state[registered_variables.pressure_index], sources, attenuation,
+        True, HelperData(cell_centers_x=centres, cell_centers_y=centres, cell_centers_z=centres), time - 0.5 * dt,
+    ))  # fmt: skip
+    assert len(fields) == 2
+    for field in fields:
+        np.testing.assert_allclose(field, of_the_box, rtol=1e-13)
 
 
 # -------------------------------------------------------------

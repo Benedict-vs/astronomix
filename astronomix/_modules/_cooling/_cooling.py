@@ -1142,10 +1142,19 @@ def fuv_line_of_sight_factor(
     return jnp.exp(-tau)
 
 
+def _gas_column(density: FIELD_TYPE, column_spacing: float, num_ghost_cells: int = 0) -> FIELD_TYPE:
+    """The gas column of every (x, y) column along the last axis (kept with length 1), without its
+    ``num_ghost_cells`` ghost cells at either end."""
+    if num_ghost_cells > 0:
+        density = density[..., num_ghost_cells:-num_ghost_cells]
+    return jnp.sum(density, axis=-1, keepdims=True) * column_spacing
+
+
 def fuv_disk_field(
     density: FIELD_TYPE,
     fuv_source_params: FUVSourceParams,
     column_spacing: float,
+    num_ghost_cells: int = 0,
 ) -> FIELD_TYPE:
     """J / J_0 of the disk's own star formation, attenuated as a slab.
 
@@ -1154,10 +1163,11 @@ def fuv_disk_field(
     tau = kappa Sigma (Ostriker, McKee & Leroy 2010: sources spread through the
     slab, the geometry that formula is for). Constant along the column; above
     the disk this is only a rough value, but there the gas is ionised and the
-    photoelectric heating is off.
+    photoelectric heating is off. The ``num_ghost_cells`` cells at either end
+    of a column are not part of it.
     """
     p = fuv_source_params
-    column = jnp.sum(density, axis=-1, keepdims=True) * column_spacing
+    column = _gas_column(density, column_spacing, num_ghost_cells)
     field = (
         p.disk_sfr_coefficient
         * jnp.maximum(column, 0.0) ** p.disk_sfr_index
@@ -1172,6 +1182,7 @@ def fuv_attenuation_factor(
     fuv_source_params: FUVSourceParams,
     attenuation: int,
     column_spacing: float,
+    num_ghost_cells: int = 0,
 ) -> FIELD_TYPE:
     r"""Dust attenuation factor of the point-source FUV field, in [0, 1].
 
@@ -1192,13 +1203,15 @@ def fuv_attenuation_factor(
         fuv_source_params: Carries kappa, the sound-speed cap and G.
         attenuation: The ``CoolingConfig.fuv_attenuation`` mode (static).
         column_spacing: The cell size along the column axis (slab only).
+        num_ghost_cells: The ghost cells at either end of a column, which are
+            not part of it (static; slab only).
 
     Returns:
         The factor at every cell, shape of ``density``.
     """
     kappa = fuv_source_params.dust_opacity
     if attenuation == FUV_ATTENUATION_SLAB:
-        column = jnp.sum(density, axis=-1, keepdims=True) * column_spacing
+        column = _gas_column(density, column_spacing, num_ghost_cells)
         return jnp.broadcast_to(_slab_factor(kappa * column), density.shape)
     if attenuation == FUV_ATTENUATION_LOCAL_JEANS:
         sound_speed2 = jnp.minimum(
@@ -1220,6 +1233,7 @@ def fuv_radiation_field(
     disk_source: bool,
     helper_data,
     time: float,
+    num_ghost_cells: int = 0,
 ) -> FIELD_TYPE:
     r"""The FUV radiation field J / J_0 at every cell of a 3D grid.
 
@@ -1247,6 +1261,9 @@ def fuv_radiation_field(
         disk_source: Add the field of the disk's own star formation (static).
         helper_data: The helper data (``cell_centers_x/y/z`` of the grid).
         time: The time at which the luminosity of the sources is evaluated.
+        num_ghost_cells: The ghost cells per side of a padded grid (static):
+            the gas columns of the slab factor and of the disk's field then
+            hold the cells of the box only. 0 (default): the whole last axis.
 
     Returns:
         J / J_0 at every cell, shape of ``density``.
@@ -1279,12 +1296,13 @@ def fuv_radiation_field(
             fuv_params,
             attenuation,
             column_spacing,
+            num_ghost_cells,
         )
     if attenuation != FUV_ATTENUATION_NONE:
         # Attenuate the sources, not the metagalactic background.
         field = (field - fuv_params.background) * attenuation_factor + fuv_params.background
     if disk_source:
-        field = field + fuv_disk_field(density, fuv_params, column_spacing)
+        field = field + fuv_disk_field(density, fuv_params, column_spacing, num_ghost_cells)
     return field
 
 
