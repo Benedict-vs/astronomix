@@ -466,7 +466,8 @@ def test_clock_to_disk_segments(tmp_path, monkeypatch):
     """TO_DISK in two segments: every segment end is a reaction time (the clock is flushed and not saved), so the run
     equals two integration calls over the two halves, and a restart from the middle checkpoint ends in the state of
     the uninterrupted run."""
-    _needs("diffrax", "orbax.checkpoint")
+    pytest.importorskip("orbax.checkpoint")
+    _needs("diffrax")
     from astronomix.setup_helpers import restart_from_latest_checkpoint
 
     t_end = cases.CLOCK_END_TIME
@@ -734,7 +735,8 @@ def test_sharded_options_equal_one_device(scratch, option, kernel):
 def test_sharded_to_disk_equals_one_device(scratch, tmp_path):
     """A TO_DISK run in two segments with radiation per cell and sub-cycling on four devices equals the one on one
     device: the clock is flushed at every segment end, and the state keeps its sharding."""
-    _needs("diffrax", "gradsolve", "warp", "orbax.checkpoint")
+    pytest.importorskip("orbax.checkpoint")
+    _needs("diffrax", "gradsolve", "warp")
     state, config, params, registered_variables, species = _multidevice_problem(
         scratch, True, 0, 0.012, radiation=True, step_target=0.004
     )
