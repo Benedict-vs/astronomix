@@ -445,9 +445,9 @@ chem_check() {
 if wants_chem chem && chem_run chem CGOLS_RUN_TAG=_portchem CGOLS_CHECKPOINT_KEEP=0; then
     chem_check chem _portchem "$FRAMES" --checkpoints "$ALL_STEPS"
 fi
-# Bit for bit with the defaults. In float64 a later segment end of a restarted leg can fall one unit in the last place
-# off the uninterrupted run's (the frame grid is rebuilt from the restart time, as on main), so another END or NSNAP
-# can fail here at rounding level; CGOLS_RESTART_STEP = NSNAP - 1 (one segment) is exact by construction.
+# Bit for bit, for any END and NSNAP: cgols.py hands the uninterrupted run's segment ends to the restart. With the
+# defaults that does not matter; END=0.09 NSNAP=5 is a case where the end of segment 3 recomputed from the restart time
+# is one float64 unit off (passes on the CPU).
 if wants_chem chem_restart && chem_run chem_restart CGOLS_RUN_TAG=_portchem_r \
         CGOLS_RESTART_FROM="$OUT/chem/data/cgols_checkpoints_portchem" CGOLS_RESTART_STEP=2; then
     chem_check chem_restart _portchem_r $((NSNAP - 2))

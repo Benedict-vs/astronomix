@@ -1425,7 +1425,8 @@ FIG_RUN_DIR = RUN_TAG.lstrip("_") or "untagged"
 # specific step (default: newest). params.t_start continues from the stored
 # time; the wind schedule uses absolute time, so nothing else shifts. Resuming
 # into the same tag continues the checkpoint numbering; a resumed run is
-# bit-identical to one left uninterrupted.
+# bit-identical to one left uninterrupted with the same CGOLS_END_FRACTION and
+# CGOLS_NUM_SNAPSHOTS (see _resume_on_frame_grid).
 CHECKPOINT_EVERY = int(os.environ.get("CGOLS_CHECKPOINT_EVERY", "3"))
 CHECKPOINT_KEEP = int(os.environ.get("CGOLS_CHECKPOINT_KEEP", "1"))
 # Permanent full-state archive on top of the rolling window: checkpoint step k
@@ -2972,6 +2973,78 @@ def _segment_grid_time(params, k, n, sharding):
         t_start = jnp.asarray(t_start)
     t0, t1 = float(t_start), float(t_end)
     return t0 + (t1 - t0) * k / n
+
+
+def _resume_on_frame_grid(config, params, sharding, dtype):
+    """``config`` and ``params`` of a restart that continues the run's frame grid.
+
+    ``params.t_start`` is the checkpoint's time, ``dtype`` the precision of the
+    state. Exits if the run is already complete.
+
+    What holds: a restart reproduces, bit for bit, the uninterrupted run with
+    the SAME end time and number of frames (CGOLS_END_FRACTION,
+    CGOLS_NUM_SNAPSHOTS). A run extended to a later end (e.g. 40 Myr / 32 frames
+    continued to 75 Myr / 60 frames, run_horeka_ccool1024.sh) is a grid of its
+    own: its first legs ended their segments on the shorter run's grid, where
+    some ends differ from the longer run's by rounding, so it is not
+    bit-identical to a straight run to the later end. That is not reported
+    here: a checkpoint holds its time and step, not the end time and number of
+    frames of its run.
+    """
+    _t0 = float(params.t_start)
+    _t0_myr = (_t0 * code_units.code_time).to(u.Myr).value
+    # The TO_DISK driver splits [t_start, t_end] into num_snapshots
+    # segments. Hand it only the frames still due on the run's grid of
+    # NUM_SNAPSHOTS over [0, t_end] (checkpoints sit on that grid), so
+    # every leg keeps the same cadence instead of re-spreading 60
+    # frames over the remaining window.
+    _t_end = float(params.t_end)
+    # A leg chained after the one that finished the run has nothing to
+    # do; without this it would integrate a zero-length segment and
+    # write a duplicate final checkpoint and frame. Every rank sees the
+    # same restored time, so they all leave here together.
+    if _t0 >= _t_end * (1.0 - 1e-6):
+        rprint(f"Run already complete (t = {_t0_myr:.2f} Myr = t_end); nothing to do.")
+        raise SystemExit(0)
+    _remaining = max(1, round(NUM_SNAPSHOTS * (_t_end - _t0) / _t_end))
+    config = config._replace(num_snapshots=_remaining)
+    rprint(f"  {_remaining} of {NUM_SNAPSHOTS} frames left on the run's grid")
+    # Start the clock on the run's frame grid, at exactly the time the
+    # uninterrupted run starts this segment (_segment_grid_time), not at
+    # the checkpoint's time: the library's compensated float32 clock can
+    # end a segment one unit in the last place above the grid time (it
+    # then takes one extra tiny step, and that frame's time_myr is one
+    # unit above the grid, e.g. 4.5000005 Myr: analysis that matches
+    # frame times exactly must allow for it). Without this a restart
+    # from such a checkpoint is not bit-identical to the uninterrupted run.
+    _t_grid = _segment_grid_time(params, NUM_SNAPSHOTS - _remaining, NUM_SNAPSHOTS, sharding)
+    if abs(_t0 - _t_grid) <= 1e-6 * _t_end:
+        if np.asarray(_t0, dtype) != np.asarray(_t_grid, dtype):
+            rprint(
+                f"  checkpoint time {_t0!r} is off the frame grid by rounding; "
+                f"restarting at the grid time {_t_grid!r}, as the uninterrupted run"
+            )
+        params = params._replace(t_start=_t_grid)
+        if config.snapshot_storage_mode == TO_DISK:
+            # The ends of the remaining segments too: the library would
+            # recompute them from t_start (rounded to float32 on a device
+            # mesh) and miss those of the uninterrupted run by rounding.
+            _segment_ends = [
+                _segment_grid_time(params, k, NUM_SNAPSHOTS, sharding)
+                for k in range(NUM_SNAPSHOTS - _remaining + 1, NUM_SNAPSHOTS + 1)
+            ]
+            params = params._replace(snapshot_timepoints=np.array(_segment_ends))
+            config = config._replace(use_specific_snapshot_timepoints=True)
+    else:
+        rprint(
+            f"WARNING: the checkpoint time {_t0!r} is not on the frame grid of this run "
+            f"({NUM_SNAPSHOTS} frames over [0, {_t_end!r}]; nearest frame time {_t_grid!r}). "
+            "Resuming at the checkpoint's own time; the remaining frames are spread over "
+            "[t, t_end] and do not land on the run's grid (was CGOLS_NUM_SNAPSHOTS or "
+            "CGOLS_END_FRACTION changed?).",
+            flush=True,
+        )
+    return config, params
 
 
 def _checkpoint_tree_keys(step_dir):
@@ -4890,58 +4963,7 @@ if __name__ == "__main__":
             _t0 = float(params.t_start)
             _t0_myr = (_t0 * code_units.code_time).to(u.Myr).value
             rprint(f"Restarting from {_ckpt_dir} at t = {_t0:.6f} code ({_t0_myr:.2f} Myr)")
-            # The TO_DISK driver splits [t_start, t_end] into num_snapshots
-            # segments. Hand it only the frames still due on the run's grid of
-            # NUM_SNAPSHOTS over [0, t_end] (checkpoints sit on that grid), so
-            # every leg keeps the same cadence instead of re-spreading 60
-            # frames over the remaining window.
-            _t_end = float(params.t_end)
-            # A leg chained after the one that finished the run has nothing to
-            # do; without this it would integrate a zero-length segment and
-            # write a duplicate final checkpoint and frame. Every rank sees the
-            # same restored time, so they all leave here together.
-            if _t0 >= _t_end * (1.0 - 1e-6):
-                rprint(f"Run already complete (t = {_t0_myr:.2f} Myr = t_end); nothing to do.")
-                raise SystemExit(0)
-            _remaining = max(1, round(NUM_SNAPSHOTS * (_t_end - _t0) / _t_end))
-            config = config._replace(num_snapshots=_remaining)
-            rprint(f"  {_remaining} of {NUM_SNAPSHOTS} frames left on the run's grid")
-            # Start the clock on the run's frame grid, at exactly the time the
-            # uninterrupted run starts this segment (_segment_grid_time), not at
-            # the checkpoint's time: the library's compensated float32 clock can
-            # end a segment one unit in the last place above the grid time (it
-            # then takes one extra tiny step, and that frame's time_myr is one
-            # unit above the grid, e.g. 4.5000005 Myr: analysis that matches
-            # frame times exactly must allow for it). Without this a restart
-            # from such a checkpoint is not bit-identical to the uninterrupted run.
-            _t_grid = _segment_grid_time(params, NUM_SNAPSHOTS - _remaining, NUM_SNAPSHOTS, sharding)
-            if abs(_t0 - _t_grid) <= 1e-6 * _t_end:
-                _dtype = initial_state.dtype
-                if np.asarray(_t0, _dtype) != np.asarray(_t_grid, _dtype):
-                    rprint(
-                        f"  checkpoint time {_t0!r} is off the frame grid by rounding; "
-                        f"restarting at the grid time {_t_grid!r}, as the uninterrupted run"
-                    )
-                params = params._replace(t_start=_t_grid)
-                if config.snapshot_storage_mode == TO_DISK:
-                    # The ends of the remaining segments too: the library would
-                    # recompute them from t_start (rounded to float32 on a device
-                    # mesh) and miss those of the uninterrupted run by rounding.
-                    _segment_ends = [
-                        _segment_grid_time(params, k, NUM_SNAPSHOTS, sharding)
-                        for k in range(NUM_SNAPSHOTS - _remaining + 1, NUM_SNAPSHOTS + 1)
-                    ]
-                    params = params._replace(snapshot_timepoints=np.array(_segment_ends))
-                    config = config._replace(use_specific_snapshot_timepoints=True)
-            else:
-                rprint(
-                    f"WARNING: the checkpoint time {_t0!r} is not on the frame grid of this run "
-                    f"({NUM_SNAPSHOTS} frames over [0, {_t_end!r}]; nearest frame time {_t_grid!r}). "
-                    "Resuming at the checkpoint's own time; the remaining frames are spread over "
-                    "[t, t_end] and do not land on the run's grid (was CGOLS_NUM_SNAPSHOTS or "
-                    "CGOLS_END_FRACTION changed?).",
-                    flush=True,
-                )
+            config, params = _resume_on_frame_grid(config, params, sharding, initial_state.dtype)
 
         if IC_SEED and not RESTART_FROM:
             # Draw the noise inside a jit that writes straight into the state's

@@ -127,9 +127,12 @@ upstream's code, and the four golden default runs are bit-identical to upstream 
   (jitted frame function, `effects_barrier`), carry rebound after `device_put`, `gc.collect()` after each save.
   Upstream's own since `69038f62` (merged in task UP1); the port keeps only F7 per segment and the multi-axis roll
   context around the segment and the frame.
-  Added by task F5: with `use_specific_snapshot_timepoints` the segments end at `params.snapshot_timepoints` (upstream
-  does not read the points in TO_DISK mode). `cgols.py` hands the uninterrupted run's segment ends to a restart: recomputed
-  from `t_start` they are off by rounding in some segments, and the restart is then not bit-identical.
+  Added by task F5: with `use_specific_snapshot_timepoints` the segments end at `params.snapshot_timepoints`. Upstream
+  does not read the points in TO_DISK mode, and the flag also switches off the exact end of a segment, so that segments
+  overshoot and checkpoints sit at wrong times; such a configuration now uses the points, or stops with an error unless
+  there are `num_snapshots` of them, increasing strictly from `t_start` to `t_end`. `cgols.py` hands the uninterrupted
+  run's segment ends to a restart: recomputed from `t_start` they are off by rounding in some segments, and the restart
+  is then not bit-identical. An extended run (another `t_end` or number of snapshots) is a grid of its own.
 - F20 is not needed if `import astronomix` works without Orbax (upstream guards the import in `_orbax_storage.py`);
   the C4a task checks this.
 - Checkpoint tree and `LoopState` = upstream's (`driving_state`). `chemistry_clock` is added to `LoopState` only

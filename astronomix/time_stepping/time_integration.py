@@ -1436,6 +1436,15 @@ def _time_integration_to_disk(
         times = [t0] + [float(time) for time in np.asarray(params.snapshot_timepoints)]
         if len(times) != n + 1:
             raise ValueError(f"TO_DISK: {len(times) - 1} snapshot_timepoints for num_snapshots = {n} segments.")
+        # Compared in the precision of the clock (JAX's default float; on a mesh t_start and t_end are rounded to it
+        # already). The grid above gives t_end itself only to rounding, (t1 - t0) * n / n, so the last point may too.
+        clock_times = np.asarray(times, dtype=jnp.result_type(float))
+        end_tolerance = 4 * np.finfo(clock_times.dtype).eps * max(abs(t0), abs(t1))
+        if not (np.all(np.diff(clock_times) > 0) and abs(times[-1] - t1) <= end_tolerance):
+            raise ValueError(
+                f"TO_DISK: the snapshot_timepoints must increase strictly from t_start = {t0!r} (exclusive) and end at "
+                f"t_end = {t1!r}, in {clock_times.dtype} precision; got {times[1:]}."
+            )
         # The segments do not read the points: take them out, so that the segment program is the one of a run without.
         params = params._replace(snapshot_timepoints=SimulationParams().snapshot_timepoints)
         params = _place_params_on_mesh(params, sharding, config)
