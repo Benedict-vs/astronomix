@@ -764,11 +764,12 @@ def test_sharded_to_disk_equals_one_device(scratch, tmp_path):
 def test_element_totals_with_the_wind(scratch):
     """A short run with the CGOLS wind (its gas has the composition of the box, ``SOURCE_COMPOSITION_FIXED``), open
     boundaries and the reacting KROME network: the atoms of every element per unit mass stay those of the gas in
-    every cell, the gas stays neutral, and the atoms in the box are the gas mass times that composition."""
-    _needs("diffrax")
+    every cell, the gas stays neutral, and the atoms in the box are the gas mass times that composition. (With the
+    per-cell kernel: the ghost cells make 32^3 cells of the 8^3 box.)"""
+    _needs("diffrax", "gradsolve", "warp")
     from astronomix._modules._cgols_wind.cgols_wind_options import CGOLSWindConfig, CGOLSWindParams
 
-    state, config, params, registered_variables, species = _multidevice_problem(scratch, False, 0, 0.006)
+    state, config, params, registered_variables, species = _multidevice_problem(scratch, True, 0, 0.006)
     start = registered_variables.chemistry_species_index
     composition = np.asarray(state)[start:, 0, 0, 0] / float(np.asarray(state)[registered_variables.density_index, 0, 0, 0])
     edge = BoundarySettings1D(OPEN_BOUNDARY, OPEN_BOUNDARY)
