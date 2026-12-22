@@ -506,6 +506,16 @@ def test_finalize_sets_three_ghost_cells(boundary):
     assert _finalized(_PPM_SOLVER, _BOUNDARIES[boundary], num_ghost_cells=2).num_ghost_cells == 3
 
 
+def test_finalize_names_the_reconstruction_truthfully(capsys):
+    """With the default limiter ``finalize_config`` announces the van Leer PLM limiter for PLM, and nothing for PPM,
+    which reads no limiter (as the fork, where PPM was a limiter value)."""
+    for reconstruction, announced in ((PIECEWISE_LINEAR, True), (PIECEWISE_PARABOLIC, False)):
+        default_limiter = FVSolverConfig(time_integrator=VL2, riemann_solver=HLLC, reconstruction=reconstruction)
+        config = _finalized(default_limiter)
+        assert config.solver_config.limiter == VAN_LEER
+        assert ("VAN_LEER (AthenaPK PLM) limiter" in capsys.readouterr().out) == announced
+
+
 def test_finalize_periodic_box_rolls():
     """A periodic box runs on the periodic-roll layout without ghost cells, as with PLM."""
     config = _finalized(_PPM_SOLVER, _PERIODIC)

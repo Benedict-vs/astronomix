@@ -1790,7 +1790,8 @@ def finalize_config(config: SimulationConfig, state_shape) -> SimulationConfig:
         # slope, or donor cell with ``reconstruction=DONOR_CELL``. The stage
         # reads ``limiter``, so VAN_LEER is set here.
         if config.solver_config.limiter != VAN_LEER and not donor_cell:
-            print("Setting the VAN_LEER (AthenaPK PLM) limiter for the VL2 scheme.")
+            if config.solver_config.reconstruction != PIECEWISE_PARABOLIC:  # fork: F12, PPM does not read it
+                print("Setting the VAN_LEER (AthenaPK PLM) limiter for the VL2 scheme.")
             config = config._replace(
                 solver_config=config.solver_config._replace(limiter=VAN_LEER)
             )
