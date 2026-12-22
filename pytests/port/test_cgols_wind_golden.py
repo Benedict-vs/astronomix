@@ -23,17 +23,15 @@ the same arrays. Here the port evaluates the same inputs through the same functi
 Precision of the comparisons. The golden file was written on the CPU of the development machine.
 
 * Sources, hook, limit, mesh (float32): bit for bit when JAX's platform is the CPU (the port runs the fork's module
-  unchanged, and the hook adds the source to zeros). On other hardware XLA rounds differently (on an H200 whole runs
-  differed from the CPU by up to 2e-12 of the largest value, ``test_golden_defaults.py``), so there each variable
+  unchanged, and the hook adds the source to zeros). On other hardware XLA rounds differently, so there each variable
   may differ by ``_SOURCE_ULPS`` float32 ulp of its largest magnitude: the source is a few elementwise operations on
   one reduction (the volume of a sphere). The momentum source ``m (sqrt(1 + drho / rho) - 1)`` cancels, so it also
   gets ``_MOMENTUM_ULPS`` ulp of the momentum of the cell, which it is added to.
 * Cluster tables: exact everywhere (host NumPy; the device only stores the float32 values).
 * Full steps (float64): to 1e-12 of each variable's largest magnitude on the CPU, not bit for bit: XLA:CPU splits
   its reductions over the threads it has, and with 8 instead of 32 cores the same runs differed by up to 4e-16 of
-  each variable's largest magnitude (1.3e-13 relative in a cell). Elsewhere to 1e-9 of each variable's largest magnitude (``test_golden_defaults.py``
-  allows 1e-10 of the largest value for whole runs; adaptive steps with an injection amplify more). The stage-wiring
-  errors these runs pin change the states by 4e-3 to 6e-1.
+  each variable's largest magnitude (1.3e-13 relative in a cell). Elsewhere to 2e-14
+  (``_STEP_TOLERANCE_OTHER``; one H200 differs by up to 4.8e-15). The stage-wiring errors these runs pin change the states by 4e-3 to 6e-1.
 
     JAX_PLATFORMS=cpu python -m pytest pytests/port/test_cgols_wind_golden.py
 """
@@ -70,23 +68,28 @@ import make_golden_cgols_wind as evaluation  # noqa: E402
 
 GOLDEN_PATH = os.path.join(_HERE, "golden", "cgols_wind.npz")
 
-#: PROVISIONAL (gpu.json pending). Off the CPU: float32 ulps of each variable's largest magnitude that a source, the
-#: hook or the limit may differ by, and ulps of the cell's own momentum that a momentum source may differ by.
-_SOURCE_ULPS = 8
-_MOMENTUM_ULPS = 2
+#: Off the CPU, in float32 eps, each about twice what one H200 gave on 2026-12-22 (``port/gpu_diag``): the largest
+#: source of the variable (density 7.0, energy 6.2, comoving momenta 5.1; the cells at the edge of a sphere, whose
+#: weight is a small difference of coordinates), the momentum of the cell itself for a momentum source (2.1, in one
+#: cell of the disk where the source is 0.19 of the momentum; 1.1 elsewhere) and the time-step limit (2).
+_SOURCE_ULPS = 16
+_MOMENTUM_ULPS = 4
+_LIMIT_ULPS = 4
 
 #: Full steps (float64), the tolerance relative to each variable's largest magnitude: on the CPU (thread-count
-#: rounding of the reductions) and elsewhere.
+#: rounding of the reductions) and elsewhere (4.8e-15 on one H200, 2026-12-22).
 _STEP_TOLERANCE_CPU = 1e-12
-_STEP_TOLERANCE_OTHER = 1e-9
+_STEP_TOLERANCE_OTHER = 2e-14
 
 
 def _assert_source_matches(value, reference, label):
     """
     A source equals its reference bit for bit on the CPU. Elsewhere within ``_SOURCE_ULPS`` float32 ulps of the
     variable's largest source and, for the momenta, ``_MOMENTUM_ULPS`` ulps of the momentum of the cell itself: the
-    source is ``m (sqrt(1 + drho / rho) - 1)``, so a rounding of the square root (of a number near 1) is an error of
-    that size however small the source is.
+    source is ``m (sqrt(1 + drho / rho) - 1)``. On the GPU the division and the square root are not correctly rounded
+    (up to 2 and 1 ulp from the CPU on the same inputs); the subtraction of 1 is exact, so an ulp of the root, a
+    number just above 1, is an error of ``eps |m|`` however small the source is. The stage adds the source to ``m``,
+    where that is an ulp.
     """
     eps = float(np.finfo(np.float32).eps)
     allowed = _SOURCE_ULPS * eps * largest_per_variable(reference) * np.ones(reference.shape)
@@ -166,7 +169,7 @@ def test_time_step_limit_equals_fork(name, time, golden):
     )
     reference = golden[f"limit/{name}@{time}"]
     assert np.isinf(reference) == (time == 0.0)
-    allowed = 0.0 if np.isinf(reference) else _SOURCE_ULPS * np.finfo(np.float32).eps * np.abs(reference)
+    allowed = 0.0 if np.isinf(reference) else _LIMIT_ULPS * np.finfo(np.float32).eps * np.abs(reference)
     assert_bitwise_on_cpu(limit, reference, allowed, f"limit {name}@{time}")
 
 
@@ -224,7 +227,7 @@ def test_cluster_tables_equal_fork(golden):
 @pytest.mark.parametrize("name", sorted(cases.STEP_CASES))
 def test_full_step_equals_fork(name, golden):
     """A full step (or a few adaptive steps) with the wind on equals the fork's final state (float64) to 1e-12 of
-    each variable's largest magnitude on the CPU, 1e-9 elsewhere (see the module docstring)."""
+    each variable's largest magnitude on the CPU, 2e-14 elsewhere (see the module docstring)."""
     with jax.enable_x64(True):
         final = evaluation.run_step(name)
     reference = golden[f"step/{name}"]

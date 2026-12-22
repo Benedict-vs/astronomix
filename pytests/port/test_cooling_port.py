@@ -132,21 +132,23 @@ GOLDEN_UPSTREAM = np.load(os.path.join(GOLDEN_DIR, "cooling_upstream.npz"))
 DTYPES = {"f32": jnp.float32, "f64": jnp.float64}
 
 #: Tolerances of the golden comparisons away from the CPU (the references were made on the CPU, where the comparison
-#: is bit for bit). Not measured on a GPU; chosen from the conditioning of each operator: (relative tolerance, the
-#: fraction of cells allowed beyond it).
+#: is bit for bit): (relative tolerance, the fraction of cells allowed beyond it), two to four times what one H200
+#: gave on 2026-12-22 (``port/gpu_diag``).
 #:
 #: - ``subcycled``: up to 32 forward-Euler sub-cycles of <= 1 % each, then a 12-pass bisection of the residual step;
 #:   a different rounding of the transcendental functions (a few ulp per operation, some 10^2 operations) is not
 #:   amplified by the sub-cycles, but a bisection decision can flip, which moves the result by up to 2^-12 of the
-#:   residual step: 1e-3 (float32) / 1e-6 (float64). Also the tabulated and explicit updates and the fused kernel.
+#:   residual step. Also the tabulated update, the fused kernel and the converged reference. Measured: float32 5.6e-5
+#:   in one cell of ``cie`` and 5.4e-5 in one of ``b_uniform_heating``, <= 8.5e-6 elsewhere; float64 4.0e-14.
 #: - ``implicit``: Newton stopping tolerance 1e-6, a 1-ulp change moves the result by up to ~1e-5 (see the upstream
-#:   comparison); the KI02 curve with heating has several equilibria, where the root can change: 1e-4, and up to 1 %
-#:   of the cells beyond it.
-#: - ``limit``: min over the cells of a cooling time, a handful of smooth operations: 64 ulp.
+#:   comparison); the KI02 curve with heating has several equilibria, where the root can change. Measured
+#:   (float32): one of 1024 cells beyond 2e-5, with another root (0.67 off).
+#: - ``limit``: min over the cells of a cooling time, a handful of smooth operations: 3 ulp (float32), 0 (float64);
+#:   also the initial state, 2 ulp in float64.
 GOLDEN_OFF_CPU = {
-    "subcycled": {"f32": (1e-3, 0.0), "f64": (1e-6, 0.0)},
-    "implicit": {"f32": (1e-4, 0.01), "f64": (1e-4, 0.01)},
-    "limit": {"f32": (64 * 1.2e-7, 0.0), "f64": (64 * 2.3e-16, 0.0)},
+    "subcycled": {"f32": (2e-4, 0.0), "f64": (1.5e-13, 0.0)},
+    "implicit": {"f32": (2e-5, 4 / 1024)},
+    "limit": {"f32": (10 * 1.2e-7, 0.0), "f64": (8 * 2.3e-16, 0.0)},
 }
 
 
@@ -160,7 +162,11 @@ def _assert_golden(actual, expected, kind, tag):
         return
     rtol, fraction = GOLDEN_OFF_CPU[kind][tag]
     outside = ~np.isclose(actual, expected, rtol=rtol, atol=0.0)
-    assert outside.mean() <= fraction, f"{outside.sum()} of {outside.size} values beyond {rtol:g}"
+    scale = np.where(expected == 0.0, 1.0, np.abs(expected)).astype(np.float64)
+    largest = np.max(np.abs(actual.astype(np.float64) - expected.astype(np.float64)) / scale)
+    assert outside.mean() <= fraction, (
+        f"{outside.sum()} of {outside.size} values beyond {rtol:g} (relative), the largest difference is {largest:.2e}"
+    )
 
 
 def _kind(name):
@@ -275,8 +281,10 @@ UPSTREAM_IMPLICIT_ILL_CONDITIONED = ("piecewise_implicit", "piecewise_implicit_c
 #: result by up to 1.6e-5 (float64, review of M2). Used for the implicit cases.
 NEWTON_TOLERANCE = 2e-5
 
-#: Explicit cases: the change in units of the rounding of the larger of the old and the new pressure (measured: 1).
+#: Explicit cases: the change in units of the rounding of the larger of the old and the new pressure, on the CPU
+#: (measured: 1) and elsewhere (2.8 on one H200, 2026-12-22).
 EXPLICIT_ULPS = 4
+EXPLICIT_ULPS_OFF_CPU = 8
 
 
 def test_upstream_cases_cover_every_option_set():
@@ -293,8 +301,9 @@ def _decided_at_the_floor(name, tag, state, pressure, reference):
     past it ends on that edge. Upstream's default floor discards the whole update of a cell unless it ends above the
     floor. Whether ``10**-4`` comes out above ``1e-4`` therefore decides between the old temperature and the floor for
     11 % of the cells: on the CPU the two are equal and the cells keep their temperature; where the power is one ulp
-    larger they cool to the floor (moving the table by one ulp on the CPU gives 453 cells beyond the tolerance, the
-    failure of the first GPU run 457). Upstream's module does the same; model B has the hard floor
+    larger they cool to the floor. On one H200 (2026-12-22) it is: 457 cells beyond the tolerance (409 with heating),
+    of which 449 (403) are these, the other 8 (6) within what upstream changes under one ulp. Upstream's module on the
+    same GPU has 459 (413); moving the table by one ulp on the CPU gives 453 (412). Model B has the hard floor
     (``COOLING_FLOOR_CLIP``), where the edge does not matter, as here with ``clamp_to_floor``.
     """
     _, cooling_params, _ = cases.upstream_case(name)
@@ -338,11 +347,13 @@ def test_upstream_options_keep_upstream_results(name, tag):
     upstream_relative = np.abs(upstream_moved / reference - 1.0)
 
     if name in UPSTREAM_EXPLICIT:
-        scale = np.maximum(np.abs(initial), np.abs(reference))
-        assert np.all(np.abs(pressure - reference) <= EXPLICIT_ULPS * np.finfo(pressure.dtype).eps * scale)
+        unit = np.finfo(pressure.dtype).eps * np.maximum(np.abs(initial), np.abs(reference))
+        ulps = EXPLICIT_ULPS if jax.default_backend() == "cpu" else EXPLICIT_ULPS_OFF_CPU
+        largest = np.max(np.abs(pressure - reference) / unit)
+        assert largest <= ulps, f"{largest:.2f} ulp of the larger pressure"
     elif name in UPSTREAM_IMPLICIT_WELL_CONDITIONED:
         assert upstream_relative.max() <= NEWTON_TOLERANCE, "upstream is well conditioned here"
-        assert relative.max() <= NEWTON_TOLERANCE
+        assert relative.max() <= NEWTON_TOLERANCE, f"{relative.max():.2e}"  # 1.3e-6 on one H200 (2026-12-22)
     else:
         upstream_beyond = (upstream_relative > NEWTON_TOLERANCE).sum()
         assert upstream_beyond > 0, "upstream's own update is ill-conditioned on this case"

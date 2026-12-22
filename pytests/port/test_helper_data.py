@@ -80,9 +80,12 @@ AXES = ("variable", "x", "y", "z")
 #: The largest difference of ``r`` between the sharded and the eager build, in units in the last place.
 MAX_ULP_R = 8
 
-#: PROVISIONAL (gpu.json pending). Off the CPU: units in the last place between ``r`` from the 1D axes and from the
-#: meshgrid (both eager builds).
-MAX_ULP_R_OFF_CPU = 1
+#: Off the CPU: units in the last place between ``r`` from the 1D axes and from the meshgrid (both eager builds), twice
+#: the measured one. On an H200 (2026-12-22) one process gave 1 ulp in 560 of the 23040 padded float32 values; in
+#: another the two agreed and the jitted build differed from them in as many, so XLA seems to compile the norm in one
+#: of two ways. Harmless: a run builds one ``r``, and its users (the edge weights of the CGOLS sphere, the injection
+#: mask of the stellar wind) are continuous in it and normalised by their own sum.
+MAX_ULP_R_OFF_CPU = 2
 
 AXIS_FIELDS = ("needs_cell_centers_x", "needs_cell_centers_y", "needs_cell_centers_z")
 
@@ -497,6 +500,7 @@ def test_stellar_wind_run_unchanged(name, outer_jit):
     with jax.enable_x64(True):
         final = run_case(name, outer_jit=outer_jit)
     assert final.shape == reference.shape
+    # one H200 (2026-12-22), the cases on one device: 1.5e-15 absolute; the meshes have not run on GPUs yet
     np.testing.assert_allclose(final, reference, rtol=1e-12, atol=1e-14)
     if name in THREAD_COUNT_INDEPENDENT and jax.default_backend() == "cpu":
         np.testing.assert_array_equal(final, reference)

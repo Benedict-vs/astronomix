@@ -11,10 +11,10 @@ version is the same.
 Bit for bit only on the CPU, where the references were made. On other hardware XLA rounds the transcendental
 functions and the reductions differently; there a floating-point array must agree to ``OFF_CPU_ULPS`` units of
 rounding of the precision its kernels ran in, relative to the largest value of the array (a luminosity or a profile
-is a float64 sum of a map, so in the float32 cases it carries float32 rounding). PROVISIONAL (gpu.json pending); chosen
-from the conditioning: the emissivities are ``10**`` of interpolated log10 tables (|log10| up to ~25, so a rounding of
-the exponent gives ln(10) * 25 ~ 60 ulp relative), and the maps are sums of these along a line of sight of at most
-64 cells (up to 64 ulp of the largest term); 256 ulp covers both with a margin of about two. Non-float arrays (names,
+is a float64 sum of a map, so in the float32 cases it carries float32 rounding). Measured on one H200 (2026-12-22):
+the maps differ by up to 38 units (the absorbed photon band, jitted: the emissivities are ``10**`` of interpolated
+log10 tables, where a rounding of the exponent counts ln(10) times the exponent), everything else by up to 3.4 (the
+luminosity of the same band); the bounds are 3.4 and 3.5 times that. Non-float arrays (names,
 counts, masks) and the results computed on the host (tables, conversions) must be equal everywhere.
 """
 
@@ -40,7 +40,7 @@ from make_golden_emission import emission_results  # noqa: E402
 GOLDEN_PATH = os.path.join(_HERE, "golden", "emission_main.npz")
 
 #: Tolerance away from the CPU, in units of rounding of the array's dtype (see the module docstring).
-OFF_CPU_ULPS = 256
+OFF_CPU_ULPS = {"maps": 128, "other": 12}
 
 
 def _difference(key, expected, actual):
@@ -64,9 +64,10 @@ def _difference(key, expected, actual):
     scale = float(np.max(np.abs(expected[finite])))
     difference = float(np.max(np.abs(actual[finite].astype(np.float64) - expected[finite].astype(np.float64))))
     unit = float(np.finfo(precision).eps) * scale
-    if difference <= OFF_CPU_ULPS * unit:
+    allowed = OFF_CPU_ULPS["maps" if key.split("/")[1] == "maps" else "other"]
+    if difference <= allowed * unit:
         return None
-    return f"differs by {difference / unit:.1f} {precision} ulp of the largest value, {OFF_CPU_ULPS} allowed"
+    return f"differs by {difference / unit:.1f} {precision} ulp of the largest value, {allowed} allowed"
 
 
 @pytest.fixture(scope="module")

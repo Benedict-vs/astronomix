@@ -68,8 +68,6 @@ from astronomix._pallas_helpers import pallas_mesh_context
 from astronomix.data_classes.simulation_helper_data import _helper_data_requirements, get_helper_data
 from astronomix.time_stepping._step_params import _place_params_on_mesh, prepare_step_params
 
-from _backend_rule import assert_bitwise_on_cpu, largest_per_variable
-
 # the module (the package re-exports the function under the same name)
 time_integration_module = importlib.import_module("astronomix.time_stepping.time_integration")
 
@@ -333,15 +331,12 @@ def _largest_relative_difference(result, reference):
 #: to 10 ulp), padded once 0 here. Both depend on XLA's code generation, hence the margin.
 FOUR_DEVICE_TOLERANCE = 1e-5
 
-#: PROVISIONAL (gpu.json pending). Off the CPU: padding once against padding in every stage on one device.
-PADDING_TOLERANCE = 1e-6
-
 
 @pytest.mark.devices(4)
 @pytest.mark.parametrize("solver", ["fd", "vl2"])
 def test_padding_once_gives_the_same_run(monkeypatch, fresh_traces, solver):
     """Padding once gives bit for bit the one-device run that pads in every stage (the same program up to where the
-    potential is padded, and the pad only moves values; bit for bit on the CPU, see ``PADDING_TOLERANCE``). On four
+    potential is padded, and the pad only moves values; also bit for bit on one H200, 2026-12-22). On four
     devices the partitioned programs round differently from one device: both variants are compared with the one-device
     run to rounding."""
     shardings = [None, _sharding()]
@@ -350,9 +345,7 @@ def test_padding_once_gives_the_same_run(monkeypatch, fresh_traces, solver):
     monkeypatch.setattr(time_integration_module, "prepare_step_params", lambda params, *arguments: params)
     per_stage_one, per_stage_four = _final_states(solver, shardings)
 
-    assert_bitwise_on_cpu(
-        prepared_one, per_stage_one, PADDING_TOLERANCE * largest_per_variable(per_stage_one), "padded once"
-    )
+    np.testing.assert_array_equal(prepared_one, per_stage_one)
     for four in (prepared_four, per_stage_four):
         assert _largest_relative_difference(four, prepared_one) <= FOUR_DEVICE_TOLERANCE
 
