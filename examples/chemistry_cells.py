@@ -17,6 +17,10 @@ and a comparison of the two results. Run it from the repository root after the s
 The cells span ``n_H`` = 10 to 1e4 cm^-3 at 100 K and start atomic (H, C+, O, and the
 electrons of C+), so molecular hydrogen forms on the grains during the run, the faster the
 denser the cell.
+
+Moved from FINITE_VOLUME to FINITE_DIFFERENCE with the port to the upstream API: the chemistry
+is implemented for the finite-difference solver only. The solver mode only sets the layout of
+the state here (nothing is advected); the numbers of CHEMISTRY_SETUP_INSTRUCTIONS.txt are reproduced.
 """
 
 import argparse
@@ -43,7 +47,7 @@ from astronomix._modules._cooling._cooling import (
     get_temperature_from_pressure,
 )
 from astronomix.option_classes.simulation_config import (
-    FINITE_VOLUME,
+    FINITE_DIFFERENCE,
     NATIVE_JAX,
     BackendConfig,
 )
@@ -106,7 +110,7 @@ def build(network_csv, num_cells, use_kernel, rtol, atol):
 
     config = SimulationConfig(
         dimensionality=1,
-        solver_mode=FINITE_VOLUME,
+        solver_mode=FINITE_DIFFERENCE,
         backend_config=BackendConfig(backend=NATIVE_JAX),
         box_size=1.0,
         num_cells=num_cells,

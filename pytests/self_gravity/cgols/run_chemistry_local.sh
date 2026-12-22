@@ -1,4 +1,5 @@
 #!/bin/bash
+# CGOLS_TAG_PREFIX (optional, default empty): prefixes the run tag of this runner (_port with _chem256 -> _port_chem256); all output paths follow it.
 # One CGOLS run with non-equilibrium chemistry (CGOLS_CHEMISTRY=1) on one local GPU.
 #
 #   run_chemistry_local.sh <gpu> <dim> <end_fraction> <num_snapshots> <run_tag> [VAR=VALUE ...]
@@ -20,8 +21,8 @@
 # at 256), on top of the rolling window of the newest four; pass CGOLS_CHECKPOINT_ARCHIVE_EVERY=1 for all.
 # Start it detached for a long run:  setsid nohup run_chemistry_local.sh ... > run.out 2>&1 < /dev/null &
 set -u
-if [ $# -lt 5 ]; then sed -n '2,15p' "$0"; exit 2; fi
-GPU=$1; DIM=$2; END_FRACTION=$3; NUM_SNAPSHOTS=$4; RUN_TAG=$5; shift 5
+if [ $# -lt 5 ]; then sed -n '2,16p' "$0"; exit 2; fi
+GPU=$1; DIM=$2; END_FRACTION=$3; NUM_SNAPSHOTS=$4; RUN_TAG="${CGOLS_TAG_PREFIX:-}$5"; shift 5
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPOSITORY=$(cd "$HERE/../../.." && pwd)

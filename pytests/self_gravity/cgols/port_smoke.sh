@@ -4,7 +4,8 @@
 # grid and a short end time, a restart from a checkpoint (same final state and frames as the uninterrupted run, bit for
 # bit on one process; on a GPU the emission maps of the frames only to rounding, see EMISSION_RTOL), a run that is
 # already complete, a 2-process run (gloo on the CPU; frames from rank 0 only) and its restart, and 4-device sharded
-# runs (equal to one device to rounding; a resumed one equal to the uninterrupted sharded run bit for bit).
+# runs (equal to one device to rounding; a resumed one equal to the uninterrupted sharded run bit for bit). Port task G1b: the same for
+# model B with non-equilibrium chemistry (CGOLS_CHEMISTRY=1, KROME network, per-cell Warp kernel, float64).
 #
 #   pytests/self_gravity/cgols/port_smoke.sh OUTDIR
 #
@@ -16,10 +17,11 @@
 #   SMOKE_ONLY       names of the runs to do, space-separated (default: all, in this order):
 #                    A A_restart A_restart3 A_latest A_done A_oldckpt mp2 mp2_restart sharded4 sharded4_restart
 #                    sharded4_resume B B_restart C C_restart Clocal FV FV_restart3 FV_sharded4 FV_ppm FV_ppm_sharded4
-#                    FV_ppm_sharded4_restart (the A_* runs, mp2, sharded4 and sharded4_restart compare with A;
+#                    FV_ppm_sharded4_restart chem chem_restart chem_sharded4 chem_sharded4_restart chem_step
+#                    chem_step_restart chem_refused (the A_* runs, mp2, sharded4 and sharded4_restart compare with A;
 #                    sharded4_resume with a sharded run of its own, bit for bit; B_restart with B; C_restart with C;
-#                    FV_restart3 and FV_sharded4 with FV; FV_ppm must differ from FV;
-#                    FV_ppm_sharded4_restart compares with FV_ppm). A and FV keep every checkpoint
+#                    FV_restart3 and FV_sharded4 with FV; FV_ppm must differ from FV; FV_ppm_sharded4_restart
+#                    compares with FV_ppm; chem_* with chem or chem_step). A, FV and chem keep every checkpoint
 #                    (CGOLS_CHECKPOINT_KEEP=0) for the restarts from step NSNAP - 1, whose time the upstream clock can
 #                    leave one float32 unit off the frame grid; the other runs check main's retention (every second
 #                    checkpoint plus the newest).
@@ -32,6 +34,12 @@
 #   OLD_CKPT         a checkpoint directory written by the fork's old main, for A_oldckpt (skipped, and said so in
 #                    the summary, when unset)
 #   PYTHON           the interpreter (python)
+#   CHEM_PYTHON      the interpreter of the chem* runs, with diffrax, gradsolve and warp-lang (default: the chemistry
+#                    environment of run_chemistry_local.sh); CHEM_NETWORK, CHEM_KROME_DATA: the network file and the KROME
+#                    data folder (not in the repository; default: the files of the run _chem256fuv_v3). The chem* runs are
+#                    skipped, and said so in the summary, when one of them is missing.
+#   CHEM_TABLE       a cached equilibrium table (cgols_chem_equilibrium_<key>.npz) to start from; without it the first
+#                    chem* run computes it (4 min on 32 cores) and the others take that one. The driver checks its key.
 #
 # GPU, e.g. on compgpu12 through gpuq: everything one GPU can run (add A_oldckpt with OLD_CKPT set; the sharded4 runs and
 # their restarts need four GPUs, mp2 and mp2_restart two):
@@ -68,7 +76,7 @@ DIM=${DIM:-32}
 END=${END:-0.08}
 NSNAP=${NSNAP:-4}
 DEVICE=${SMOKE_DEVICE:-cpu}
-ONLY=${SMOKE_ONLY:-A A_restart A_restart3 A_latest A_done A_oldckpt mp2 mp2_restart sharded4 sharded4_restart sharded4_resume B B_restart C C_restart Clocal FV FV_restart3 FV_sharded4 FV_ppm FV_ppm_sharded4 FV_ppm_sharded4_restart}
+ONLY=${SMOKE_ONLY:-A A_restart A_restart3 A_latest A_done A_oldckpt mp2 mp2_restart sharded4 sharded4_restart sharded4_resume B B_restart C C_restart Clocal FV FV_restart3 FV_sharded4 FV_ppm FV_ppm_sharded4 FV_ppm_sharded4_restart chem chem_restart chem_sharded4 chem_sharded4_restart chem_step chem_step_restart chem_refused}
 # Sharded against one device: the in-situ IC built in a jit with out_shardings differs from the one-device build by
 # rounding (4e-8), and the wind onset amplifies it to ~1e-6 of the largest density / pressure and ~1e-3 of the largest
 # velocity at 6 Myr (main itself: 1.2e-6 and 8.5e-4 on the same run). SHARDED_RTOL bounds max |diff| / max |value| per
@@ -82,6 +90,11 @@ SHARDED_RESTART_RTOL=${SHARDED_RESTART_RTOL:-5e-5}
 # (4 * 2^-23) are allowed there, for the emission maps only.
 EMISSION_RTOL=0
 [ "$DEVICE" = cpu ] || EMISSION_RTOL=4.8e-7
+# Chemistry (float64), sharded against one device. One step agrees to rounding, but the adaptive stiff kernel answers a
+# rounding unit in its input with another number of steps in a few cells: on one device a change of one unit in the last
+# place moves single cells by up to 3e-5 (CGOLS_CHEM_RTOL=1e-4). Measured here at 6 Myr: hydro 2e-8, species 2e-6 (main,
+# PP-WENO off: 9e-9, 3e-5). A smaller CGOLS_CHEM_RTOL does not sharpen the test: at 1e-8 cells run into the step limit.
+CHEM_SHARDED_RTOL=${CHEM_SHARDED_RTOL:-1e-4}
 CHECK="$PYTHON $HERE/_port_smoke_check.py"
 
 export PYTHONPATH="$REPO:$HERE/gpuq/autocvd_shim${PYTHONPATH:+:$PYTHONPATH}"
@@ -114,6 +127,24 @@ if [ $((NSNAP % 2)) -eq 1 ]; then KEPT="${KEPT:+$KEPT,}$NSNAP"; fi
 ALL_STEPS=$(seq 1 "$NSNAP" | paste -sd,)
 LATE=$((NSNAP - 1))  # the late restart step (4.5 Myr with the defaults: its checkpoint time is off the grid)
 NFAIL=0
+
+# Non-equilibrium chemistry: as run_chemistry_local.sh (network of the production run _chem256fuv_v3).
+CHEM_PYTHON=${CHEM_PYTHON:-/export/scratch/bschuber/envs/chemenv/bin/python}
+CHEM_NETWORK=${CHEM_NETWORK:-/export/scratch/bschuber/krome_networks/react_galaxy_ism_plus_cr_fuv_savin}
+CHEM_KROME_DATA=${CHEM_KROME_DATA:-/export/scratch/lbranca/krome/data}
+CHEM_ENV=(CGOLS_X64=1 CGOLS_CHEMISTRY=1 CGOLS_CHEM_NETWORK="$CHEM_NETWORK" CGOLS_CHEM_KROME_DATA="$CHEM_KROME_DATA"
+          XLA_PYTHON_CLIENT_PREALLOCATE=false WARP_CACHE_PATH="${WARP_CACHE_PATH:-$OUT/warp_cache}")
+CHEM_MISSING=
+if [[ " $ONLY " == *" chem"* ]]; then
+    if ! "$CHEM_PYTHON" -c "import importlib.util as u, sys
+sys.exit(any(u.find_spec(m) is None for m in ('diffrax', 'gradsolve', 'warp')))" 2>/dev/null; then
+        CHEM_MISSING="CHEM_PYTHON=$CHEM_PYTHON does not exist or lacks diffrax, gradsolve or warp-lang"
+    elif [ ! -f "$CHEM_NETWORK" ]; then
+        CHEM_MISSING="no network file CHEM_NETWORK=$CHEM_NETWORK"
+    elif [ ! -d "$CHEM_KROME_DATA" ]; then
+        CHEM_MISSING="no KROME data folder CHEM_KROME_DATA=$CHEM_KROME_DATA"
+    fi
+fi
 
 wants() { [[ " $ONLY " == *" $1 "* ]]; }
 fail() {
@@ -386,8 +417,100 @@ if wants FV_ppm_sharded4_restart && run FV_ppm_sharded4_restart CGOLS_RUN_TAG=_p
     check same "$(final FV_ppm _portFVppm)" "$(final FV_ppm_sharded4_restart _portFVppm4_r)" --rtol "$SHARDED_RTOL"
 fi
 
+# ---- model B with non-equilibrium chemistry (CGOLS_CHEMISTRY=1: FD, float64, KROME network, per-cell Warp kernel) ----
+# wants_chem NAME: selected, and what it needs is there (otherwise a SKIP line)
+wants_chem() {
+    wants "$1" || return 1
+    [ -z "$CHEM_MISSING" ] && return 0
+    echo "SKIP $1: $CHEM_MISSING" | tee -a "$OUT/SUMMARY"
+    return 1
+}
+# chem_run NAME [VAR=VALUE ...]: run() with the chemistry environment and the equilibrium table of an earlier chem* run
+chem_run() {
+    local name=$1 table
+    shift
+    mkdir -p "$OUT/$name/data/initial"
+    for table in ${CHEM_TABLE:+"$CHEM_TABLE"} "$OUT"/chem*/data/initial/cgols_chem_equilibrium_*.npz; do
+        [ -f "$table" ] && [ ! -e "$OUT/$name/data/initial/${table##*/}" ] && cp "$table" "$OUT/$name/data/initial/"
+    done
+    PYTHON="$CHEM_PYTHON" run "$name" "${CHEM_ENV[@]}" "$@"
+}
+# chem_check NAME TAG NUM_FRAMES [--checkpoints LIST]
+chem_check() {
+    local name=$1 tag=$2
+    check_run "$OUT/$name" "$tag" "${@:3}" --chemistry
+    # (a restart leg skips the message: its species line is printed by the build of the configuration all the same)
+    check chemistry "$OUT/$name" "$tag" "$OUT/$name.log"
+}
+if wants_chem chem && chem_run chem CGOLS_RUN_TAG=_portchem CGOLS_CHECKPOINT_KEEP=0; then
+    chem_check chem _portchem "$FRAMES" --checkpoints "$ALL_STEPS"
+fi
+# Bit for bit with the defaults. In float64 a later segment end of a restarted leg can fall one unit in the last place
+# off the uninterrupted run's (the frame grid is rebuilt from the restart time, as on main), so another END or NSNAP
+# can fail here at rounding level; CGOLS_RESTART_STEP = NSNAP - 1 (one segment) is exact by construction.
+if wants_chem chem_restart && chem_run chem_restart CGOLS_RUN_TAG=_portchem_r \
+        CGOLS_RESTART_FROM="$OUT/chem/data/cgols_checkpoints_portchem" CGOLS_RESTART_STEP=2; then
+    chem_check chem_restart _portchem_r $((NSNAP - 2))
+    check same "$(final chem _portchem)" "$(final chem_restart _portchem_r)"
+    check frames "$OUT/chem/cgols_snapshots_portchem" "$OUT/chem_restart/cgols_snapshots_portchem_r"
+fi
+# XLA on the CPU aborts a collective that waits 40 s for the other devices; the reaction of one block can take longer.
+CHEM_CPU_DEVICES="XLA_FLAGS=--xla_force_host_platform_device_count=4 --xla_cpu_collective_call_terminate_timeout_seconds=3600"
+if wants_chem chem_sharded4; then
+    SHARD_ENV=(CGOLS_SHARD_SPLIT="(1, 2, 2, 1)")
+    [ "$DEVICE" = cpu ] && SHARD_ENV+=("$CHEM_CPU_DEVICES")
+    if chem_run chem_sharded4 CGOLS_RUN_TAG=_portchem4 "${SHARD_ENV[@]}"; then
+        chem_check chem_sharded4 _portchem4 "$FRAMES" --checkpoints "$KEPT"
+        [ -e "$(final chem _portchem)" ] \
+            && check same "$(final chem _portchem)" "$(final chem_sharded4 _portchem4)" --rtol "$CHEM_SHARDED_RTOL"
+    fi
+fi
+# The same from the one-device run's checkpoint of step 2 (identical input state, no IC difference).
+if wants_chem chem_sharded4_restart; then
+    SHARD_ENV=(CGOLS_SHARD_SPLIT="(1, 2, 2, 1)")
+    [ "$DEVICE" = cpu ] && SHARD_ENV+=("$CHEM_CPU_DEVICES")
+    if chem_run chem_sharded4_restart CGOLS_RUN_TAG=_portchem4_r "${SHARD_ENV[@]}" \
+            CGOLS_RESTART_FROM="$OUT/chem/data/cgols_checkpoints_portchem" CGOLS_RESTART_STEP=2; then
+        check same "$(final chem _portchem)" "$(final chem_sharded4_restart _portchem4_r)" --rtol "$CHEM_SHARDED_RTOL"
+    fi
+fi
+# Sub-cycled chemistry (CGOLS_CHEM_STEP_MYR): the clock starts at every checkpoint interval and is flushed at its end,
+# so a restart is bit-identical here too; the run must differ from the one that reacts every step.
+if wants_chem chem_step && chem_run chem_step CGOLS_RUN_TAG=_portchems CGOLS_CHEM_STEP_MYR=1 CGOLS_CHECKPOINT_KEEP=0; then
+    chem_check chem_step _portchems "$FRAMES" --checkpoints "$ALL_STEPS"
+    if grep -q "reacting every 1 Myr" "$OUT/chem_step.log" \
+            && ! cmp -s "$(final chem _portchem)" "$(final chem_step _portchems)"; then
+        echo "PASS chem_step: reacts every 1 Myr, not every step" | tee -a "$OUT/SUMMARY"
+    else
+        fail "chem_step: no sub-cycling (log line missing, or the final state is that of chem)"
+    fi
+fi
+if wants_chem chem_step_restart && chem_run chem_step_restart CGOLS_RUN_TAG=_portchems_r CGOLS_CHEM_STEP_MYR=1 \
+        CGOLS_RESTART_FROM="$OUT/chem_step/data/cgols_checkpoints_portchems" CGOLS_RESTART_STEP=2; then
+    check same "$(final chem_step _portchems)" "$(final chem_step_restart _portchems_r)"
+    check frames "$OUT/chem_step/cgols_snapshots_portchems" "$OUT/chem_step_restart/cgols_snapshots_portchems_r"
+fi
+# What the port cannot run stops with a message before anything is written: the finite-volume solver with chemistry, and
+# the emulator / hybrid reaction solvers (branch chem-hybrid-emulator of the fork, never on main).
+if wants_chem chem_refused; then
+    refused() {
+        local name=$1 message=$2
+        shift 2
+        EXPECT_EXIT=1 chem_run "$name" CGOLS_RUN_TAG=_portrefused "$@"
+        if grep -q "$message" "$OUT/$name.log" && [ ! -e "$OUT/$name/cgols_snapshots_portrefused" ]; then
+            echo "PASS $name: refused with a message, no frames" | tee -a "$OUT/SUMMARY"
+        else
+            fail "$name: not refused as expected (log $OUT/$name.log)"
+        fi
+    }
+    refused chem_refused_fv "finite-difference solver only" CGOLS_SOLVER=fv
+    refused chem_refused_hybrid "branch chem-hybrid-emulator" CGOLS_CHEM_SOLVER=hybrid
+fi
+
 if [ "$NFAIL" -eq 0 ]; then
-    echo "port_smoke: ALL PASS" | tee -a "$OUT/SUMMARY"
+    NSKIP=$(grep -c '^SKIP' "$OUT/SUMMARY")
+    [ "$NSKIP" -eq 0 ] || SKIPPED=" ($NSKIP skipped, see the SKIP lines)"
+    echo "port_smoke: ALL PASS${SKIPPED:-}" | tee -a "$OUT/SUMMARY"
     exit 0
 fi
 echo "port_smoke: $NFAIL FAILED (see the FAIL lines in $OUT/SUMMARY)" | tee -a "$OUT/SUMMARY"

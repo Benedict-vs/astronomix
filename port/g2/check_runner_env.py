@@ -11,7 +11,11 @@ script makes (``export X=v``, inline ``X=v cmd``, ``env X=v``, bash arrays of ``
   assignments of the same command line and the runner's earlier ``export`` lines, so companions such as
   ``CGOLS_SOLVER=fv`` for ``CGOLS_FV_RECON`` are present) and calls ``build_config()``: the driver parses and
   validates every switch at import, which is where an unported value (``CGOLS_FV_RECON=ppm``,
-  ``CGOLS_RIEMANN=hllce``, ``CGOLS_FV_FOFC``, ``CGOLS_CHEMISTRY=1``) fails loudly. No run starts and no IC is built.
+  ``CGOLS_RIEMANN=hllce``, ``CGOLS_FV_FOFC``) fails loudly. No run starts and no IC is built.
+  The checks of a chemistry runner (``CGOLS_CHEMISTRY=1``) build the network and its kernel: run this script with the
+  chemistry environment (diffrax, gradsolve, warp-lang) for them. The network file and the KROME data, which the
+  runners set through shell expansions, are taken from ``CHEM_NETWORK`` / ``CHEM_KROME_DATA`` (default: the files of
+  compgpu12 that ``run_chemistry_local.sh`` names).
   Multi-process settings are checked in one process (``CGOLS_DISTRIBUTED=0``, no ``SLURM_NTASKS``); the CPU device
   count is the product of a literal ``CGOLS_SHARD_SPLIT``. Values with other shell expansions are DYNAMIC (only the
   name is checked).
@@ -69,6 +73,14 @@ def _unwrap_quoted(line):
         return f'{match.group(2)}="{match.group(3)}"'
 
     return QUOTED_ASSIGNMENT.sub(rewrite, line)
+
+#: The files of a chemistry run that are not part of the repository (the runners set them through shell expansions).
+CHEMISTRY_FILES = {
+    "CGOLS_CHEM_NETWORK": os.environ.get(
+        "CHEM_NETWORK", "/export/scratch/bschuber/krome_networks/react_galaxy_ism_plus_cr_fuv_savin"
+    ),
+    "CGOLS_CHEM_KROME_DATA": os.environ.get("CHEM_KROME_DATA", "/export/scratch/lbranca/krome/data"),
+}
 
 CHILD = r"""
 import json, os, sys
@@ -173,6 +185,9 @@ def check_value(work, name, value, context):
     env[name] = value
     env.update({"JAX_PLATFORMS": "cpu", "CUDA_VISIBLE_DEVICES": "", "CGOLS_PALLAS_INTERPRET": "1",
                 "CGOLS_DISTRIBUTED": "0", "PYTHONDONTWRITEBYTECODE": "1"})
+    if env.get("CGOLS_CHEMISTRY") == "1":
+        for switch, path in CHEMISTRY_FILES.items():
+            env.setdefault(switch, path)
     split = env.get("CGOLS_SHARD_SPLIT")
     devices = 1
     if split:
@@ -197,10 +212,7 @@ def check_value(work, name, value, context):
 # ----------------------------------------------------------------------------------------------------------------
 
 #: Named files that may be absent, with the reason (checked: the name is only reached where the reason says).
-KNOWN_ABSENT = {
-    "cgols_chemistry.py": "chemistry, ported in parallel: cgols.py imports it only with CGOLS_CHEMISTRY=1 and stops "
-    "at import before that until it is on the branch",
-}
+KNOWN_ABSENT = {}
 FILE_TOKEN = re.compile(r"(?<![A-Za-z0-9_./${}-])(?:\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/)?"
                         r"((?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.(py|sh|yaml|yml|json|csv|tsv|txt|toml))\b")
 # in Python only quoted names count (a path in code, not a mention in prose)
@@ -318,6 +330,11 @@ exec "$@"
 STUB_SSH = "#!/bin/bash\necho 'stub ssh: no remote access in the dry run' >&2\nexit 255\n"
 
 
+#: Runners that take their run tag from the caller: arguments and environment of the dry run.
+TAG_RUNNER_ARGUMENTS = {"run_chemistry_local.sh": ["0", "256", "1", "60", "_chem256"]}
+TAG_RUNNER_ENVIRONMENT = {"run_horeka_chemistry.sh": {"CGOLS_RUN_TAG": "_chem256"}}
+
+
 def tag_dry_run(runners, prefix, work, extra_env=None):
     """Run each runner on a copy of the cgols folder with stub commands; return [(runner, problem)] and the calls."""
     import tempfile
@@ -347,11 +364,13 @@ def tag_dry_run(runners, prefix, work, extra_env=None):
             "SLURM_SUBMIT_DIR": copy, "SLURM_JOB_NODELIST": "dry-node", "SLURM_JOB_PARTITION": "dry",
             "SLURM_NNODES": "1", "SLURM_NTASKS": "4", "CGOLS_DIM": "256", "CGOLS_RUN_TAG": "",
             "JAX_PLATFORMS": "cpu",
+            "CHEM_PYTHON": os.path.join(stubs, "python"),  # run_chemistry_local.sh names its interpreter
         }
         env.pop("CGOLS_RUN_TAG")
+        env.update(TAG_RUNNER_ENVIRONMENT.get(base, {}))
         env.update(extra_env or {})
         os.makedirs(env["HOME"])
-        result = subprocess.run(["bash", os.path.join(copy, base)], cwd=copy, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+        result = subprocess.run(["bash", os.path.join(copy, base), *TAG_RUNNER_ARGUMENTS.get(base, [])], cwd=copy, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL,
                                 timeout=600)
         calls = [json.loads(line) for line in open(log)] if os.path.exists(log) else []
         calls_by_runner[base] = calls
@@ -405,7 +424,8 @@ def main():
     if os.path.exists(args.work):
         raise SystemExit(f"{args.work} exists")
     os.makedirs(args.work)
-    shutil.copy(os.path.join(CGOLS_DIR, "cgols.py"), args.work)
+    for name in ("cgols.py", "cgols_chemistry.py"):  # the driver and its chemistry set-up (CGOLS_CHEMISTRY=1)
+        shutil.copy(os.path.join(CGOLS_DIR, name), args.work)
 
     driver = reads_in([os.path.join(CGOLS_DIR, "cgols.py")])
     scripts = set(
@@ -488,7 +508,7 @@ def main():
         print(f"MISSING FILE {os.path.relpath(path, WORKTREE)}:{number}: {name} ({why})")
     print(f"{len(missing)} named files missing" if missing else
           f"every file named by the {len(named)} scripts is on the branch "
-          f"(known absent: {', '.join(sorted(KNOWN_ABSENT))})")
+          f"(known absent: {', '.join(sorted(KNOWN_ABSENT)) or 'none'})")
     bad += len(missing)
 
     if args.tag_dry_run is not None:

@@ -1,6 +1,11 @@
 CHEMISTRY WITH ASTRONOMIX: OUR CARBOX VERSION, GRADSOLVE AND THE 16-SPECIES NETWORK
-Setup instructions, 17 November 2026 (section 7 added 18 November, extended 19 November 2026)
+Setup instructions, 17 November 2026 (section 7 added 18 November, extended 19 November 2026,
+section 9 added 22 December 2026)
 ==================================================================================
+
+These instructions install Lorenzo's branch (step 1). The checkout this file
+now lives in sits on the restructured upstream astronomix; section 9 lists
+what differs here. Steps 2 to 8 work in it as written.
 
 What you get
 ------------
@@ -170,6 +175,26 @@ a simulation, the options of a KROME build and their counterparts here).
   before any other JAX call.
 - On a machine without a GPU, a "Warp CUDA error ... no CUDA-capable device"
   message is harmless: the kernel runs on the CPU.
+
+
+9. In this checkout (upstream-API port of the fork)
+----------------------------------------------------
+- Install: in step 1 leave out the clone and work in this checkout.
+- Solver: the chemistry runs with the finite-difference solver only
+  (SimulationConfig(solver_mode=FINITE_DIFFERENCE)). With FINITE_VOLUME
+  finalize_config raises an error: the species transport of the old
+  finite-volume solver was not ported. The examples, which react a row of cells
+  without hydrodynamics, therefore name FINITE_DIFFERENCE; their numbers are
+  the ones above.
+- Tests: step 3 runs 15 tests; two slow ones more with  -m ""  .
+- CO cooling (build_chemistry_from_network_file(co_cooling=True)): the path of
+  KROME's coolCO.dat has no default any more. Pass co_cooling_table_path, or set
+
+    export ASTRONOMIX_CO_COOLING_TABLE=/path/to/krome/data/coolCO.dat
+
+  With CO cooling on and neither given, the set-up stops with an error.
+- Solver settings are in SimulationConfig(solver_config=FDSolverConfig(...));
+  double precision comes from jax_enable_x64 alone (numerical_precision is gone).
 
 
 Questions: Lorenzo Branca

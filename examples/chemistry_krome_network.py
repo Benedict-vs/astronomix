@@ -31,6 +31,10 @@ photo-reactions are off and ``--habing-field`` is the Habing flux. ``--shield-ha
 ``--shielding`` and ``--column-density-method`` are the build options of KROME of the same
 names, and ``--free-free`` adds the bremsstrahlung of the ions (KROME's ``-cooling=FF``),
 which matters for gas above about 1e7 K.
+
+Moved from FINITE_VOLUME to FINITE_DIFFERENCE with the port to the upstream API: the chemistry
+is implemented for the finite-difference solver only. The solver mode only sets the layout of
+the state here (nothing is advected).
 """
 
 import argparse
@@ -55,7 +59,7 @@ from astronomix._modules._cooling._cooling import (
     get_pressure_from_temperature,
     get_temperature_from_pressure,
 )
-from astronomix.option_classes.simulation_config import FINITE_VOLUME, NATIVE_JAX, BackendConfig
+from astronomix.option_classes.simulation_config import FINITE_DIFFERENCE, NATIVE_JAX, BackendConfig
 from astronomix._modules._chemistry._krome_photo import habing_field, photo_spectrum
 from astronomix.setup_helpers import build_chemistry_from_network_file
 
@@ -127,7 +131,7 @@ def build(arguments, use_kernel):
 
     config = SimulationConfig(
         dimensionality=1,
-        solver_mode=FINITE_VOLUME,
+        solver_mode=FINITE_DIFFERENCE,
         backend_config=BackendConfig(backend=NATIVE_JAX),
         box_size=1.0,
         num_cells=arguments.cells,

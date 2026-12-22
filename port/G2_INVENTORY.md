@@ -17,7 +17,7 @@ Classes:
   (`paper1_software.yaml`, `paper1/manifest.yaml`, `paper_exports/.gitignore`); for `cgols_scaling.py plot` its
   results JSON and table.
   `port/g2/check_runner_env.py` now asserts that every file a runner or cgols script names or imports is on the
-  branch (only `cgols_chemistry.py` is known absent: chemistry, ported in parallel).
+  branch (`cgols_chemistry.py` included since task G1b).
 - **b**: no run-time use of the library (frames, diag logs, caches, npz, plots, paper exports, cost tools, docs,
   figures, data), or only through an (a) module. Not copied: they arrive with the merge at the switch (PORT_SPEC 6).
   48 scripts/docs/data + 1324 figure-type files.
@@ -25,7 +25,7 @@ Classes:
   since the merge base `0b40b327`, so the merge deletes them without a conflict. Two are fork-added and superseded
   (`pytests/cooling/cie_cooling.py`, `pytests/hydrodynamics/diagnostics_interval.py`): main added them, so the
   merge keeps them unless the merge commit removes them with `git rm`.
-- **chem**: chemistry, ported in parallel (not this task). 23 files.
+- **chem**: chemistry, 23 files; ported in task G1b (section below).
 
 ## Results in short
 
@@ -64,19 +64,44 @@ Only checkpoints changed format; frames, the diag log line and the console lines
 checkpoints: `chemistry_analysis/chem_wind.py` (tensorstore `primitive_state`: unaffected). None else; the
 checkpoint readers are all class (a) and checked above.
 
-## Chemistry: left out
+## Chemistry (task G1b)
 
-`cgols_chemistry.py`, `cgols_chemistry_cooling_vs_model_b.py`, `cgols_chemistry_steps.py`, `run_chemistry_local.sh`,
-`run_horeka_chemistry.sh`, `pytests/chemistry/*` (8), `examples/chemistry_*.py` (2), `chemistry_analysis/*` (4),
-`CHEMISTRY_SETUP_INSTRUCTIONS.txt`, `requirements-chemistry.txt`, `.gitmodules` + `external/carbox`. The pure
-chemistry plots (`cgols_chemistry_assessment/emission_vs_model_b/figures/soft_xray/vs_model_b.py`) are class (b).
+The 23 chemistry files, left out by G2, are on the branch since task G1b (copies from main `16ee5301` in a commit of
+their own, then the port), with these exceptions:
+
+- the six `pytests/chemistry/test_*.py` came with task M3 as pytest files (port's version at the merge);
+- `.gitmodules` and `external/carbox` are not added to the port branch. They exist only on main's side (fork-added
+  after the merge base), so the merge into main keeps them unchanged; adding them here would only create a second
+  copy to keep in step. Until the merge the carbox examples need `--network` and carbox on `PYTHONPATH`.
+
+Solver: every chemistry run of the fork so far used the FD solver (cost records and run logs: `_chem256_v2`,
+`_chem256fuv_v2`, `_chem256fuv_v3`, `_chem512`, `_chem256hyb` and the HoreKa tests), and both runners set or default
+to it; the FD-only chemistry of the port (PORT_SPEC D9) touches none of them. `_chem256hyb` used the emulator/hybrid
+reaction solver of the branch `chem-hybrid-emulator`, which was never on main: `CGOLS_CHEM_SOLVER=hybrid|emulator`
+stops with a message, as `CGOLS_SOLVER=fv` with chemistry does.
+
+Checks (CPU, D=32, float64, 6 Myr, 4 ghost layers, chem environment): with `CGOLS_PP_WENO=0` main and port are
+bit-identical on one device (every checkpoint row and frame array, also with `CGOLS_CHEM_STEP_MYR=1`); with it on, they
+are bit-identical once main's shear rule is patched into the port. On 4 devices they differ by rounding that the stiff
+kernel amplifies (species 3e-5, hydro 2e-8): the port builds the 1D cell centres outside the jit, main inside (4 ulp),
+and the radiation field of the cells reads them; with `CGOLS_CHEM_FUV=0` one step is bit-identical there too. The
+driver leaves the ghost layer of a chemistry run to `finalize_config` and prints it (run with 4 and with 12 layers).
+
+At the merge every chemistry file main also has is an add/add conflict: the port's version.
+
+README.md of main has a chemistry section that the merge brings back; to correct there: "adds the chemistry module to
+the finite-volume solver" (FD only on the port), and the CO cooling table path (argument or
+`ASTRONOMIX_CO_COOLING_TABLE`, no default).
+
+The pure chemistry plots (`cgols_chemistry_assessment/emission_vs_model_b/figures/soft_xray/vs_model_b.py`) are
+class (b).
 
 ## Table
 | file | class | note |
 |---|---|---|
 | `.claude/skills/cgols-cost-record/SKILL.md` | b | data / docs / config |
-| `.gitmodules` | chem | chemistry (parallel task): chemistry data/analysis/setup |
-| `CHEMISTRY_SETUP_INSTRUCTIONS.txt` | chem | chemistry (parallel task): chemistry data/analysis/setup |
+| `.gitmodules` | chem | not on the port branch: main's comes with the merge |
+| `CHEMISTRY_SETUP_INSTRUCTIONS.txt` | chem | section 9: what differs on the port (FD only, CO table variable) |
 | `CLAUDE.md` | b | the lead updates it at the switch (port/CLAUDE_MD_CHANGES.md) |
 | `docs/source/apidocs/astronomix/astronomix._fluid_equations._eigen_hydro_iso.rst` | c | API doc page of a module upstream removed |
 | `docs/source/apidocs/astronomix/astronomix._fluid_equations._eigen_mhd_iso.rst` | c | API doc page of a module upstream removed |
@@ -93,19 +118,19 @@ chemistry plots (`cgols_chemistry_assessment/emission_vs_model_b/figures/soft_xr
 | `docs/source/source/astronomix.data_classes.simulation_state_struct.rst` | c | API doc page of a module upstream removed |
 | `docs/source/source/astronomix.shock_finder.rst` | c | API doc page of a module upstream removed |
 | `docs/source/source/astronomix.shock_finder.shock_finder.rst` | c | API doc page of a module upstream removed |
-| `examples/chemistry_cells.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
-| `examples/chemistry_krome_network.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
-| `external/carbox` | chem | chemistry (parallel task): chemistry data/analysis/setup |
+| `examples/chemistry_cells.py` | chem | FINITE_DIFFERENCE instead of FINITE_VOLUME (cells without hydro); numbers of the instructions reproduced |
+| `examples/chemistry_krome_network.py` | chem | FINITE_DIFFERENCE instead of FINITE_VOLUME; run on the CPU |
+| `external/carbox` | chem | not on the port branch: main's comes with the merge |
 | `pytests/_dist_callback_probe.py` | a | unchanged: 2 CPU processes (gloo): cb_rep and todisk PASS (7 frames) |
 | `pytests/_spectral_forcing_probe.py` | c | upstream removed the old forcing module (d657d37d, S9); unchanged on main |
-| `pytests/chemistry/chemistry_multidevice.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
-| `pytests/chemistry/krome_cgols_conditions.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
-| `pytests/chemistry/test_dust_heating.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
-| `pytests/chemistry/test_fd_species_transport.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
-| `pytests/chemistry/test_krome_network.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
-| `pytests/chemistry/test_radiation_field.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
-| `pytests/chemistry/test_unfinished_cells.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
-| `pytests/chemistry/test_warp_stiff_solver.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
+| `pytests/chemistry/chemistry_multidevice.py` | chem | FD only (`--solver fv` refused), no numerical_precision; run on 2 and 4 CPU devices |
+| `pytests/chemistry/krome_cgols_conditions.py` | chem | FINITE_DIFFERENCE instead of FINITE_VOLUME; run on the CPU |
+| `pytests/chemistry/test_dust_heating.py` | chem | ported as a pytest file by task M3 (port's version at the merge) |
+| `pytests/chemistry/test_fd_species_transport.py` | chem | ported as a pytest file by task M3 (port's version at the merge) |
+| `pytests/chemistry/test_krome_network.py` | chem | ported as a pytest file by task M3 (port's version at the merge) |
+| `pytests/chemistry/test_radiation_field.py` | chem | ported as a pytest file by task M3 (port's version at the merge) |
+| `pytests/chemistry/test_unfinished_cells.py` | chem | ported as a pytest file by task M3 (port's version at the merge) |
+| `pytests/chemistry/test_warp_stiff_solver.py` | chem | ported as a pytest file by task M3 (port's version at the merge) |
 | `pytests/cooling/cie_cooling.py` | c | fork-added, superseded (by the port's pytests/cooling/test_cie_cooling.py, M2): must be removed with `git rm` in the merge commit (main added it, so the merge keeps it otherwise) |
 | `pytests/cosmic_rays/test_cr_ad.py` | c | cosmic rays removed upstream (0527950c), not ported (PORT_SPEC 3) |
 | `pytests/cosmic_rays/test_cr_sedov.py` | c | cosmic rays removed upstream (0527950c), not ported (PORT_SPEC 3) |
@@ -129,13 +154,13 @@ chemistry plots (`cgols_chemistry_assessment/emission_vs_model_b/figures/soft_xr
 | `pytests/self_gravity/cgols/cgols_archive_cleanup_plan.py` | a | unchanged: tensorstore `primitive_state`; comparator OK on port-written and converted checkpoints |
 | `pytests/self_gravity/cgols/cgols_b_wind.py` | a | unchanged: run on port model-B checkpoints OK |
 | `pytests/self_gravity/cgols/cgols_b_wind_ladder.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
-| `pytests/self_gravity/cgols/cgols_chemistry.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
+| `pytests/self_gravity/cgols/cgols_chemistry.py` | chem | unchanged: runs on the port's library as it is |
 | `pytests/self_gravity/cgols/cgols_chemistry_assessment.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
-| `pytests/self_gravity/cgols/cgols_chemistry_cooling_vs_model_b.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
+| `pytests/self_gravity/cgols/cgols_chemistry_cooling_vs_model_b.py` | chem | FINITE_DIFFERENCE instead of FINITE_VOLUME; run on the CPU |
 | `pytests/self_gravity/cgols/cgols_chemistry_emission_vs_model_b.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
 | `pytests/self_gravity/cgols/cgols_chemistry_figures.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
 | `pytests/self_gravity/cgols/cgols_chemistry_soft_xray.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
-| `pytests/self_gravity/cgols/cgols_chemistry_steps.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
+| `pytests/self_gravity/cgols/cgols_chemistry_steps.py` | chem | unchanged: run on a port checkpoint with the field of the run |
 | `pytests/self_gravity/cgols/cgols_chemistry_vs_model_b.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
 | `pytests/self_gravity/cgols/cgols_cholla_compare.py` | a | adapted: as convergence_3d (`ce.FDSolverConfig`); measure on a port checkpoint OK |
 | `pytests/self_gravity/cgols/cgols_ckpt_io_bench.py` | a | adapted: `save_loop_checkpoint(..., driving_state=None)`, no PRNG key leaf; 4 CPU devices OK |
@@ -185,10 +210,10 @@ chemistry plots (`cgols_chemistry_assessment/emission_vs_model_b/figures/soft_xr
 | `pytests/self_gravity/cgols/cgols_subgrid_ranges.py` | a | adapted: as convergence_3d; run OK |
 | `pytests/self_gravity/cgols/cgols_vl2_probe.py` | a | adapted: probes `_finite_volume._integrators._fv_stage_pallas` / `_stage_pallas._fv_stage_pallas_local`; 4 CPU devices FV (1,2,2,1): 4 on-shard builds |
 | `pytests/self_gravity/cgols/cgols_xray_recipe_variants.py` | a | adapted: as convergence_3d; run OK |
-| `pytests/self_gravity/cgols/chemistry_analysis/assessment_jarvis.json` | chem | chemistry (parallel task): chemistry data/analysis/setup |
-| `pytests/self_gravity/cgols/chemistry_analysis/chem_wind.py` | chem | chemistry (parallel task): chemistry data/analysis/setup |
-| `pytests/self_gravity/cgols/chemistry_analysis/run_wind.sh` | chem | chemistry (parallel task): chemistry data/analysis/setup |
-| `pytests/self_gravity/cgols/chemistry_analysis/to_jarvis.sh` | chem | chemistry (parallel task): chemistry data/analysis/setup |
+| `pytests/self_gravity/cgols/chemistry_analysis/assessment_jarvis.json` | chem | unchanged (JARVIS paths) |
+| `pytests/self_gravity/cgols/chemistry_analysis/chem_wind.py` | chem | unchanged: run on port checkpoints (same state layout) |
+| `pytests/self_gravity/cgols/chemistry_analysis/run_wind.sh` | chem | unchanged (JARVIS job) |
+| `pytests/self_gravity/cgols/chemistry_analysis/to_jarvis.sh` | chem | unchanged (copy job) |
 | `pytests/self_gravity/cgols/ckpt1024_test.sh` | a | adapted: PYTHONPATH=repo |
 | `pytests/self_gravity/cgols/cost/COST_TABLE.md` | b | data / docs / config |
 | `pytests/self_gravity/cgols/cost/cgols_cost_artifact.html` | b | data / docs / config |
@@ -232,7 +257,7 @@ chemistry plots (`cgols_chemistry_assessment/emission_vs_model_b/figures/soft_xr
 | `pytests/self_gravity/cgols/run_bseries_local.sh` | a | unchanged: legacy local B runner; switches OK, not adapted |
 | `pytests/self_gravity/cgols/run_cgols_bench.sh` | a | unchanged: bash -n + switch check OK |
 | `pytests/self_gravity/cgols/run_cgols_multinode.sh` | a | unchanged: bash -n + switch check OK |
-| `pytests/self_gravity/cgols/run_chemistry_local.sh` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
+| `pytests/self_gravity/cgols/run_chemistry_local.sh` | chem | CGOLS_TAG_PREFIX |
 | `pytests/self_gravity/cgols/run_ckpt_archiver.sh` | a | unchanged: hardlinks numeric step dirs; checkpoint-format agnostic (5 min poll of Slurm jobs, not a GPU waiter) |
 | `pytests/self_gravity/cgols/run_dev.sh` | a | adapted: HoreKa 2: `_site_env.sh`, dev-gpu-h100, PYTHONPATH=$REPO, workspace check (legacy queue/module gone) |
 | `pytests/self_gravity/cgols/run_dist_probe.sh` | a | adapted: PYTHONPATH=$REPO (imports astronomix); probe itself unchanged, 2 CPU processes PASS |
@@ -246,7 +271,7 @@ chemistry plots (`cgols_chemistry_assessment/emission_vs_model_b/figures/soft_xr
 | `pytests/self_gravity/cgols/run_horeka_c2048_pretest.sh` | a | unchanged: bash -n + switch check OK |
 | `pytests/self_gravity/cgols/run_horeka_ccool.sh` | a | unchanged: bash -n + switch check OK |
 | `pytests/self_gravity/cgols/run_horeka_ccool1024.sh` | a | unchanged: bash -n + switch check OK |
-| `pytests/self_gravity/cgols/run_horeka_chemistry.sh` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
+| `pytests/self_gravity/cgols/run_horeka_chemistry.sh` | chem | CGOLS_TAG_PREFIX |
 | `pytests/self_gravity/cgols/run_horeka_cluster_kernel_smoke.sh` | a | unchanged: bash -n + switch check OK |
 | `pytests/self_gravity/cgols/run_horeka_convergence3d.sh` | a | unchanged: bash -n + switch check OK |
 | `pytests/self_gravity/cgols/run_horeka_fv2048.sh` | a | unchanged: bash -n + switch check OK |
@@ -262,7 +287,7 @@ chemistry plots (`cgols_chemistry_assessment/emission_vs_model_b/figures/soft_xr
 | `pytests/self_gravity/jeans_waves.py` | c | upstream turned it into its pytest suite (8b691170, S10: test_*.py); unchanged on main since 0b40b327, so the merge deletes it |
 | `pytests/self_gravity/slab_advection.py` | c | upstream turned it into its pytest suite (8b691170, S10: test_*.py); unchanged on main since 0b40b327, so the merge deletes it |
 | `pytests/self_gravity/vl2_athenapp_regression.py` | c | upstream turned it into its pytest suite (8b691170, S10: test_*.py); unchanged on main since 0b40b327, so the merge deletes it |
-| `requirements-chemistry.txt` | chem | chemistry (parallel task): chemistry data/analysis/setup |
+| `requirements-chemistry.txt` | chem | pins fit the port; note on jax / orbax |
 
 | folder (figures, frames, npz) | files | class |
 |---|---|---|

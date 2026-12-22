@@ -13,6 +13,10 @@ and the tabulated metal cooling, and compares it with the cooling of model B (KI
    plane: does every cell converge, and in how many solver steps;
 4. the wall time of ``update_chemistry`` per cell (``--timing-cells``).
 
+Moved from FINITE_VOLUME to FINITE_DIFFERENCE with the port to the upstream API
+(the chemistry is implemented for the finite-difference solver only); the solver
+mode only sets the layout of the row of cells, nothing is advected.
+
 Run it from the repository root; the network file and the ``data`` folder of a
 KROME installation are not part of this repository::
 
@@ -134,7 +138,7 @@ from astronomix._modules._cooling._cooling import (
     get_temperature_from_pressure,
 )
 from astronomix._modules._cooling._cooling_tables import TIGRESS_GAMMA_0, _KI02GF12Model
-from astronomix.option_classes.simulation_config import FINITE_VOLUME, NATIVE_JAX, BackendConfig
+from astronomix.option_classes.simulation_config import FINITE_DIFFERENCE, NATIVE_JAX, BackendConfig
 from astronomix.setup_helpers import build_chemistry_from_network_file
 
 # code units of the examples: m_p cm^-3, K, Myr
@@ -195,7 +199,7 @@ def cells(chemistry_config, hydrogen_nuclei, temperature, abundances=None):
     number = len(hydrogen_nuclei)
     config = SimulationConfig(
         dimensionality=1,
-        solver_mode=FINITE_VOLUME,
+        solver_mode=FINITE_DIFFERENCE,
         backend_config=BackendConfig(backend=NATIVE_JAX),
         box_size=1.0,
         num_cells=number,

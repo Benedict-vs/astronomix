@@ -1273,21 +1273,22 @@ if CHEMISTRY:
             "CGOLS_CHEMISTRY=1 with CGOLS_COOLING=1 would cool the gas twice: the network "
             "supplies the heating and cooling"
         )
+    if CHEM_SOLVER in ("emulator", "hybrid"):
+        raise SystemExit(
+            f"CGOLS_CHEM_SOLVER={CHEM_SOLVER}: the emulator and the hybrid of the run _chem256hyb are on the "
+            "branch chem-hybrid-emulator of the fork only (never on main, not ported). Use kernel or kvaerno5."
+        )
     if CHEM_SOLVER not in ("kernel", "kvaerno5"):
         raise SystemExit(f"CGOLS_CHEM_SOLVER must be 'kernel' or 'kvaerno5', got {CHEM_SOLVER!r}")
     if jax.process_count() > 1:
         raise SystemExit("CGOLS_CHEMISTRY=1 is not wired for multi-process runs yet")
     # The chemistry setup lives in cgols_chemistry.py next to this script
-    # (imported lazily below). On the upstream port it is not there until its
-    # own task (G1b); stop here rather than at the first lazy import.
+    # (imported lazily below): a copy of the driver without it stops here
+    # rather than at the first lazy import.
     import importlib.util
 
     if importlib.util.find_spec("cgols_chemistry") is None:
-        raise SystemExit(
-            "CGOLS_CHEMISTRY=1 needs cgols_chemistry.py next to cgols.py (and on "
-            "sys.path); it is not part of this checkout (on the upstream port it "
-            "comes with task G1b)."
-        )
+        raise SystemExit("CGOLS_CHEMISTRY=1 needs cgols_chemistry.py next to cgols.py (or on sys.path)")
     if "CGOLS_IC_TAG" not in os.environ:
         IC_TAG += f"_chem{CHEM_DISK_T_OVER_MU:g}"  # the IC file holds the species too
 
@@ -1498,7 +1499,14 @@ if MHD and SOLVER != "fd":
 # The species are moved by the finite-difference solver; the VL2 scheme has no
 # transport for them. Chemistry with MHD has not been run.
 if CHEMISTRY and SOLVER != "fd":
-    raise ValueError("CGOLS_CHEMISTRY=1 requires CGOLS_SOLVER=fd")
+    # finalize_config refuses it too; said here with the reason, before the
+    # reaction kernel is built.
+    raise ValueError(
+        f"CGOLS_CHEMISTRY=1 with CGOLS_SOLVER={SOLVER}: the chemistry runs with the finite-difference "
+        "solver only (CGOLS_SOLVER=fd). The finite-volume solver of this astronomix does not transport "
+        "the chemical species: the fork's old finite-volume species transport was not ported to the "
+        "upstream API (port/PORT_SPEC.md, D9 and section 3)."
+    )
 if CHEMISTRY and MHD:
     raise ValueError("CGOLS_CHEMISTRY=1 with CGOLS_MHD=1 is untested; run them separately")
 
@@ -2862,11 +2870,14 @@ def _expected_num_ghost_cells():
     _fv_num_ghost_cells (2 unless a split needs more; upstream: max(2, the
     configured count)). FD MHD is not pinned: the upstream count (12 with the
     positivity-preserving flux) is larger than the fork's 4, which upstream
-    found too few for the face-field stencils, and cannot be lowered.
+    found too few for the face-field stencils, and cannot be lowered. Chemistry
+    is not pinned either: the species advection takes several sub-steps between
+    two boundary fills, so the library may ask for more layers than the fork's
+    4 (it decides; the run prints the count it uses).
     """
     if SOLVER == "fv":
         return FV_NUM_GHOST_CELLS
-    if MHD:
+    if MHD or CHEMISTRY:
         return None
     return 4
 

@@ -6,6 +6,8 @@ Chemistry: the network of the run with the field of every cell (react_galaxy_ism
 the Lyman-Werner flux of the field with H2 self-shielding and the corrected H2 + H+ rate; bremsstrahlung, the KROME
 metal table, H2 formation on dust, cosmic rays 3e-17 /s), built by ``cgols_chemistry.build_chemistry`` as
 ``cgols.py`` builds it. The field J / J_0 (Draine) is set by hand; dust between source and gas is part of J.
+The row of cells moved from FINITE_VOLUME to FINITE_DIFFERENCE with the port to the upstream API (chemistry with the
+finite-difference solver only); the mode only sets the layout of the state, the curves are bit-identical to main's.
 
 Model B: ki02gf12 of PR #8 as model B uses it (``_KI02GF12Model``): de/dt = n_H Gamma - n_H^2 Lambda(T), Lambda the
 corrected Koyama & Inutsuka (2002) below 10^4.2 K blended into Gnat & Ferland (2012) CIE, and
@@ -41,7 +43,7 @@ import cgols_chemistry  # noqa: E402
 from astronomix import SimulationConfig, SimulationParams, construct_primitive_state, finalize_config, get_registered_variables  # noqa: E402
 from astronomix._modules._chemistry._chemistry import update_chemistry  # noqa: E402
 from astronomix._modules._cooling._cooling_tables import TIGRESS_GAMMA_0, _KI02GF12Model  # noqa: E402
-from astronomix.option_classes.simulation_config import FINITE_VOLUME, NATIVE_JAX, BackendConfig  # noqa: E402
+from astronomix.option_classes.simulation_config import FINITE_DIFFERENCE, NATIVE_JAX, BackendConfig  # noqa: E402
 
 parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
 parser.add_argument("out", nargs="?", default=os.path.join(HERE, "figures/cgols/chem256_v2/cooling_chemistry_vs_model_b.png"))
@@ -89,7 +91,7 @@ def compute():
     def cells(chemistry_config, n_h, temperature, abundances, chemistry_params=None):
         """A row of cells: n_H [cm^-3], T [K], abundances per H nucleus [cells, species]."""
         number = len(n_h)
-        sim = SimulationConfig(dimensionality=1, solver_mode=FINITE_VOLUME, backend_config=BackendConfig(backend=NATIVE_JAX),
+        sim = SimulationConfig(dimensionality=1, solver_mode=FINITE_DIFFERENCE, backend_config=BackendConfig(backend=NATIVE_JAX),
                                box_size=1.0, num_cells=number, progress_bar=False, chemistry_config=chemistry_config)
         params = SimulationParams(t_end=1.0, gamma=5.0 / 3.0, chemistry_params=chemistry_params or params_chem)
         rv = get_registered_variables(sim)

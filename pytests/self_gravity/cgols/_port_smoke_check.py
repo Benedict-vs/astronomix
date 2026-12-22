@@ -1,6 +1,6 @@
 """Checks of the cgols.py smoke runs (port_smoke.sh); prints PASS / FAIL lines.
 
-    python _port_smoke_check.py run RUNDIR TAG NUM_FRAMES [--checkpoints 2,4] [--emission 0|y|xy] [--no-final]
+    python _port_smoke_check.py run RUNDIR TAG NUM_FRAMES [--checkpoints 2,4] [--emission 0|y|xy] [--chemistry] [--no-final]
         the frames (count, keys, the emission maps of CGOLS_EMISSION_FRAMES, finite), the
         checkpoint step directories, the [diag] lines of the diag log, the final state (finite)
     python _port_smoke_check.py same A.npy B.npy [--rtol R]
@@ -13,6 +13,9 @@
         the frames of DIR_B equal the frames of DIR_A at the same times (same keys, bit for bit;
         with R > 0 the emission maps, and only they, may differ by R times the largest value
         of the map, which one INFO line then reports)
+    python _port_smoke_check.py chemistry RUNDIR TAG LOG
+        a chemistry run (CGOLS_CHEMISTRY=1): every frame's element_error is round-off, no cell left its reaction
+        unfinished, and in the final state every cell has the element abundances of the run and no net charge
     python _port_smoke_check.py ranks LOG_RANK0 LOG_RANK1
         only rank 0 prints the [diag] lines
 """
@@ -43,9 +46,30 @@ EMISSION_MAPS = (
 )
 
 
-def expected_frame_keys(emission):
+#: The atoms and the charge of every species of the CGOLS networks (KROME's react_galaxy_ism_plus and its variants).
+SPECIES = {
+    "H": ({"H": 1}, 0), "E": ({}, -1), "H+": ({"H": 1}, 1), "H-": ({"H": 1}, -1), "H2": ({"H": 2}, 0),
+    "H2+": ({"H": 2}, 1), "He": ({"He": 1}, 0), "He+": ({"He": 1}, 1), "He++": ({"He": 1}, 2),
+    "C": ({"C": 1}, 0), "C+": ({"C": 1}, 1), "O": ({"O": 1}, 0), "O+": ({"O": 1}, 1),
+    "Si": ({"Si": 1}, 0), "Si+": ({"Si": 1}, 1), "Si++": ({"Si": 1}, 2),
+}  # fmt: skip
+#: What a chemistry run adds to a frame (cgols_chemistry.frame_products, frame_products_3d, element_errors; fuv_xz with
+#: CGOLS_CHEM_FUV=1, the default).
+CHEMISTRY_KEYS = (
+    {"n_H_xz", "element_error", "fuv_xz", "n_H_xy", "T_xy", "x_H2_xy", "x_Hp_xy"}
+    | {f"x_{name.replace('+', 'p').replace('-', 'm')}_xz" for name in SPECIES}
+    | {f"N_{form}_{plane}" for form in ("HI", "H2", "HII") for plane in ("xz", "xy")}
+    | {f"mdot_{part}_z" for part in ("HI", "H2", "HII", "cool", "warm", "hot")}
+)
+#: The largest relative deviation of the atoms per unit mass from the composition of the run. The driver itself flags
+#: 1e-6; the default (one composition, scaled onto it every step) keeps it at round-off.
+ELEMENT_RTOL = 1e-12
+
+
+def expected_frame_keys(emission, chemistry=False):
     planes = {"0": (), "y": ("_xz",), "xy": ("_xz", "_yz")}[emission]
-    return FRAME_KEYS | {name + plane for name in EMISSION_MAPS for plane in planes}
+    keys = FRAME_KEYS | {name + plane for name in EMISSION_MAPS for plane in planes}
+    return keys | CHEMISTRY_KEYS if chemistry else keys
 
 failures = []
 
@@ -61,13 +85,13 @@ def _frames(directory):
     return {float(np.load(f)["time_myr"]): f for f in files}
 
 
-def run(rundir, tag, num_frames, checkpoints=None, final=True, emission="0"):
+def run(rundir, tag, num_frames, checkpoints=None, final=True, emission="0", chemistry=False):
     frames = sorted(glob.glob(os.path.join(rundir, f"cgols_snapshots{tag}", "frame_*.npz")))
     check(len(frames) == num_frames, f"{tag}: {len(frames)} frames (expected {num_frames})")
     times = []
     for f in frames:
         data = np.load(f)
-        expected = expected_frame_keys(emission)
+        expected = expected_frame_keys(emission, chemistry)
         missing, extra = expected - set(data.files), set(data.files) - expected
         check(
             not missing and not extra,
@@ -175,6 +199,33 @@ def frames(dir_a, dir_b, emission_rtol=0.0):
         )
 
 
+def chemistry(rundir, tag, log):
+    files = sorted(glob.glob(os.path.join(rundir, f"cgols_snapshots{tag}", "frame_*.npz")))
+    worst = max((float(np.max(np.load(f)["element_error"])) for f in files), default=np.inf)
+    check(worst <= ELEMENT_RTOL, f"{tag}: element_error of {len(files)} frames at most {worst:.1e} (<= {ELEMENT_RTOL:g})")
+    text = open(log).read()
+    unfinished = [line for line in text.splitlines() if "did not reach the end of their reaction step" in line]
+    check(not unfinished, f"{tag}: no reaction left cells unfinished" + (f" ({unfinished[0]})" if unfinished else ""))
+    # the order of the species in the state, as the driver prints it
+    match = re.search(r"\(\d+ species: ([^)]+)\)", text)
+    names = match.group(1).split() if match else []
+    check(bool(names) and set(names) <= set(SPECIES), f"{tag}: species of the network in the log: {' '.join(names)}")
+    if not names or not set(names) <= set(SPECIES):
+        return
+    # independent of cgols_chemistry.element_errors: the species are the last rows of the state, density the first
+    state = np.load(os.path.join(rundir, "data", "final", f"cgols_final_state{tag}.npy"))
+    species = dict(zip(names, state[-len(names):]))
+    check(all(np.min(n) >= 0.0 for n in species.values()), f"{tag}: final state: no negative species")
+    for element in ("H", "He", "C", "O", "Si"):
+        atoms = sum(SPECIES[name][0].get(element, 0) * n for name, n in species.items()) / state[0]
+        spread = float(np.max(atoms) / np.min(atoms) - 1.0)
+        check(spread <= ELEMENT_RTOL, f"{tag}: final state: {element} per unit mass the same in every cell to {spread:.1e}")
+    charge = np.abs(sum(SPECIES[name][1] * n for name, n in species.items()))
+    scale = sum(abs(SPECIES[name][1]) * n for name, n in species.items())
+    charge = float(np.max(charge / scale))
+    check(charge <= 1e-9, f"{tag}: final state: net charge per charged particle at most {charge:.1e}")
+
+
 def ranks(log0, log1):
     n0 = sum(line.startswith("[diag]") for line in open(log0))
     n1 = sum(line.startswith("[diag]") for line in open(log1))
@@ -206,6 +257,7 @@ if __name__ == "__main__":
             checkpoints=[int(s) for s in ckpts.split(",")] if ckpts else None,
             final="--no-final" not in options,
             emission=options.get("--emission", "0"),
+            chemistry="--chemistry" in options,
         )
     elif command == "same":
         same(positional[0], positional[1], float(options["--rtol"]) if "--rtol" in options else None)
@@ -213,6 +265,8 @@ if __name__ == "__main__":
         differs(positional[0], positional[1], float(options["--rtol"]))
     elif command == "frames":
         frames(positional[0], positional[1], emission_rtol=float(options.get("--emission-rtol", 0)))
+    elif command == "chemistry":
+        chemistry(positional[0], positional[1], positional[2])
     elif command == "ranks":
         ranks(positional[0], positional[1])
     else:

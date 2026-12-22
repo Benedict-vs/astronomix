@@ -1,4 +1,5 @@
 #!/bin/bash
+# CGOLS_TAG_PREFIX (optional, default empty): prefixes the run tag CGOLS_RUN_TAG given to this runner (_port with _chem512 -> _port_chem512); all output paths follow it.
 #SBATCH --job-name=cgols_chem
 #SBATCH --account=hk-project-pai00101
 #SBATCH --partition=gpu-b200
@@ -32,7 +33,7 @@
 #
 # Tests (tags: _chem<dim><gpu>x<gpus>t<k>): 2.5 Myr on the frame grid of a full
 # run (frames 1.25 Myr apart: NUM_SNAPSHOTS 2 for END_FRACTION 1/30), no
-# checkpoints. Passed 2026-12-05 on 4 GB200 (dev-gpu-b200): 256^3 job 144016,
+# checkpoints. Passed 2026-12-05 (code before the upstream port) on 4 GB200 (dev-gpu-b200): 256^3 job 144016,
 # 81 s, frames at 2.5 Myr equal to the 1-GPU local run _chem256fuv_v3 in 99 %
 # of the cells to 1e-4; 512^3 job 144019, 107 steps in 624 s.
 #   sbatch --partition=dev-gpu-b200 \
@@ -57,7 +58,7 @@ export CGOLS_SOLVER=fd
 export CGOLS_X64=1
 export CGOLS_CHEMISTRY=1
 export CGOLS_DIM="${CGOLS_DIM:?set CGOLS_DIM}"
-export CGOLS_RUN_TAG="${CGOLS_RUN_TAG:?set CGOLS_RUN_TAG}"
+export CGOLS_RUN_TAG="${CGOLS_TAG_PREFIX:-}${CGOLS_RUN_TAG:?set CGOLS_RUN_TAG}"
 export CGOLS_END_FRACTION="${CGOLS_END_FRACTION:-1}"
 export CGOLS_NUM_SNAPSHOTS="${CGOLS_NUM_SNAPSHOTS:-60}"
 export CGOLS_IC_MODE="${CGOLS_IC_MODE:-insitu}"

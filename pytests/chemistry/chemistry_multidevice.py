@@ -5,11 +5,15 @@ with thermochemistry in a small periodic box with a moving over-dense blob,
 once on one device and once split along x over ``N`` devices with the mesh
 ``time_integration`` is given through ``sharding`` (the mesh context of
 ``_pallas_helpers``; the reaction then runs in a ``shard_map`` over that mesh,
-see ``_iteration_level_updates``). ``--solver fv`` (default) is the
-finite-volume solver, ``--solver fd`` the finite-difference solver, which moves
-the species as abundances per unit mass (``_species_transport.py``; its
-stencils cross the device boundaries through the same halo exchange as the
-hydro).
+see ``_modules/_chemistry/_reaction_step.py``). The solver is the
+finite-difference solver, which moves the species as abundances per unit mass
+(``_species_transport.py``; its stencils cross the device boundaries through the
+same halo exchange as the hydro). ``--solver fd`` (default) names it; the
+finite-volume solver of this astronomix has no species transport
+(port/PORT_SPEC.md, D9), so ``--solver fv``, the default before the port to the
+upstream API, stops with a message. The pytest version of the one-step
+comparison is ``test_sharded_equals_one_device`` in
+``pytests/port/test_chemistry_port.py``.
 
 Two comparisons, each for the chosen solver:
 
@@ -29,9 +33,11 @@ gradsolve and warp-lang, see ``requirements-chemistry.txt``)::
 
     python pytests/chemistry/chemistry_multidevice.py --cpu 2 --kernel   # 2 emulated CPU devices
     python pytests/chemistry/chemistry_multidevice.py 2 --kernel         # 2 free GPUs (autocvd)
-    python pytests/chemistry/chemistry_multidevice.py --cpu 2 --kernel --solver fd
     python pytests/chemistry/chemistry_multidevice.py --cpu 2 --cells 8 \\
         --krome-network /path/to/react_galaxy_ism_plus --krome-data /path/to/krome/data
+
+The numbers below were measured with the fork's library before the port to the
+upstream API; those without ``--solver fd`` used its finite-volume solver.
 
 Checked on 2026-11-17 with emulated CPU devices: one step agrees to rounding
 with the Warp kernel on 2 and on 4 devices (1.8e-15 dex in the species, 6e-16
@@ -90,7 +96,8 @@ parser.add_argument("devices", type=int, help="number of devices the box is spli
 parser.add_argument("--cpu", action="store_true", help="emulate the devices on the CPU")
 parser.add_argument("--kernel", action="store_true", help="gradsolve Warp kernel instead of the vmapped Kvaerno5")
 parser.add_argument("--cells", type=int, default=16, help="cells per axis")
-parser.add_argument("--solver", choices=("fv", "fd"), default="fv", help="finite-volume (default) or finite-difference solver")
+parser.add_argument("--solver", choices=("fv", "fd"), default="fd", help="finite-difference solver (default); "
+                    "fv is refused: the finite-volume solver does not transport the chemical species")
 parser.add_argument("--krome-network", default=None, help="a network file in the KROME format instead of the carbox network")
 parser.add_argument("--krome-data", default=None, help="the data folder of a KROME installation (with --krome-network)")
 parser.add_argument("--rtol", type=float, default=1.0e-6, help="relative tolerance of the stiff solver")
@@ -98,6 +105,9 @@ parser.add_argument("--atol", type=float, default=1.0e-12, help="absolute tolera
 parser.add_argument("--steps", type=int, default=0, help="also compare after this many fixed steps")
 parser.add_argument("--radiation", action="store_true", help="a radiation field per cell: a point source in the middle of the box")
 arguments = parser.parse_args()
+if arguments.solver == "fv":
+    parser.error("--solver fv: the chemistry runs with the finite-difference solver only; the fork's old finite-volume "
+                 "species transport was not ported to the upstream API (port/PORT_SPEC.md, D9)")
 
 if arguments.cpu:
     os.environ["CUDA_VISIBLE_DEVICES"] = ""
@@ -135,9 +145,7 @@ from astronomix import (
 )
 from astronomix._modules._cooling._cooling import get_pressure_from_temperature
 from astronomix.option_classes.simulation_config import (
-    DOUBLE_PRECISION,
     FINITE_DIFFERENCE,
-    FINITE_VOLUME,
     NATIVE_JAX,
     PERIODIC_BOUNDARY,
     VARAXIS,
@@ -247,9 +255,8 @@ def setup(t_end, fixed_steps):
         dimensionality=3,
         box_size=1.0,
         num_cells=NUM_CELLS,
-        solver_mode=FINITE_DIFFERENCE if arguments.solver == "fd" else FINITE_VOLUME,
+        solver_mode=FINITE_DIFFERENCE,
         backend_config=BackendConfig(backend=NATIVE_JAX),
-        numerical_precision=DOUBLE_PRECISION,
         boundary_settings=BoundarySettings(periodic, periodic, periodic),
         progress_bar=False,
         chemistry_config=chemistry_config,
@@ -345,7 +352,7 @@ def compare(label, t_end, fixed_steps):
 
 
 solver_label = "gradsolve Warp kernel" if arguments.kernel else "vmapped Kvaerno5"
-solver_label += ", finite-difference solver" if arguments.solver == "fd" else ", finite-volume solver"
+solver_label += ", finite-difference solver"
 if KROME:
     # the sound speed is nine times that of the cold box: steps and run are that much shorter
     solver_label += f", KROME network {os.path.basename(arguments.krome_network)}"
