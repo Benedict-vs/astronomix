@@ -4,7 +4,7 @@
 # grid and a short end time, a restart from a checkpoint (same final state and frames as the uninterrupted run, bit for
 # bit on one process; on a GPU the emission maps of the frames only to rounding, see EMISSION_RTOL), a run that is
 # already complete, a 2-process run (gloo on the CPU; frames from rank 0 only) and its restart, and 4-device sharded
-# runs (equal to one device to rounding).
+# runs (equal to one device to rounding; a resumed one equal to the uninterrupted sharded run bit for bit).
 #
 #   pytests/self_gravity/cgols/port_smoke.sh OUTDIR
 #
@@ -14,10 +14,11 @@
 #
 # Environment (defaults for the CPU):
 #   SMOKE_ONLY       names of the runs to do, space-separated (default: all, in this order):
-#                    A A_restart A_restart3 A_latest A_done A_oldckpt mp2 mp2_restart sharded4 sharded4_restart B
-#                    B_restart C C_restart Clocal FV FV_restart3 FV_sharded4 FV_ppm FV_ppm_sharded4
-#                    FV_ppm_sharded4_restart (the A_* runs, mp2, sharded4 and sharded4_restart compare with A; B_restart
-#                    with B; C_restart with C; FV_restart3 and FV_sharded4 with FV; FV_ppm must differ from FV;
+#                    A A_restart A_restart3 A_latest A_done A_oldckpt mp2 mp2_restart sharded4 sharded4_restart
+#                    sharded4_resume B B_restart C C_restart Clocal FV FV_restart3 FV_sharded4 FV_ppm FV_ppm_sharded4
+#                    FV_ppm_sharded4_restart (the A_* runs, mp2, sharded4 and sharded4_restart compare with A;
+#                    sharded4_resume with a sharded run of its own, bit for bit; B_restart with B; C_restart with C;
+#                    FV_restart3 and FV_sharded4 with FV; FV_ppm must differ from FV;
 #                    FV_ppm_sharded4_restart compares with FV_ppm). A and FV keep every checkpoint
 #                    (CGOLS_CHECKPOINT_KEEP=0) for the restarts from step NSNAP - 1, whose time the upstream clock can
 #                    leave one float32 unit off the frame grid; the other runs check main's retention (every second
@@ -67,7 +68,7 @@ DIM=${DIM:-32}
 END=${END:-0.08}
 NSNAP=${NSNAP:-4}
 DEVICE=${SMOKE_DEVICE:-cpu}
-ONLY=${SMOKE_ONLY:-A A_restart A_restart3 A_latest A_done A_oldckpt mp2 mp2_restart sharded4 sharded4_restart B B_restart C C_restart Clocal FV FV_restart3 FV_sharded4 FV_ppm FV_ppm_sharded4 FV_ppm_sharded4_restart}
+ONLY=${SMOKE_ONLY:-A A_restart A_restart3 A_latest A_done A_oldckpt mp2 mp2_restart sharded4 sharded4_restart sharded4_resume B B_restart C C_restart Clocal FV FV_restart3 FV_sharded4 FV_ppm FV_ppm_sharded4 FV_ppm_sharded4_restart}
 # Sharded against one device: the in-situ IC built in a jit with out_shardings differs from the one-device build by
 # rounding (4e-8), and the wind onset amplifies it to ~1e-6 of the largest density / pressure and ~1e-3 of the largest
 # velocity at 6 Myr (main itself: 1.2e-6 and 8.5e-4 on the same run). SHARDED_RTOL bounds max |diff| / max |value| per
@@ -302,6 +303,19 @@ if wants sharded4_restart; then
     if run sharded4_restart CGOLS_RUN_TAG=_portA4_r "${SHARD_ENV[@]}" \
             CGOLS_RESTART_FROM="$OUT/A/data/cgols_checkpoints_portA" CGOLS_RESTART_STEP=2; then
         check same "$(final A _portA)" "$(final sharded4_restart _portA4_r)" --rtol "$SHARDED_RESTART_RTOL"
+    fi
+fi
+# A sharded run and its restart from its own checkpoint of step 2, as the production legs are: bit for bit. On a frame
+# grid of its own (NSNAP, END and sharded4 not used): five frames to 7.5 Myr, where the end of segment 3 recomputed
+# from the restart time is one float32 unit off, so that the segment ends cgols.py hands to a restart matter.
+if wants sharded4_resume; then
+    SHARD_ENV=(CGOLS_SHARD_SPLIT="(1, 2, 2, 1)" CGOLS_NUM_SNAPSHOTS=5 CGOLS_END_FRACTION=0.1)
+    [ "$DEVICE" = cpu ] && SHARD_ENV+=(XLA_FLAGS=--xla_force_host_platform_device_count=4)
+    if run sharded4_whole CGOLS_RUN_TAG=_portA4_w "${SHARD_ENV[@]}" && run sharded4_resume CGOLS_RUN_TAG=_portA4_s \
+            "${SHARD_ENV[@]}" CGOLS_RESTART_FROM="$OUT/sharded4_whole/data/cgols_checkpoints_portA4_w" \
+            CGOLS_RESTART_STEP=2; then
+        check same "$(final sharded4_whole _portA4_w)" "$(final sharded4_resume _portA4_s)"
+        check_frames "$OUT/sharded4_whole/cgols_snapshots_portA4_w" "$OUT/sharded4_resume/cgols_snapshots_portA4_s"
     fi
 fi
 
