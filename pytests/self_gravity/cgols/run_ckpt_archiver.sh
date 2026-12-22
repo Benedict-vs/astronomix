@@ -15,7 +15,10 @@
 # the run deletes its own entry). Polls every 5 min while the watched jobs are
 # queued or running, then does a final pass and exits. A step counts as
 # completed once Orbax has written its _CHECKPOINT_METADATA (it commits by
-# renaming a temporary dir, so a digit-only dir is final).
+# renaming a temporary dir, so a digit-only dir is final). The record of the
+# legs' switches beside the run's checkpoints (<checkpoint dir>.numerics.json,
+# written by cgols.py; older runs have none) is copied along on every pass: a
+# leg replaces it when it starts.
 #   sbatch --export=ALL,ARCHIVE_TAG=_B2048,ARCHIVE_WATCH_JOBS=144754 run_ckpt_archiver.sh
 TAG="${ARCHIVE_TAG:?set ARCHIVE_TAG}"
 JOBS="${ARCHIVE_WATCH_JOBS:?set ARCHIVE_WATCH_JOBS}"
@@ -36,6 +39,9 @@ archive_once() {
             rm -rf "$A/.$d.tmp"
         fi
     done
+    if [ -e "$C.numerics.json" ]; then
+        cp -p "$C.numerics.json" "$A.numerics.json" || echo "$(date -Is) FAILED to copy $C.numerics.json" >&2
+    fi
 }
 
 echo "$(date -Is) watching jobs $JOBS, $C -> $A"
