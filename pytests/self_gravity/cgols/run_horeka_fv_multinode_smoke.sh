@@ -1,4 +1,5 @@
 #!/bin/bash
+# CGOLS_TAG_PREFIX (optional, default empty): prefixes every run tag this runner sets (_port -> _port_fvmn_v128_s8); tags and paths follow it.
 #SBATCH --job-name=fvmn_smoke
 #SBATCH --account=hk-project-pai00101
 #SBATCH --partition=gpu-h200
@@ -65,6 +66,7 @@ echo "Running on nodes: $SLURM_JOB_NODELIST ($SLURM_JOB_PARTITION)"
 cd "$CGOLS_DIR" || exit 1
 OUT=cgols_logs/fvmn_${SLURM_JOB_ID}
 mkdir -p "$OUT"
+P="${CGOLS_TAG_PREFIX:-}"; export CGOLS_TAG_PREFIX="$P"   # run-tag prefix, e.g. _port
 export CGOLS_SOLVER=fv CGOLS_RIEMANN=hllc CGOLS_FV_RECON=plm CGOLS_IC_MODE=insitu \
        CGOLS_CHECKPOINT_EVERY=0 CGOLS_RESTART_FROM=""
 BENCH_STEPS="${SMOKE_BENCH_STEPS:-50}"
@@ -125,20 +127,20 @@ summary(){
 }
 
 V128="CGOLS_DIM=128 CGOLS_END_FRACTION=0.1 CGOLS_NUM_SNAPSHOTS=10"
-B1024="CGOLS_DIM=1024 CGOLS_BENCH_STEPS=$BENCH_STEPS CGOLS_END_FRACTION=$BENCH_FRACTION CGOLS_RUN_TAG=_fvmn_bench"
+B1024="CGOLS_DIM=1024 CGOLS_BENCH_STEPS=$BENCH_STEPS CGOLS_END_FRACTION=$BENCH_FRACTION CGOLS_RUN_TAG=${P}_fvmn_bench"
 
 # shellcheck disable=SC2086
 {
-run v128_s1 6m 1 1 $V128 CGOLS_SHARD_SPLIT="(1, 1, 1, 1)" CGOLS_RUN_TAG=_fvmn_v128_s1
-run v128_s8 6m 2 8 $V128 CGOLS_SHARD_SPLIT="(1, 8, 1, 1)" CGOLS_RUN_TAG=_fvmn_v128_s8
-python cgols_fv_validate_compare.py --pair _fvmn_v128_s1 _fvmn_v128_s8 > "$OUT/compare.txt" 2>&1
+run v128_s1 6m 1 1 $V128 CGOLS_SHARD_SPLIT="(1, 1, 1, 1)" CGOLS_RUN_TAG=${P}_fvmn_v128_s1
+run v128_s8 6m 2 8 $V128 CGOLS_SHARD_SPLIT="(1, 8, 1, 1)" CGOLS_RUN_TAG=${P}_fvmn_v128_s8
+python cgols_fv_validate_compare.py --pair ${P}_fvmn_v128_s1 ${P}_fvmn_v128_s8 > "$OUT/compare.txt" 2>&1
 summary
 run b1024_s421 7m 2 8 $B1024 CGOLS_SHARD_SPLIT="(1, 4, 2, 1)"
 run b1024_s8 7m 2 8 $B1024 CGOLS_SHARD_SPLIT="(1, 8, 1, 1)"
 SCRIPT=cgols_ckpt_io_bench.py run ckpt_io 6m 2 8 CKPT_BENCH_SPLIT="(1, 4, 2, 1)"
 run b1024_s221_1n 6m 1 4 $B1024 CGOLS_SHARD_SPLIT="(1, 2, 2, 1)"
-run v128_s421 5m 2 8 $V128 CGOLS_SHARD_SPLIT="(1, 4, 2, 1)" CGOLS_RUN_TAG=_fvmn_v128_s421
-python cgols_fv_validate_compare.py --pair _fvmn_v128_s1 _fvmn_v128_s8 _fvmn_v128_s1 _fvmn_v128_s421 \
+run v128_s421 5m 2 8 $V128 CGOLS_SHARD_SPLIT="(1, 4, 2, 1)" CGOLS_RUN_TAG=${P}_fvmn_v128_s421
+python cgols_fv_validate_compare.py --pair ${P}_fvmn_v128_s1 ${P}_fvmn_v128_s8 ${P}_fvmn_v128_s1 ${P}_fvmn_v128_s421 \
   > "$OUT/compare.txt" 2>&1
 summary
 }

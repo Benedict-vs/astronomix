@@ -1,4 +1,5 @@
 #!/bin/bash
+# CGOLS_TAG_PREFIX (optional, default empty): prefixes every run tag this runner sets (_port -> run tag _port_dev, IC file cgols_initial_state_port_d512.npy); tags and paths follow it.
 #SBATCH --job-name=cgols_dev
 #SBATCH --account=hk-project-pai00101
 #SBATCH --partition=dev-gpu-h100
@@ -47,7 +48,9 @@ echo "GPUs: $CUDA_VISIBLE_DEVICES"
 nvidia-smi -L
 
 # build the 512 ICs once, then a 5-step benchmark on the sharded path
-IC_FILE="data/initial/cgols_initial_state_d${CGOLS_DIM}.npy"
+P="${CGOLS_TAG_PREFIX:-}"   # run-tag prefix, e.g. _port: own run tag and own IC files
+if [ -n "$P" ]; then export CGOLS_RUN_TAG="${P}_dev" CGOLS_IC_TAG="${P}_d${CGOLS_DIM}"; fi
+IC_FILE="data/initial/cgols_initial_state${CGOLS_IC_TAG:-_d${CGOLS_DIM}}.npy"
 [ -f "$IC_FILE" ] || CGOLS_CREATE_IC=1 CGOLS_SHARD_SPLIT="(1, 1, 1, 1)" python cgols.py
 CGOLS_BENCH_STEPS=5 CGOLS_SHARD_SPLIT="$BENCH_SPLIT" python cgols.py \
     && echo "DEV VALIDATION PASSED" || echo "DEV VALIDATION FAILED (see .err)"

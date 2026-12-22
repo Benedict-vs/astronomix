@@ -1,4 +1,5 @@
 #!/bin/bash
+# CGOLS_TAG_PREFIX (optional, default empty): prefixes every run tag this runner sets (_port -> _port_pre_v256_full_s8); tags and paths follow it.
 #SBATCH --job-name=c2048_pre
 #SBATCH --account=hk-project-pai00101
 #SBATCH --partition=gpu-h200
@@ -73,6 +74,7 @@ echo "Running on nodes: $SLURM_JOB_NODELIST ($SLURM_JOB_PARTITION)"
 cd "$CGOLS_DIR" || exit 1
 OUT=cgols_logs/pre_${SLURM_JOB_ID}
 mkdir -p "$OUT"
+P="${CGOLS_TAG_PREFIX:-}"; export CGOLS_TAG_PREFIX="$P"   # run-tag prefix, e.g. _port
 export CGOLS_FEEDBACK=clusters CGOLS_IC_MODE=insitu CGOLS_RESTART_FROM="" CGOLS_EMISSION_FRAMES=0
 STEP_LIMIT="${PRE_STEP_LIMIT:-6m}"
 BENCH_LIMIT="${PRE_BENCH_LIMIT:-18m}"
@@ -134,9 +136,9 @@ summary(){
 
 compare(){
   local pairs=()
-  [ -f "$OUT/v256_full_s8.log" ] && pairs+=(_pre_v256_full_s1 _pre_v256_full_s8)
-  [ -f "$OUT/v256_full_s8r.log" ] && pairs+=(_pre_v256_full_s8 _pre_v256_full_s8r)
-  [ -f "$OUT/v256_local_s8.log" ] && pairs+=(_pre_v256_full_s8 _pre_v256_local_s8)
+  [ -f "$OUT/v256_full_s8.log" ] && pairs+=(${P}_pre_v256_full_s1 ${P}_pre_v256_full_s8)
+  [ -f "$OUT/v256_full_s8r.log" ] && pairs+=(${P}_pre_v256_full_s8 ${P}_pre_v256_full_s8r)
+  [ -f "$OUT/v256_local_s8.log" ] && pairs+=(${P}_pre_v256_full_s8 ${P}_pre_v256_local_s8)
   [ "${#pairs[@]}" -gt 0 ] && python cgols_fv_validate_compare.py --pair "${pairs[@]}" > "$OUT/compare.txt" 2>&1
   summary
 }
@@ -144,28 +146,28 @@ compare(){
 # One checkpoint per frame, all kept, in every v256 run: the same segments and
 # so the same time steps everywhere, and checkpoint 3 for the restart.
 V256="CGOLS_DIM=256 CGOLS_END_FRACTION=0.107 CGOLS_NUM_SNAPSHOTS=4 CGOLS_CHECKPOINT_EVERY=1 CGOLS_CHECKPOINT_KEEP=0"
-B1024="CGOLS_DIM=1024 CGOLS_BENCH_STEPS=$BENCH_STEPS CGOLS_END_FRACTION=$BENCH_FRACTION CGOLS_CLUSTER_START_MYR=0 CGOLS_CHECKPOINT_EVERY=0 CGOLS_RUN_TAG=_pre_bench"
+B1024="CGOLS_DIM=1024 CGOLS_BENCH_STEPS=$BENCH_STEPS CGOLS_END_FRACTION=$BENCH_FRACTION CGOLS_CLUSTER_START_MYR=0 CGOLS_CHECKPOINT_EVERY=0 CGOLS_RUN_TAG=${P}_pre_bench"
 S1='CGOLS_SHARD_SPLIT=(1, 1, 1, 1)'
 S4='CGOLS_SHARD_SPLIT=(1, 2, 2, 1)'
 S8='CGOLS_SHARD_SPLIT=(1, 4, 2, 1)'
-CKPT_S8="$CGOLS_DIR/data/cgols_checkpoints_pre_v256_full_s8"
+CKPT_S8="$CGOLS_DIR/data/cgols_checkpoints${P}_pre_v256_full_s8"
 
 # shellcheck disable=SC2086
 {
 if want v256; then
-  run v256_full_s1 "$STEP_LIMIT" 1 1 $V256 "$S1" CGOLS_CLUSTER_KERNEL=full CGOLS_RUN_TAG=_pre_v256_full_s1
-  run v256_full_s8 "$STEP_LIMIT" 2 8 $V256 "$S8" CGOLS_CLUSTER_KERNEL=full CGOLS_RUN_TAG=_pre_v256_full_s8
+  run v256_full_s1 "$STEP_LIMIT" 1 1 $V256 "$S1" CGOLS_CLUSTER_KERNEL=full CGOLS_RUN_TAG=${P}_pre_v256_full_s1
+  run v256_full_s8 "$STEP_LIMIT" 2 8 $V256 "$S8" CGOLS_CLUSTER_KERNEL=full CGOLS_RUN_TAG=${P}_pre_v256_full_s8
   compare
 fi
 if want restart; then
   # Into a tag of its own, so the uninterrupted run stays untouched; the restore
   # code is the one CGOLS_RESTART_FROM=latest uses.
-  run v256_full_s8r "$STEP_LIMIT" 2 8 $V256 "$S8" CGOLS_CLUSTER_KERNEL=full CGOLS_RUN_TAG=_pre_v256_full_s8r \
+  run v256_full_s8r "$STEP_LIMIT" 2 8 $V256 "$S8" CGOLS_CLUSTER_KERNEL=full CGOLS_RUN_TAG=${P}_pre_v256_full_s8r \
       "CGOLS_RESTART_FROM=$CKPT_S8" CGOLS_RESTART_STEP=3
   compare
 fi
 if want local; then
-  run v256_local_s8 "$STEP_LIMIT" 2 8 $V256 "$S8" CGOLS_CLUSTER_KERNEL=local CGOLS_RUN_TAG=_pre_v256_local_s8
+  run v256_local_s8 "$STEP_LIMIT" 2 8 $V256 "$S8" CGOLS_CLUSTER_KERNEL=local CGOLS_RUN_TAG=${P}_pre_v256_local_s8
   compare
 fi
 want b4 && run b1024_full_s4 "$BENCH_LIMIT" 1 4 $B1024 "$S4" CGOLS_CLUSTER_KERNEL=full

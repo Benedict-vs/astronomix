@@ -1,4 +1,5 @@
 #!/bin/bash
+# CGOLS_TAG_PREFIX (optional, default empty): prefixes every run tag this runner sets (_port -> _port_fvval_v128plm_s11, _port_bench); tags and paths follow it.
 #SBATCH --job-name=fvval
 #SBATCH --account=hk-project-pai00101
 #SBATCH --partition=gpu-h200
@@ -58,6 +59,7 @@ nvidia-smi -L
 cd "$CGOLS_DIR" || exit 1
 OUT=cgols_logs/fvval_${SLURM_JOB_ID}
 mkdir -p "$OUT"
+P="${CGOLS_TAG_PREFIX:-}"; export CGOLS_TAG_PREFIX="$P"   # run-tag prefix, e.g. _port
 export CGOLS_IC_MODE=insitu CGOLS_CHECKPOINT_EVERY=0 CGOLS_RESTART_FROM="" CGOLS_RIEMANN=hllc
 
 run(){   # $1 = name, $2 = time limit, rest = env assignments
@@ -81,8 +83,8 @@ for recon in $RECONS; do
   for split in "1, 1, 1, 1" "1, 2, 2, 1"; do
     n=v128${recon}_s$(echo "$split" | tr -d ' ,' | sed 's/^1//;s/1$//')
     run "$n" 15m CGOLS_SOLVER=fv CGOLS_FV_RECON=$recon CGOLS_DIM=128 CGOLS_END_FRACTION=0.1 \
-        CGOLS_SHARD_SPLIT="($split)" CGOLS_RUN_TAG=_fvval_$n
-    TAGS+=("_fvval_$n")
+        CGOLS_SHARD_SPLIT="($split)" CGOLS_RUN_TAG=${P}_fvval_$n
+    TAGS+=("${P}_fvval_$n")
   done
 done
 # TAGS = (s11 s22) per reconstruction: with both, the four-tag mode (+ PPM/PLM for scale); else unsharded vs sharded.
@@ -96,11 +98,11 @@ cat "$OUT/compare.txt"
 # 2. memory + s/step at (1,2,2,1)
 for dim in ${FVVAL_DIMS:-512 1024}; do
   run b${dim}fvplm 20m CGOLS_SOLVER=fv CGOLS_FV_RECON=plm CGOLS_DIM=$dim CGOLS_BENCH_STEPS=10 \
-      CGOLS_SHARD_SPLIT="(1, 2, 2, 1)" CGOLS_RUN_TAG=_bench
+      CGOLS_SHARD_SPLIT="(1, 2, 2, 1)" CGOLS_RUN_TAG=${P}_bench
   wants_recon ppm && run b${dim}fvppm 20m CGOLS_SOLVER=fv CGOLS_FV_RECON=ppm CGOLS_DIM=$dim CGOLS_BENCH_STEPS=10 \
-      CGOLS_SHARD_SPLIT="(1, 2, 2, 1)" CGOLS_RUN_TAG=_bench
+      CGOLS_SHARD_SPLIT="(1, 2, 2, 1)" CGOLS_RUN_TAG=${P}_bench
   run b${dim}fd 20m CGOLS_SOLVER=fd CGOLS_DIM=$dim CGOLS_BENCH_STEPS=5 \
-      CGOLS_SHARD_SPLIT="(1, 2, 2, 1)" CGOLS_RUN_TAG=_bench
+      CGOLS_SHARD_SPLIT="(1, 2, 2, 1)" CGOLS_RUN_TAG=${P}_bench
 done
 
 {

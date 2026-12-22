@@ -7,16 +7,31 @@ figures, frames and npz. The list is `comm -23` of the two `git ls-tree` listing
 Classes:
 - **a**: runs the library or cgols.py (imports `astronomix` or `cgols`, runs `cgols.py`, calls private names, or
   writes/reads checkpoints for a run). Brought onto the port in commit "Port G2: scripts from main 16ee5301,
-  unmodified" and adapted in the next commit where the port needs it. 62 files.
+  unmodified" and adapted in the next commit where the port needs it. 82 files: 62 from the first G2 commits, plus
+  (review M1, commit "Port G2 review") 20 files an (a) file or runner names or imports, copied unmodified:
+  `cgols_fv_validate_compare.py` and `merge_b_analysis.py` (named by the HoreKa runners); for
+  `paper_exports/paper1_numbers.py` the modules it imports (`cgols_cost_accuracy`, `_extra`, `cgols_fv_riemann`,
+  `cgols_fvfd_statistics`, `cgols_fvfd_synthesis`, `cgols_scheme_convergence`, `cgols_structure_3d_plots`,
+  `paper_exports/export.py`), the scripts it names (`cgols_sensitivity_rings`, `cgols_model_c_compare`,
+  `cgols_outflow_per_radius`, `cgols_cluster_number_scaling`, `cgols_fv_precision`) and its data
+  (`paper1_software.yaml`, `paper1/manifest.yaml`, `paper_exports/.gitignore`); for `cgols_scaling.py plot` its
+  results JSON and table.
+  `port/g2/check_runner_env.py` now asserts that every file a runner or cgols script names or imports is on the
+  branch (only `cgols_chemistry.py` is known absent: chemistry, ported in parallel).
 - **b**: no run-time use of the library (frames, diag logs, caches, npz, plots, paper exports, cost tools, docs,
   figures, data), or only through an (a) module. Not copied: they arrive with the merge at the switch (PORT_SPEC 6).
-  68 scripts/docs/data + 1324 figure-type files.
+  48 scripts/docs/data + 1324 figure-type files.
 - **c**: superseded by the port or removed upstream. 36 files. The upstream-removed ones are unchanged on main
-  since the merge base `0b40b327`, so the merge deletes them without a conflict.
+  since the merge base `0b40b327`, so the merge deletes them without a conflict. Two are fork-added and superseded
+  (`pytests/cooling/cie_cooling.py`, `pytests/hydrodynamics/diagnostics_interval.py`): main added them, so the
+  merge keeps them unless the merge commit removes them with `git rm`.
 - **chem**: chemistry, ported in parallel (not this task). 23 files.
 
 ## Results in short
 
+- Untracked in the main checkout (not on `origin/main`, so not in this list): `cgols_mock_ifu.py`,
+  `cgols_setup_render.py`, `cgols_setup_rotate.py`. If they get committed to main before the switch, they need
+  the same check (library use, files they name: `check_runner_env.py`) and a class here.
 - Library use that changed: the solver switches moved into `config.solver_config` (`FDSolverConfig` /
   `FVSolverConfig`): `SimulationConfig(dual_energy=...)` (9 analysis scripts) and `config._replace(weno_z=...,
   weno_ad_frozen_weights=...)` (2 sensitivity scripts) fail on the port; the old FV modules
@@ -30,9 +45,16 @@ Classes:
   `cgols_final_to_checkpoint.py` already wrote the port's tree; the round trip is bit for bit.
 - Enum integers: no script or cost record stores raw integers of the time integrator, limiter or Riemann solver
   (the cost tools store the `CGOLS_*` env strings). Nothing to map.
-- Runner switches: `port/g2/check_runner_env.py` (all 31 runners incl. gpuq/): 312 literal assignments accepted by
-  the driver, 62 dynamic (name checked), no UNKNOWN switch; REJECTED only on the PPM line of
-  `run_horeka_fv_validate.sh`, which now runs only when asked for and carries a `# port-note`.
+- Runner switches: `port/g2/check_runner_env.py` (all 38 shell files of the cgols folder incl. gpuq/, 31 with
+  assignments): 372 literal assignments accepted by the driver, 84 dynamic (name checked), no UNKNOWN switch;
+  REJECTED only in comment lines and on the PPM line of `run_horeka_fv_validate.sh`, which runs only when asked
+  for and carries a `# port-note`. The same run asserts that every file the runners and the 87 cgols Python
+  scripts name or import is on the branch, and (`--tag-dry-run _port`) that with `CGOLS_TAG_PREFIX=_port` every
+  run tag, resume folder and compared tag of `run_series_local.sh` and the L3 runners carries the prefix (the
+  runners run against stub python/srun/nvidia-smi on a scratch copy; their compare.py heredocs run for real).
+  Negative controls: the runners of `21f131d5` fail it (161 problems), hiding the added files fails the file check.
+- gpuq race: `port/g2/test_gpuq_race.sh` (fake nvidia-smi and python): 25 checks pass on the new gpuq.sh, 15 fail
+  on the old one (it ran the job on a card taken during the holder start).
 
 ## Class (b) files that read a format the port changes
 
@@ -84,7 +106,7 @@ chemistry plots (`cgols_chemistry_assessment/emission_vs_model_b/figures/soft_xr
 | `pytests/chemistry/test_radiation_field.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
 | `pytests/chemistry/test_unfinished_cells.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
 | `pytests/chemistry/test_warp_stiff_solver.py` | chem | chemistry (parallel task): needs cgols_chemistry / the chemistry module |
-| `pytests/cooling/cie_cooling.py` | c | superseded by the port's pytests/cooling/test_cie_cooling.py (M2) |
+| `pytests/cooling/cie_cooling.py` | c | fork-added, superseded (by the port's pytests/cooling/test_cie_cooling.py, M2): must be removed with `git rm` in the merge commit (main added it, so the merge keeps it otherwise) |
 | `pytests/cosmic_rays/test_cr_ad.py` | c | cosmic rays removed upstream (0527950c), not ported (PORT_SPEC 3) |
 | `pytests/cosmic_rays/test_cr_sedov.py` | c | cosmic rays removed upstream (0527950c), not ported (PORT_SPEC 3) |
 | `pytests/cosmic_rays/test_cr_shock_finder.py` | c | cosmic rays removed upstream (0527950c), not ported (PORT_SPEC 3) |
@@ -92,7 +114,7 @@ chemistry plots (`cgols_chemistry_assessment/emission_vs_model_b/figures/soft_xr
 | `pytests/differentiability/sensitivity.py` | c | upstream turned it into its pytest suite (8b691170, S10: test_*.py); unchanged on main since 0b40b327, so the merge deletes it |
 | `pytests/differentiability/test_cold_tangent.py` | c | upstream removed the Cas A machinery (7c6e1d84); unchanged on main |
 | `pytests/differentiability/test_entropy_label_sanitize.py` | c | upstream removed the Cas A machinery (7c6e1d84); unchanged on main |
-| `pytests/hydrodynamics/diagnostics_interval.py` | c | superseded by pytests/hydrodynamics/test_diagnostics_interval.py (C5) |
+| `pytests/hydrodynamics/diagnostics_interval.py` | c | fork-added, superseded (by pytests/hydrodynamics/test_diagnostics_interval.py, C5): must be removed with `git rm` in the merge commit (main added it, so the merge keeps it otherwise) |
 | `pytests/hydrodynamics/positivity_preserving_weno.py` | c | upstream turned it into its pytest suite (8b691170, S10: test_*.py); unchanged on main since 0b40b327, so the merge deletes it |
 | `pytests/hydrodynamics/shock_tube1D.py` | c | upstream turned it into its pytest suite (8b691170, S10: test_*.py); unchanged on main since 0b40b327, so the merge deletes it |
 | `pytests/hydrodynamics/sound_wave3D.py` | c | upstream turned it into its pytest suite (8b691170, S10: test_*.py); unchanged on main since 0b40b327, so the merge deletes it |
@@ -118,48 +140,48 @@ chemistry plots (`cgols_chemistry_assessment/emission_vs_model_b/figures/soft_xr
 | `pytests/self_gravity/cgols/cgols_cholla_compare.py` | a | adapted: as convergence_3d (`ce.FDSolverConfig`); measure on a port checkpoint OK |
 | `pytests/self_gravity/cgols/cgols_ckpt_io_bench.py` | a | adapted: `save_loop_checkpoint(..., driving_state=None)`, no PRNG key leaf; 4 CPU devices OK |
 | `pytests/self_gravity/cgols/cgols_cluster_n1000_compare.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
-| `pytests/self_gravity/cgols/cgols_cluster_number_scaling.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_cluster_number_scaling.py` | a | unchanged, needed by an (a) file: named by paper1_numbers; argv-driven (no --help), frames only |
 | `pytests/self_gravity/cgols/cgols_column_study.py` | a | unchanged: run OK |
 | `pytests/self_gravity/cgols/cgols_convergence_3d.py` | a | adapted: registry config `solver_config=FDSolverConfig(dual_energy=...)`; run on port checkpoints OK |
 | `pytests/self_gravity/cgols/cgols_cooling_length.py` | a | adapted: as convergence_3d; run OK |
 | `pytests/self_gravity/cgols/cgols_cooling_length_plots.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
 | `pytests/self_gravity/cgols/cgols_cooling_operator_check.py` | a | unchanged: synthetic + port B checkpoint OK (8x8x16 synthetic: NaN gradient, same on main) |
-| `pytests/self_gravity/cgols/cgols_cost_accuracy.py` | b | imports cgols_convergence_3d lazily; import OK on port |
-| `pytests/self_gravity/cgols/cgols_cost_accuracy_extra.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_cost_accuracy.py` | a | unchanged, needed by an (a) file: imported by paper_exports/paper1_numbers.py; --help OK on a branch-only copy |
+| `pytests/self_gravity/cgols/cgols_cost_accuracy_extra.py` | a | unchanged, needed by an (a) file: imported by cgols_cost_accuracy; import OK |
 | `pytests/self_gravity/cgols/cgols_density_floor.py` | a | unchanged: --help; needs the production A-series data |
 | `pytests/self_gravity/cgols/cgols_diag_analyse.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
 | `pytests/self_gravity/cgols/cgols_emission.py` | a | adapted: as convergence_3d; run OK (maps, L_X) |
 | `pytests/self_gravity/cgols/cgols_fig12_recreation.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
 | `pytests/self_gravity/cgols/cgols_final_to_checkpoint.py` | a | adapted: docstring + note text: writes the port's checkpoint tree; round trip bit for bit (fp32, fp64) + driver resume equal |
 | `pytests/self_gravity/cgols/cgols_fv_fofc_census.py` | a | adapted: counter wraps `_finite_volume._stage._first_order_flux_correction` (new signature, `_flux_correction` helpers); finalize through `cgols.finalize_cgols_config`; run on port FV checkpoints OK |
-| `pytests/self_gravity/cgols/cgols_fv_precision.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
-| `pytests/self_gravity/cgols/cgols_fv_riemann.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
-| `pytests/self_gravity/cgols/cgols_fv_validate_compare.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_fv_precision.py` | a | unchanged, needed by an (a) file: named by paper1_numbers; --help OK |
+| `pytests/self_gravity/cgols/cgols_fv_riemann.py` | a | unchanged, needed by an (a) file: imported by cgols_fvfd_synthesis; import OK |
+| `pytests/self_gravity/cgols/cgols_fv_validate_compare.py` | a | unchanged, needed by an (a) file: named by run_horeka_fv_validate / fv_multinode_smoke / c2048_pretest / cluster_kernel_smoke (review M1); --pair on the G1 FV smoke frames (1 vs 4 devices, restart) OK |
 | `pytests/self_gravity/cgols/cgols_fv_vs_fd.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
-| `pytests/self_gravity/cgols/cgols_fvfd_statistics.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
-| `pytests/self_gravity/cgols/cgols_fvfd_synthesis.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_fvfd_statistics.py` | a | unchanged, needed by an (a) file: imported by paper1_numbers; --help OK |
+| `pytests/self_gravity/cgols/cgols_fvfd_synthesis.py` | a | unchanged, needed by an (a) file: imported by paper1_numbers / cgols_cost_accuracy; --help OK |
 | `pytests/self_gravity/cgols/cgols_mhd_compare.py` | a | unchanged: import OK (frames only) |
 | `pytests/self_gravity/cgols/cgols_mhd_field_evolution.py` | a | unchanged: --help OK; needs MHD frames |
 | `pytests/self_gravity/cgols/cgols_mhd_initial_field.py` | a | unchanged: CGOLS_MHD=1 D=32 IC + figure OK |
 | `pytests/self_gravity/cgols/cgols_mhd_static.py` | a | unchanged: import OK |
-| `pytests/self_gravity/cgols/cgols_model_c_compare.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
-| `pytests/self_gravity/cgols/cgols_outflow_per_radius.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_model_c_compare.py` | a | unchanged, needed by an (a) file: named by paper1_numbers; runs up to 'no frames' without production frames, as on main |
+| `pytests/self_gravity/cgols/cgols_outflow_per_radius.py` | a | unchanged, needed by an (a) file: named by paper1_numbers; --help OK |
 | `pytests/self_gravity/cgols/cgols_outflow_rates.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
 | `pytests/self_gravity/cgols/cgols_paper_slices.py` | a | unchanged: run on port frames OK |
 | `pytests/self_gravity/cgols/cgols_render.py` | a | unchanged: render of a port render_extract volume OK |
 | `pytests/self_gravity/cgols/cgols_render_extract.py` | a | adapted: as convergence_3d; run OK |
 | `pytests/self_gravity/cgols/cgols_render_timeorbit.py` | b | imports cgols_render; import OK |
 | `pytests/self_gravity/cgols/cgols_scaling/cgols_scaling.py` | a | unchanged: --help; parses `Time elapsed` / `Total size`, both printed by the port (2-step bench) |
-| `pytests/self_gravity/cgols/cgols_scaling/cgols_scaling_estimates.csv` | b | data / docs / config |
-| `pytests/self_gravity/cgols/cgols_scaling/cgols_scaling_results.json` | b | data / docs / config |
-| `pytests/self_gravity/cgols/cgols_scheme_convergence.py` | b | imports cgols_cost_accuracy; import OK |
+| `pytests/self_gravity/cgols/cgols_scaling/cgols_scaling_estimates.csv` | a | unchanged, needed by an (a) file: written by cgols_scaling.py plot (shipped on main) |
+| `pytests/self_gravity/cgols/cgols_scaling/cgols_scaling_results.json` | a | unchanged, needed by an (a) file: read by cgols_scaling.py plot; `plot` OK on a branch-only copy |
+| `pytests/self_gravity/cgols/cgols_scheme_convergence.py` | a | unchanged, needed by an (a) file: imported by paper1_numbers; --help OK |
 | `pytests/self_gravity/cgols/cgols_seed_scatter.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
 | `pytests/self_gravity/cgols/cgols_sensitivity.py` | a | adapted: WENO-Z switch via `config.solver_config` (FDSolverConfig); jvp run D=32 to 6 Myr on CPU OK |
 | `pytests/self_gravity/cgols/cgols_sensitivity_avg.py` | a | adapted: weno_z / weno_ad_frozen_weights via `solver_config`, FD only (FVSolverConfig has none); jvp run D=32 (frozen) OK |
-| `pytests/self_gravity/cgols/cgols_sensitivity_rings.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
+| `pytests/self_gravity/cgols/cgols_sensitivity_rings.py` | a | unchanged, needed by an (a) file: named by paper1_numbers (provenance + hint); runs up to its input (data/studies sensitivity npz), as on main |
 | `pytests/self_gravity/cgols/cgols_shell_fluxes.py` | a | adapted: as convergence_3d; run OK |
 | `pytests/self_gravity/cgols/cgols_structure_3d.py` | a | adapted: as convergence_3d; run OK |
-| `pytests/self_gravity/cgols/cgols_structure_3d_plots.py` | b | imports cgols_structure_3d (adapted); import OK |
+| `pytests/self_gravity/cgols/cgols_structure_3d_plots.py` | a | unchanged, needed by an (a) file: imported by cgols_cost_accuracy; import OK |
 | `pytests/self_gravity/cgols/cgols_subgrid_ranges.py` | a | adapted: as convergence_3d; run OK |
 | `pytests/self_gravity/cgols/cgols_vl2_probe.py` | a | adapted: probes `_finite_volume._integrators._fv_stage_pallas` / `_stage_pallas._fv_stage_pallas_local`; 4 CPU devices FV (1,2,2,1): 4 on-shard builds |
 | `pytests/self_gravity/cgols/cgols_xray_recipe_variants.py` | a | adapted: as convergence_3d; run OK |
@@ -200,12 +222,12 @@ chemistry plots (`cgols_chemistry_assessment/emission_vs_model_b/figures/soft_xr
 | `pytests/self_gravity/cgols/cost/incoming/ingested/2026-12-15_chem256hyb_job164491.json` | b | data / docs / config |
 | `pytests/self_gravity/cgols/hlo_collectives.py` | b | HLO text only |
 | `pytests/self_gravity/cgols/horeka2_setup.sh` | a | adapted: comment on the pyproject pins updated |
-| `pytests/self_gravity/cgols/merge_b_analysis.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
-| `pytests/self_gravity/cgols/paper_exports/.gitignore` | b | data / docs / config |
-| `pytests/self_gravity/cgols/paper_exports/export.py` | b | no library / cgols import (frames, diag logs, caches, npz, plotting) |
-| `pytests/self_gravity/cgols/paper_exports/paper1/manifest.yaml` | b | data / docs / config |
+| `pytests/self_gravity/cgols/merge_b_analysis.py` | a | unchanged, needed by an (a) file: named by run_horeka_b_analysis.sh (review M1); emission + coollen merge of 2 parts made by cgols_emission / cgols_cooling_length on the port's model-B checkpoints OK |
+| `pytests/self_gravity/cgols/paper_exports/.gitignore` | a | unchanged, needed by an (a) file: keeps the export lock files out of git (with export.py) |
+| `pytests/self_gravity/cgols/paper_exports/export.py` | a | unchanged, needed by an (a) file: imported by paper1_numbers; paper1_numbers --help OK on a branch-only copy |
+| `pytests/self_gravity/cgols/paper_exports/paper1/manifest.yaml` | a | unchanged, needed by an (a) file: the export paper1_numbers reads and rewrites |
 | `pytests/self_gravity/cgols/paper_exports/paper1_numbers.py` | a | unchanged: --help OK (ASGARD export; lazy emission import, D11 unchanged) |
-| `pytests/self_gravity/cgols/paper_exports/paper1_software.yaml` | b | data / docs / config |
+| `pytests/self_gravity/cgols/paper_exports/paper1_software.yaml` | a | unchanged, needed by an (a) file: read by paper1_numbers (software_versions block) |
 | `pytests/self_gravity/cgols/run_aseries_timing.sh` | a | unchanged: legacy local timing runner; switches OK, not adapted |
 | `pytests/self_gravity/cgols/run_bseries_local.sh` | a | unchanged: legacy local B runner; switches OK, not adapted |
 | `pytests/self_gravity/cgols/run_cgols_bench.sh` | a | unchanged: bash -n + switch check OK |

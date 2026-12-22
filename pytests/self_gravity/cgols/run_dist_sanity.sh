@@ -1,4 +1,5 @@
 #!/bin/bash
+# CGOLS_TAG_PREFIX: this runner sets no run tag and writes no cgols output (nothing to prefix).
 #SBATCH --job-name=cgols_distsanity
 #SBATCH --account=hk-project-pai00101
 #SBATCH --partition=dev-gpu-h100

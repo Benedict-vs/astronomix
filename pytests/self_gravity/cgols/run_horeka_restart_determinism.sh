@@ -1,4 +1,5 @@
 #!/bin/bash
+# CGOLS_TAG_PREFIX (optional, default empty): prefixes every run tag this runner sets (_port -> _port_det_c4a); tags and paths follow it.
 #SBATCH --job-name=c_detrst
 #SBATCH --account=hk-project-pai00101
 #SBATCH --partition=dev-gpu-h100
@@ -71,17 +72,18 @@ echo "Running on node: $SLURM_JOB_NODELIST ($SLURM_JOB_PARTITION)"
 cd "$CGOLS_DIR" || exit 1
 OUT=cgols_logs/det_${SLURM_JOB_ID}
 mkdir -p "$OUT"
+P="${CGOLS_TAG_PREFIX:-}"; export CGOLS_TAG_PREFIX="$P"   # run-tag prefix, e.g. _port
 export CGOLS_IC_MODE=insitu CGOLS_RESTART_FROM="" CGOLS_EMISSION_FRAMES=0
 export CGOLS_DIM=256 CGOLS_END_FRACTION=0.107 CGOLS_NUM_SNAPSHOTS=4 CGOLS_CHECKPOINT_EVERY=1 CGOLS_CHECKPOINT_KEEP=0
 LIMIT="${DET_STEP_LIMIT:-5m}"
 STEPS="${DET_STEPS:-c4 c1 a4 c4r2 l4 c1b}"
 want(){ case " $STEPS " in *" $1 "*) return 0 ;; esac; return 1; }
-ckpt(){ echo "$CGOLS_DIR/data/cgols_checkpoints_det_$1"; }
+ckpt(){ echo "$CGOLS_DIR/data/cgols_checkpoints${P}_det_$1"; }
 
 run(){   # $1 name (tag _det_<name>), $2 tasks, rest = env assignments
   local name=$1 tasks=$2; shift 2
   echo "=== $(date +%T) $name: $tasks task(s), $*"
-  env "$@" CGOLS_RUN_TAG=_det_$name timeout "$LIMIT" srun --nodes=1 --ntasks="$tasks" --gpu-bind=none \
+  env "$@" CGOLS_RUN_TAG=${P}_det_$name timeout "$LIMIT" srun --nodes=1 --ntasks="$tasks" --gpu-bind=none \
       --kill-on-bad-exit=1 python cgols.py > "$OUT/$name.log" 2>&1
   local rc=$?
   echo "rc=$rc" >> "$OUT/$name.log"
@@ -97,12 +99,13 @@ import sys
 
 import numpy as np
 
+PREFIX = os.environ.get("CGOLS_TAG_PREFIX", "")  # the runner's run-tag prefix
 cgols_dir, ref, test, what, note = sys.argv[1:6]
 names = ("rho", "vx", "vy", "vz", "P", "e_int")
 
 
 def final(tag):
-    return os.path.join(cgols_dir, "data", "final", f"cgols_final_state_det_{tag}.npy")
+    return os.path.join(cgols_dir, "data", "final", f"cgols_final_state{PREFIX}_det_{tag}.npy")
 
 
 print(f"{test} vs {ref}: {note}")
@@ -127,10 +130,10 @@ else:
         else:
             print("  final state: DIFFERS: " + "; ".join(parts))
 if what == "frames":
-    frames = lambda tag: {os.path.basename(f) for f in glob.glob(os.path.join(cgols_dir, f"cgols_snapshots_det_{tag}", "frame_*.npz"))}
+    frames = lambda tag: {os.path.basename(f) for f in glob.glob(os.path.join(cgols_dir, f"cgols_snapshots{PREFIX}_det_{tag}", "frame_*.npz"))}
     for name in sorted(frames(ref) & frames(test)):
-        fa = np.load(os.path.join(cgols_dir, f"cgols_snapshots_det_{ref}", name))
-        fb = np.load(os.path.join(cgols_dir, f"cgols_snapshots_det_{test}", name))
+        fa = np.load(os.path.join(cgols_dir, f"cgols_snapshots{PREFIX}_det_{ref}", name))
+        fb = np.load(os.path.join(cgols_dir, f"cgols_snapshots{PREFIX}_det_{test}", name))
         bad = []
         for key in sorted(set(fa.files) & set(fb.files)):
             x, y = np.asarray(fa[key]), np.asarray(fb[key])

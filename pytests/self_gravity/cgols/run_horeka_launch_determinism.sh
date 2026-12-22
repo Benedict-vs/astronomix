@@ -1,4 +1,5 @@
 #!/bin/bash
+# CGOLS_TAG_PREFIX (optional, default empty): prefixes every run tag this runner sets (_port -> _port_det_c4_1); tags and paths follow it.
 #SBATCH --job-name=c_detlnch
 #SBATCH --account=hk-project-pai00101
 #SBATCH --partition=dev-gpu-h100
@@ -113,6 +114,7 @@ echo "Running on node: $SLURM_JOB_NODELIST ($SLURM_JOB_PARTITION)"
 cd "$CGOLS_DIR" || exit 1
 OUT=cgols_logs/detl_${SLURM_JOB_ID}
 mkdir -p "$OUT"
+P="${CGOLS_TAG_PREFIX:-}"; export CGOLS_TAG_PREFIX="$P"   # run-tag prefix, e.g. _port
 export CGOLS_IC_MODE=insitu CGOLS_RESTART_FROM="" CGOLS_EMISSION_FRAMES=0
 # One checkpoint per frame (every 1.2 Myr), all kept: checkpoint 4 = 4.8 Myr.
 V256="CGOLS_DIM=256 CGOLS_END_FRACTION=0.08 CGOLS_NUM_SNAPSHOTS=5 CGOLS_CHECKPOINT_EVERY=1 CGOLS_CHECKPOINT_KEEP=0"
@@ -125,7 +127,7 @@ BENCH_STEPS="${DETL_BENCH_STEPS:-100}"
 # dt = t_end / steps = 1e-3 code (below the initial CFL step at 512, 2.3e-3);
 # t_end(75 Myr) = 7.670 code. The clusters exist from t = 0, so the kernel runs.
 BENCH_FRACTION=$(awk -v n="$BENCH_STEPS" 'BEGIN{printf "%.6g", 1e-3 * n / 7.670}')
-B512="CGOLS_DIM=512 CGOLS_BENCH_STEPS=$BENCH_STEPS CGOLS_END_FRACTION=$BENCH_FRACTION CGOLS_CLUSTER_START_MYR=0 CGOLS_CHECKPOINT_EVERY=0 CGOLS_RUN_TAG=_det_bench"
+B512="CGOLS_DIM=512 CGOLS_BENCH_STEPS=$BENCH_STEPS CGOLS_END_FRACTION=$BENCH_FRACTION CGOLS_CLUSTER_START_MYR=0 CGOLS_CHECKPOINT_EVERY=0 CGOLS_RUN_TAG=${P}_det_bench"
 GROUPS_WANTED="${DETL_GROUPS:-d4 o4 d1 o1 f4 t4 a1}"
 GROUPS_WANTED="${GROUPS_WANTED//:/ }"
 # _site_env.sh switches the autotuning off (since 2026-11-18, after this job's
@@ -134,15 +136,15 @@ GROUPS_WANTED="${GROUPS_WANTED//:/ }"
 BASE_XLA="$(echo "${XLA_FLAGS:-}" | sed 's/ *--xla_gpu_autotune_level=[0-9]*//')"
 echo "XLA_FLAGS of every launch: $BASE_XLA (+ the group's option)"
 want(){ case " $GROUPS_WANTED " in *" $1 "*) return 0 ;; esac; return 1; }
-ckpt(){ echo "$CGOLS_DIR/data/cgols_checkpoints_det_$1"; }
-final(){ echo "$CGOLS_DIR/data/final/cgols_final_state_det_$1.npy"; }
+ckpt(){ echo "$CGOLS_DIR/data/cgols_checkpoints${P}_det_$1"; }
+final(){ echo "$CGOLS_DIR/data/final/cgols_final_state${P}_det_$1.npy"; }
 S1='CGOLS_SHARD_SPLIT=(1, 1, 1, 1)'
 S4='CGOLS_SHARD_SPLIT=(1, 2, 2, 1)'
 
 run(){   # $1 name (tag _det_<name>), $2 tasks, $3 extra XLA option(s), rest = env assignments
   local name=$1 tasks=$2 xla=${3//@NAME@/$1}; shift 3
   echo "=== $(date +%T) $name: $tasks task(s)${xla:+, $xla}"
-  env "$@" "XLA_FLAGS=$BASE_XLA${xla:+ $xla}" CGOLS_RUN_TAG=_det_$name timeout "$LIMIT" srun --nodes=1 --ntasks="$tasks" \
+  env "$@" "XLA_FLAGS=$BASE_XLA${xla:+ $xla}" CGOLS_RUN_TAG=${P}_det_$name timeout "$LIMIT" srun --nodes=1 --ntasks="$tasks" \
       --gpu-bind=none --kill-on-bad-exit=1 python cgols.py > "$OUT/$name.log" 2>&1
   local rc=$?
   echo "rc=$rc" >> "$OUT/$name.log"
@@ -182,9 +184,10 @@ import sys
 
 import numpy as np
 
+PREFIX = os.environ.get("CGOLS_TAG_PREFIX", "")  # the runner's run-tag prefix
 cgols_dir, ref, test, note = sys.argv[1:5]
 names = ("rho", "vx", "vy", "vz", "P", "e_int")
-path = lambda tag: os.path.join(cgols_dir, "data", "final", f"cgols_final_state_det_{tag}.npy")
+path = lambda tag: os.path.join(cgols_dir, "data", "final", f"cgols_final_state{PREFIX}_det_{tag}.npy")
 a, b = np.load(path(ref), mmap_mode="r"), np.load(path(test), mmap_mode="r")
 parts = []
 for i in range(a.shape[0]):

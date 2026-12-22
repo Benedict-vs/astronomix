@@ -1,4 +1,5 @@
 #!/bin/bash
+# CGOLS_TAG_PREFIX (optional, default empty): prefixes every run tag this runner sets (_port -> _port_ck_v256_full_s1); tags and paths follow it.
 #SBATCH --job-name=ck_smoke
 #SBATCH --account=hk-project-pai00101
 #SBATCH --partition=dev-gpu-h100
@@ -77,6 +78,7 @@ echo "Running on node: $SLURM_JOB_NODELIST ($SLURM_JOB_PARTITION)"
 cd "$CGOLS_DIR" || exit 1
 OUT=cgols_logs/ck_${SLURM_JOB_ID}
 mkdir -p "$OUT"
+P="${CGOLS_TAG_PREFIX:-}"; export CGOLS_TAG_PREFIX="$P"   # run-tag prefix, e.g. _port
 export CGOLS_FEEDBACK=clusters CGOLS_IC_MODE=insitu CGOLS_CHECKPOINT_EVERY=0 \
        CGOLS_RESTART_FROM="" CGOLS_EMISSION_FRAMES=0
 BENCH_STEPS="${SMOKE_BENCH_STEPS:-100}"
@@ -89,7 +91,7 @@ case "$NT" in
 esac
 STEPS=" ${SMOKE_STEPS:-v256 n1000 full16 local16 n128} "
 LIMIT="${SMOKE_STEP_LIMIT:-8m}"
-T="_ck${SMOKE_TAG:-}"
+T="${P}_ck${SMOKE_TAG:-}"
 # srun does not inherit --cpus-per-task from sbatch (Slurm >= 22.05).
 [ -n "${SLURM_CPUS_PER_TASK:-}" ] && export SRUN_CPUS_PER_TASK="$SLURM_CPUS_PER_TASK"
 want(){ case "$STEPS" in *" $1 "*) return 0 ;; esac; return 1; }

@@ -22,6 +22,15 @@ script makes (``export X=v``, inline ``X=v cmd``, ``env X=v``, bash arrays of ``
 ``--work`` (created, must not exist) holds the driver copy the checks import (its import creates nothing, but any file
 it might write lands there). Exit code 1 if a non-comment assignment is UNKNOWN or REJECTED, unless the runner carries
 a ``# port-note: NAME=VALUE <why>`` line for a value on that command line (a refusal it knows about and documents).
+
+Also asserted (exit 1 otherwise):
+
+* every file a runner or a Python script of the cgols folder names (Python scripts and shell files it runs or
+  sources, sibling modules it imports) is tracked on the branch, except ``KNOWN_ABSENT`` (with the reason);
+* ``--tag-dry-run PREFIX`` (``--tag-runners ...``): each runner runs on a copy of the cgols folder under ``--work``
+  with stub ``python``/``srun``/``timeout``/``ssh``/``nvidia-smi``/Slurm commands (nothing starts, no remote access)
+  and ``CGOLS_TAG_PREFIX=PREFIX``; every cgols.py call must carry an explicit ``CGOLS_RUN_TAG`` starting with PREFIX,
+  every resume folder and every tag handed to a comparison script must carry it too.
 """
 
 import argparse
@@ -183,6 +192,199 @@ def check_value(work, name, value, context):
     return False, f"child exit {result.returncode}: {result.stderr.strip().splitlines()[-1:]}"
 
 
+# ----------------------------------------------------------------------------------------------------------------
+# Files the scripts name (review G2, M1): every script, sourced file or sibling module must be on the branch.
+# ----------------------------------------------------------------------------------------------------------------
+
+#: Named files that may be absent, with the reason (checked: the name is only reached where the reason says).
+KNOWN_ABSENT = {
+    "cgols_chemistry.py": "chemistry, ported in parallel: cgols.py imports it only with CGOLS_CHEMISTRY=1 and stops "
+    "at import before that until it is on the branch",
+}
+FILE_TOKEN = re.compile(r"(?<![A-Za-z0-9_./${}-])(?:\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/)?"
+                        r"((?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.(py|sh|yaml|yml|json|csv|tsv|txt|toml))\b")
+# in Python only quoted names count (a path in code, not a mention in prose)
+QUOTED_FILE_TOKEN = re.compile(r"[\"']()((?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.(py|sh|yaml|yml|json|csv|tsv|txt|toml))[\"']")
+SCRIPT_DIR_VARIABLES = {"HERE", "SLURM_SUBMIT_DIR", "CGOLS_DIR", "C"}
+IMPORT = re.compile(r"^\s*(?:import|from)\s+([A-Za-z_][\w.]*)", re.M)
+SIBLING_PREFIX = re.compile(r"(?:cgols|merge|hlo)_?\w*")
+
+
+def tracked_files(ref=None):
+    """Files of the checked-out commit (or of ``ref``, e.g. ``origin/main``), relative to the worktree."""
+    command = ["git", "-C", WORKTREE, "ls-files"] if ref is None else ["git", "-C", WORKTREE, "ls-tree", "-r",
+                                                                       "--name-only", ref]
+    listing = subprocess.run(command, capture_output=True, text=True, check=True)
+    return set(listing.stdout.split())
+
+
+def missing_references(paths, main_files=()):
+    """[(file, line, name, why)] of every file a script names that is not tracked on the branch.
+
+    Python and shell files a runner names (runs, sources, hands to ``python``) must be tracked; so must the sibling
+    modules a Python script imports. Data/config files (yaml, json, csv, txt, ...) are mostly outputs, so they count
+    only when ``main_files`` (main's tracked files) has them: a file main ships and the branch lacks.
+    """
+    tracked = tracked_files()
+    main_files = set(main_files)
+    missing = []
+    for path in paths:
+        relative_dir = os.path.relpath(os.path.dirname(os.path.abspath(path)), WORKTREE)
+        default_roots = [relative_dir, os.path.relpath(CGOLS_DIR, WORKTREE), "."]
+        text = open(path, errors="replace").read()
+        if path.endswith(".sh"):
+            pieces = [(number, line.split(" #", 1)[0]) for number, line, comment in logical_lines(text) if not comment]
+        else:
+            pieces = [(number + 1, line) for number, line in enumerate(text.splitlines())
+                      if not line.lstrip().startswith("#")]
+            for module in sorted(set(IMPORT.findall(text))):
+                # a sibling module or package (``cgols_x``, ``paper_exports.export``): module path or package path
+                stem = module.replace(".", "/")
+                names = [stem + ".py", stem + "/__init__.py"]
+                where = {os.path.normpath(os.path.join(root, n)) for root in default_roots for n in names}
+                if where & tracked or os.path.basename(names[0]) in KNOWN_ABSENT:
+                    continue
+                if where & main_files or SIBLING_PREFIX.fullmatch(module.split(".")[0]):
+                    missing.append((path, 0, names[0], "imported, not on the branch"))
+        token = FILE_TOKEN if path.endswith(".sh") else QUOTED_FILE_TOKEN
+        for number, code in pieces:
+            for variable, name, extension in token.findall(code):
+                if variable == "REPO":
+                    roots = ["."]
+                elif variable in SCRIPT_DIR_VARIABLES:
+                    roots = [relative_dir]
+                elif variable:
+                    continue  # another variable (the runner's own output folder, a queue folder): run time only
+                else:
+                    roots = default_roots
+                if os.path.basename(name) == os.path.basename(path) or os.path.basename(name) in KNOWN_ABSENT:
+                    continue
+                candidates = {os.path.normpath(os.path.join(root, name)) for root in roots}
+                if candidates & tracked:
+                    continue
+                if extension in ("py", "sh") and path.endswith(".sh"):
+                    missing.append((path, number, name, "named by the runner, not on the branch"))
+                elif candidates & main_files:
+                    missing.append((path, number, name, "main ships it, the branch does not"))
+    return missing
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Run-tag dry run (review G2, O2): run the runners with stub commands and record every tag they would use.
+# ----------------------------------------------------------------------------------------------------------------
+
+STUB_PYTHON = r'''#!/bin/bash
+# Stub python: records the call (argv, cwd, CGOLS_* env), consumes heredoc input, starts nothing.
+if [ "${1:-}" = "-" ]; then cat > /dev/null 2>&1 || true; exit 0; fi
+if [ "${1:-}" = "-c" ]; then exit 0; fi
+"$REAL_PYTHON" - "$@" <<'EOF'
+import json, os, subprocess, sys
+import numpy as np
+argv = sys.argv[1:]
+env = {k: v for k, v in os.environ.items() if k.startswith("CGOLS_") or k in ("PROBE_OUT",)}
+record = {"argv": argv, "cwd": os.getcwd(), "env": env}
+script = os.path.basename(argv[0]) if argv else ""
+if script in ("cgols.py", "cgols_vl2_probe.py") or "cgols.py" in argv:
+    tag = os.environ.get("CGOLS_RUN_TAG")
+    if tag is not None:  # leave what a run leaves (tiny), so the runner's restart and compare branches are reached
+        for step in (1, 2, 3, 4):
+            os.makedirs(os.path.join("data", f"cgols_checkpoints{tag}", str(step)), exist_ok=True)
+        os.makedirs(os.path.join("data", "final"), exist_ok=True)
+        # a different state per tag, so a runner's "do two launches differ?" branch runs its comparison too
+        value = 1 + sum(map(ord, tag)) % 97
+        np.save(os.path.join("data", "final", f"cgols_final_state{tag}.npy"), np.full((6, 2, 2, 2), value, np.float32))
+        os.makedirs(f"cgols_snapshots{tag}", exist_ok=True)
+        np.savez(os.path.join(f"cgols_snapshots{tag}", "frame_0000.npz"), time_myr=0.0, rho=np.ones(2))
+elif script == "compare.py":  # the runner's own comparison: run it for real on what the stub runs left
+    done = subprocess.run([os.environ["REAL_PYTHON"], *argv], capture_output=True, text=True)
+    record["output"] = done.stdout + done.stderr
+    record["returncode"] = done.returncode
+with open(os.environ["DRY_LOG"], "a") as log:
+    log.write(json.dumps(record) + "\n")
+EOF
+'''
+STUB_PASS = "#!/bin/bash\nexit 0\n"
+STUB_SRUN = r'''#!/bin/bash
+# Stub srun: drop the options, run the command here.
+while [ $# -gt 0 ]; do case "$1" in --*) shift ;; -*) shift 2 ;; *) break ;; esac; done
+exec "$@"
+'''
+STUB_TIMEOUT = r'''#!/bin/bash
+# Stub timeout: drop the options and the limit, run the command.
+while [ $# -gt 0 ]; do case "$1" in -s|-k) shift 2 ;; --*) shift ;; *) break ;; esac; done
+shift
+exec "$@"
+'''
+STUB_SSH = "#!/bin/bash\necho 'stub ssh: no remote access in the dry run' >&2\nexit 255\n"
+
+
+def tag_dry_run(runners, prefix, work, extra_env=None):
+    """Run each runner on a copy of the cgols folder with stub commands; return [(runner, problem)] and the calls."""
+    import tempfile
+
+    stubs = os.path.join(work, "stubs")
+    os.makedirs(stubs)
+    for name, body in (("python", STUB_PYTHON), ("python3", STUB_PYTHON), ("srun", STUB_SRUN),
+                       ("timeout", STUB_TIMEOUT), ("ssh", STUB_SSH), ("nvidia-smi", STUB_PASS),
+                       ("scontrol", STUB_PASS), ("squeue", STUB_PASS), ("sacct", STUB_PASS), ("sbatch", STUB_PASS),
+                       ("module", STUB_PASS), ("ws_find", STUB_PASS), ("sleep", STUB_PASS)):
+        with open(os.path.join(stubs, name), "w") as handle:
+            handle.write(body)
+        os.chmod(os.path.join(stubs, name), 0o755)
+    problems, calls_by_runner = [], {}
+    for runner in runners:
+        base = os.path.basename(runner)
+        root = tempfile.mkdtemp(prefix=f"{base}_", dir=work)
+        copy = os.path.join(root, "pytests", "self_gravity", "cgols")
+        shutil.copytree(CGOLS_DIR, copy, symlinks=True,
+                        ignore=shutil.ignore_patterns("data", "cgols_logs", "cgols_snapshots*", "figures", "__pycache__"))
+        os.makedirs(os.path.join(root, "data"))
+        os.symlink(os.path.join(root, "data"), os.path.join(copy, "data"))
+        log = os.path.join(root, "calls.jsonl")
+        env = {
+            "PATH": stubs + ":/usr/bin:/bin", "HOME": os.path.join(root, "home"), "REAL_PYTHON": sys.executable,
+            "DRY_LOG": log, "CGOLS_SITE": "local", "CGOLS_TAG_PREFIX": prefix, "SLURM_JOB_ID": "dry",
+            "SLURM_SUBMIT_DIR": copy, "SLURM_JOB_NODELIST": "dry-node", "SLURM_JOB_PARTITION": "dry",
+            "SLURM_NNODES": "1", "SLURM_NTASKS": "4", "CGOLS_DIM": "256", "CGOLS_RUN_TAG": "",
+            "JAX_PLATFORMS": "cpu",
+        }
+        env.pop("CGOLS_RUN_TAG")
+        env.update(extra_env or {})
+        os.makedirs(env["HOME"])
+        result = subprocess.run(["bash", os.path.join(copy, base)], cwd=copy, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                                timeout=600)
+        calls = [json.loads(line) for line in open(log)] if os.path.exists(log) else []
+        calls_by_runner[base] = calls
+        driver_calls = [c for c in calls if any(os.path.basename(a) == "cgols.py" for a in c["argv"][:2])]
+        if not calls:
+            problems.append((base, f"no python call recorded (exit {result.returncode}): "
+                                   f"{result.stderr.strip().splitlines()[-1:]}"))
+        for call in calls:
+            script = os.path.basename(call["argv"][0]) if call["argv"] else "?"
+            tag = call["env"].get("CGOLS_RUN_TAG")
+            if call in driver_calls:
+                if tag is None:
+                    if prefix:  # with no prefix a runner may keep the driver's default tag (run_dev.sh does)
+                        problems.append((base, f"{script} runs with the driver's default tag (CGOLS_RUN_TAG unset)"))
+                elif not tag.startswith(prefix):
+                    problems.append((base, f"{script} runs with CGOLS_RUN_TAG={tag!r}"))
+                restart = call["env"].get("CGOLS_RESTART_FROM", "")
+                if restart and restart != "latest" and prefix not in os.path.basename(restart.rstrip("/")):
+                    problems.append((base, f"resumes from {restart!r}, a folder without the prefix"))
+            else:
+                for argument in call["argv"][1:]:
+                    if re.fullmatch(r"_[A-Za-z0-9_]+", argument) and not argument.startswith(prefix):
+                        problems.append((base, f"{script} is given the tag {argument!r}"))
+            if script == "compare.py":
+                output = call.get("output", "")
+                if call.get("returncode") or re.search(r"missing|Traceback|No such file", output):
+                    problems.append((base, f"compare.py does not find the runs it compares: {output.strip()[-300:]}"))
+            probe_out = call["env"].get("PROBE_OUT")
+            if probe_out and script == "_dist_callback_probe.py" and prefix not in os.path.basename(probe_out):
+                problems.append((base, f"the probe clears {probe_out!r}"))
+    return problems, calls_by_runner
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("runners", nargs="+")
@@ -191,6 +393,14 @@ def main():
     parser.add_argument("--json", help="write the full result table here")
     parser.add_argument("--also-scan", action="append", default=[],
                         help="further folders whose *.py count as 'other scripts' (e.g. main's cgols folder)")
+    parser.add_argument("--main-ref", default="origin/main",
+                        help="git ref of main whose tracked data/config files must be on the branch when named "
+                        "('' to skip)")
+    parser.add_argument("--tag-dry-run", metavar="PREFIX",
+                        help="also run the runners with stub commands and CGOLS_TAG_PREFIX=PREFIX, and require every "
+                        "run tag and every tag-derived path to carry it")
+    parser.add_argument("--tag-runners", nargs="*", default=None,
+                        help="the runners for --tag-dry-run (default: all runners given)")
     args = parser.parse_args()
     if os.path.exists(args.work):
         raise SystemExit(f"{args.work} exists")
@@ -269,6 +479,32 @@ def main():
         with open(args.json, "w") as handle:
             json.dump(rows, handle, indent=1, default=str)
     print(f"{bad} UNKNOWN/REJECTED outside comments" if bad else "no UNKNOWN or REJECTED switch outside comments")
+
+    # Every file the scripts name is on the branch (the runners given and every Python script of the cgols folder).
+    named = list(args.runners) + sorted(glob.glob(os.path.join(CGOLS_DIR, "*.py"))
+                                        + glob.glob(os.path.join(CGOLS_DIR, "*", "*.py")))
+    missing = missing_references(named, tracked_files(args.main_ref) if args.main_ref else ())
+    for path, number, name, why in missing:
+        print(f"MISSING FILE {os.path.relpath(path, WORKTREE)}:{number}: {name} ({why})")
+    print(f"{len(missing)} named files missing" if missing else
+          f"every file named by the {len(named)} scripts is on the branch "
+          f"(known absent: {', '.join(sorted(KNOWN_ABSENT))})")
+    bad += len(missing)
+
+    if args.tag_dry_run is not None:
+        runners = args.tag_runners if args.tag_runners is not None else args.runners
+        problems, calls = tag_dry_run(runners, args.tag_dry_run, os.path.join(args.work, "tag_dry_run"))
+        for runner in runners:
+            base = os.path.basename(runner)
+            tags = sorted({c["env"].get("CGOLS_RUN_TAG", "<default>") for c in calls.get(base, [])
+                           if any(os.path.basename(a) == "cgols.py" for a in c["argv"][:2])})
+            print(f"TAGS {base} (prefix {args.tag_dry_run!r}): {len(calls.get(base, []))} python calls; "
+                  f"driver tags {' '.join(tags) if tags else '-'}")
+        for base, problem in problems:
+            print(f"TAG PROBLEM {base}: {problem}")
+        print(f"{len(problems)} tag problems" if problems else
+              f"with CGOLS_TAG_PREFIX={args.tag_dry_run!r} every run tag and tag-derived path carries the prefix")
+        bad += len(problems)
     sys.exit(1 if bad else 0)
 
 

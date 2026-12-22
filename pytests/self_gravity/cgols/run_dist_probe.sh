@@ -1,4 +1,5 @@
 #!/bin/bash
+# CGOLS_TAG_PREFIX (optional, default empty): prefixes every run tag this runner sets (_port -> _port_probe128, data/_port_probe_todisk); tags and paths follow it.
 #SBATCH --job-name=cgols_probe
 #SBATCH --account=hk-project-pai00101
 #SBATCH --partition=dev-gpu-h100
@@ -54,6 +55,9 @@ export PYTHONPATH="$REPO${PYTHONPATH:+:$PYTHONPATH}"
 
 cgols_preflight
 cgols_check_workspace || exit 1
+P="${CGOLS_TAG_PREFIX:-}"   # run-tag prefix, e.g. _port
+# The probe's TO_DISK stage clears and refills this folder.
+export PROBE_OUT="${PROBE_OUT:-$CGOLS_DIR/data/${P}_probe_todisk}"
 
 for stage in cb_noarg cb_rep cb_part todisk; do
     echo "=== probe $stage ===" | tee /dev/stderr
@@ -67,8 +71,8 @@ done
 for part in 0 1; do
     echo "=== probe cgols (DIM=128, CGOLS_CALLBACK_PARTITIONED=$part) ===" | tee /dev/stderr
     CGOLS_DIM=128 CGOLS_DISTRIBUTED=1 CGOLS_END_FRACTION=0.01 CGOLS_NUM_SNAPSHOTS=2 \
-    CGOLS_RUN_TAG=_probe128 CGOLS_CALLBACK_PARTITIONED=$part \
+    CGOLS_RUN_TAG=${P}_probe128 CGOLS_CALLBACK_PARTITIONED=$part \
         timeout -s TERM 600 srun --gpu-bind=none --kill-on-bad-exit=1 python cgols.py
     echo "=== probe cgols partitioned=$part exit: $? ===" | tee /dev/stderr
-    ls -l cgols_snapshots_probe128 data/cgols_checkpoints_probe128 2>/dev/null
+    ls -l "cgols_snapshots${P}_probe128" "data/cgols_checkpoints${P}_probe128" 2>/dev/null
 done

@@ -27,7 +27,8 @@ traceability, typed containers, test setups, the docs site) stay valid.
    `modules/`, `turbulence_driving/`, `runners/` and the port's own acceptance tests in `port/` (golden data in
    `pytests/port/golden/`). New text: "... organized by physics (`hydrodynamics/`, `mhd/`, `self_gravity/`,
    `viscosity/`, `differentiability/`, `cooling/`, `emission/`, `turbulence_driving/`, `modules/`), multi-device
-   and multi-process tests in `parallel/`, the port's acceptance tests in `port/`".
+   and multi-process tests in `parallel/`, batch and probe scripts for the GPU and cluster runs in `runners/`, the
+   port's acceptance tests in `port/`".
 
 3. "with committed reference data under `pytests/*/data/` and figures under `pytests/*/figures/`". Figures: the
    port's `.gitignore` ignores `pytests/**/figures/*` (upstream: test figures are outputs, not tracked); only
@@ -70,9 +71,13 @@ traceability, typed containers, test setups, the docs site) stay valid.
    removed upstream (not ported). New text: "(MHD adds B-fields, the FD dual energy adds the internal energy,
    passive scalars and the chemistry species are appended, ...)".
 
-9. "`time_integration` ... calls the jitted `_time_integration`." On the port the jitted core is
-   `_integrate_core`; before the loop `prepare_step_params` (`time_stepping/_step_params.py`) pads the external
-   potential and fills the FUV line-of-sight cache. Add: "Restart: `restart_from_latest_checkpoint(directory,
+9. "`time_integration` ... calls the jitted `_time_integration`." Still true for the in-memory path
+   (`time_integration.py`, the `jax.jit(_time_integration, ...)` near line 421-432); new: `_time_integration` runs
+   the loop through the shared `_integrate_core`, and the TO_DISK (checkpointing) path instead jits `_run_segment`
+   once per segment (`_time_integration_to_disk`), which calls the same `_integrate_core`. Before the loop
+   `prepare_step_params` (`time_stepping/_step_params.py`) pads the external potential and fills the FUV
+   line-of-sight cache. New text: "... calls the jitted `_time_integration` (the TO_DISK checkpoint mode jits
+   `_run_segment` per segment instead); both drive the loop through `_integrate_core`." Add: "Restart: `restart_from_latest_checkpoint(directory,
    params, sharding=...)` returns `(state, params, LoopState)` to pass as `restart_state=`; the checkpoint holds
    `time`, `primitive_state`, `num_iterations` (+ `turbulence_driving`), no PRNG key. The fork's old checkpoints
    (`key_data` leaf) are readable by `load_loop_checkpoint` and tensorstore, but cgols.py does not resume from them."

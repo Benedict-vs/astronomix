@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# CGOLS_TAG_PREFIX (optional, default empty): prefixes every run tag this runner sets (_port -> _port_A256, _port_C256cool); tags and paths follow it.
 #
 # CGOLS series reruns on the local node, one GPU each, one after the other, on
 # the current code (two-sided HSE initial conditions, sharded-stencil and
@@ -34,6 +35,7 @@ mkdir -p cgols_logs
 export PYTHONPATH="$(cd ../../.. && pwd)${PYTHONPATH:+:$PYTHONPATH}"
 
 SERIES="${CGOLS_SERIES:-A}"
+P="${CGOLS_TAG_PREFIX:-}"   # run-tag prefix, e.g. _port
 case "$SERIES" in
     A) ;;
     B) export CGOLS_COOLING=1 CGOLS_COOLING_DT_LIMIT=0 CGOLS_COOLING_SUBCYCLES=32 ;;
@@ -51,9 +53,9 @@ for dim in "${@:-128 256 512}"; do
         # _<series><dim>, except Ccool -> _C<dim>cool.
         # B is ki02gf12 by default (cgols.py) -> _B<dim>; the original CIE
         # model B (CGOLS_COOLING_CURVE=cie) -> _B<dim>_CIE.
-        if [ "$SERIES" = Ccool ]; then tag="_C${d}cool"
-        elif [ "$SERIES" = B ] && [ "${CGOLS_COOLING_CURVE:-ki02gf12}" = cie ]; then tag="_B${d}_CIE"
-        else tag="_${SERIES}${d}"; fi
+        if [ "$SERIES" = Ccool ]; then tag="${P}_C${d}cool"
+        elif [ "$SERIES" = B ] && [ "${CGOLS_COOLING_CURVE:-ki02gf12}" = cie ]; then tag="${P}_B${d}_CIE"
+        else tag="${P}_${SERIES}${d}"; fi
         log="cgols_logs/run${tag}_console.log"
         echo "$(date -Is) ${SERIES}-${d}: start -> $log"
         CGOLS_DIM="$d" CGOLS_RUN_TAG="$tag" CGOLS_IC_MODE=insitu \
