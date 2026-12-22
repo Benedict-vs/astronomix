@@ -12,6 +12,7 @@ Files:
   step) and the library's generic loop `integrate` (exactly N steps; dumps), see its docstring.
 - `compare.py`: one main/port pair: per dumped step and variable `max |a-b| / max |a|` and the median cell-wise
   relative difference, the dt chain, retries, floors, diag lines.
+- `summary.py`: one row per case, the variants side by side (RESULTS.md section 5).
 - `matrix.py`: the case matrix (`prep`: main's driver to 6 Myr for the wind-on start states; `run`: every case,
   adaptive pair first, then the fixed pair with half the smallest dt of main's adaptive run; `table`).
 
@@ -31,7 +32,8 @@ directory, so its `data/`, `cgols_logs/`, `figures/` land there; run tags start 
 cd /export/scratch/bschuber/worktrees/port_e1
 python port/e2e/matrix.py prep --dims 32 64                       # start states at 6 Myr (main's driver)
 E1_STEPS_32=50 python port/e2e/matrix.py run --dims 32            # every case at D=32 (Pallas interpret mode)
-python port/e2e/matrix.py table --dims 32 --md /tmp/t.md          # the tables
+python port/e2e/matrix.py table --dims 32 --md /tmp/t.md          # per-variable tables
+python port/e2e/summary.py --dims 32 64                           # the side-by-side table of RESULTS.md
 # one case by hand:
 python port/e2e/run_short.py --side port --model B --dim 32 --mode adaptive --steps 50 --pp 1 \
     --start /export/scratch/bschuber/port_tools/e1/prep/B32/prep_final.npz \
@@ -61,7 +63,14 @@ python port/e2e/matrix.py run --dims 128 --filter C_d128        # model C, full-
 python port/e2e/matrix.py run --dims 128 --filter Clocal_d128   # model C, local-box kernel
 python port/e2e/matrix.py run --dims 128 --filter FV_d128       # FV-A, VL2 + HLLC + SIMPLE_SOURCE gravity
 python port/e2e/matrix.py table --dims 128 --md $E1_ROOT/table_d128.md --json $E1_ROOT/table_d128.json
+python port/e2e/summary.py --dims 128 --root $E1_ROOT
 ```
+
+Variants of each FD case (`E1_PP`, default `"1 0 1m 1r"`): the driver default, PP-WENO off, the port with our
+main's PP shear rule (`run_short.py --shear-rule main`), and every named upstream change reverted in the port
+process (`--shear-rule main-noshift --clock plain`); main's side of the last two reuses main's default run. Expect
+(RESULTS.md): 1r bit-identical; 1m equal to rounding for A and FV, U2-sized for B, C, Clocal. For a short GPU
+budget: `E1_PP="1 1r" E1_STARTS=wind E1_MODES=adaptive`.
 
 Replace 128 by 256 for the larger grid. Add `E1_PRECISIONS="f32 f64"` for the float64 cases, `E1_STARTS=wind` or
 `E1_MODES=adaptive` to cut the matrix. `--filter` matches a substring of the case name

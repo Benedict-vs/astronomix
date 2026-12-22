@@ -68,6 +68,9 @@ def main():
         for variant in (("",) if model == "FV" else VARIANTS):
             name = f"{model}_{dim}_{precision}" + (f"_{variant}" if variant else "") + f"_{start}_{mode}"
             base = os.path.join(runs, name)
+            if not os.path.exists(os.path.join(base, "port", "steps.json")):
+                # the D=64 pp1r runs: bisect/<name>/{main -> runs/..._pp1_..., port}
+                base = os.path.join(args.root, "bisect", name)
             done = all(os.path.exists(os.path.join(base, side, "steps.json")) for side in ("main", "port"))
             cells.append(cell(compare.compare(os.path.join(base, "main"), os.path.join(base, "port")) if done else None))
         if model == "FV":
