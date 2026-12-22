@@ -1150,10 +1150,30 @@ def gas_column_ghost_cells(config: SimulationConfig) -> int:
     return config.num_ghost_cells if config.boundary_handling == GHOST_CELLS else 0
 
 
+def fixed_order_sum(values: FIELD_TYPE) -> FIELD_TYPE:
+    """The sum over the last axis (kept with length 1), added in an order that is part of the program: the two halves of
+    the axis elementwise, again and again, until one element is left.
+
+    ``jnp.sum`` leaves the order to the compiler. On a GPU XLA times two code generators for a reduction and keeps the
+    faster one, anew in every process; the two add in a different order, so the same sum comes out in two variants
+    that differ by rounding (2e-7 of the gas column in float32, measured on an H200 by
+    ``port/gpu_diag/gas_column_determinism.py``). A sum that feeds back into the gas then makes a restarted run differ
+    from the uninterrupted one. This form holds no reduction, so there is nothing to choose.
+    """
+    while values.shape[-1] > 1:
+        half = values.shape[-1] // 2
+        last = values[..., 2 * half :]  # the last element of an odd number, otherwise empty
+        values = values[..., :half] + values[..., half : 2 * half]
+        if last.shape[-1]:
+            values = jnp.concatenate([values, last], axis=-1)
+    return values
+
+
 def _gas_column(density: FIELD_TYPE, column_spacing: float, num_ghost_cells: int | None) -> FIELD_TYPE:
     """The gas column of every (x, y) column along the last axis (kept with length 1), without its
     ``num_ghost_cells`` ghost cells at either end. ``None`` (the count was not given) is refused: the ghost cells of a
-    padded state would be counted without a word."""
+    padded state would be counted without a word. Summed with :func:`fixed_order_sum`, not ``jnp.sum``: the column
+    feeds back into the gas and has to be the same in every process."""
     if num_ghost_cells is None:
         raise ValueError(
             "The FUV field needs a gas column (the field of the disk's star formation or the slab attenuation), so "
@@ -1162,7 +1182,7 @@ def _gas_column(density: FIELD_TYPE, column_spacing: float, num_ghost_cells: int
         )
     if num_ghost_cells > 0:
         density = density[..., num_ghost_cells:-num_ghost_cells]
-    return jnp.sum(density, axis=-1, keepdims=True) * column_spacing
+    return fixed_order_sum(density) * column_spacing
 
 
 def fuv_disk_field(

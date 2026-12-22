@@ -414,6 +414,7 @@ from astronomix._modules._cooling.cooling_options import (
     FUVSourceParams,
 )
 from astronomix._modules._cooling._cooling import (
+    fixed_order_sum,
     fuv_radiation_field,
     get_effective_molecular_weights,
     tabulated_cooling_from_curve,
@@ -2267,7 +2268,9 @@ def _ic_gas_density_rz(R, z):
     cutoff = jnp.where(Rg < R_trunc_code, 1.0, jnp.exp(-((Rg - R_trunc_code) / delta) ** 2))
     sigma = M_gas_code / (2 * jnp.pi * R_gas_code**2) * jnp.exp(-Rg / R_gas_code) * cutoff
     shape = jnp.exp(-(phi - phi_mid) / c2_disk)
-    rho_disk = sigma[:, :1] * shape / (jnp.sum(shape, axis=1, keepdims=True) * (z[1] - z[0]))
+    # fixed_order_sum, here and in build_fuv_los_tau_table: a restarted leg builds the
+    # optical depth again, and jnp.sum gives one of two results per process on a GPU.
+    rho_disk = sigma[:, :1] * shape / (fixed_order_sum(shape) * (z[1] - z[0]))
     c2_halo = k_B_code * T_halo.to(u.K).value / (mu * m_p_code)
     r_ref = (100 * u.kiloparsec).to(code_units.code_length).value
     phi_0h = Phi_disk_function(0, r_ref) + Phi_halo_function(r_ref)
@@ -2314,7 +2317,7 @@ def build_fuv_los_tau_table(spacing=0.02, n_samples=800, mass_per_hydrogen=None)
         length = jnp.maximum(d - r_s, 0.0)
         s = r_s + length[:, None] * t[None, :]             # (nz, n)
         dd = jnp.maximum(d, 1e-9)[:, None]
-        mean_rho = jnp.mean(sample(Ri * s / dd, z_t[:, None] * s / dd), axis=1)
+        mean_rho = fixed_order_sum(sample(Ri * s / dd, z_t[:, None] * s / dd))[:, 0] / n_samples
         return kappa * mean_rho * length
 
     tau = jnp.stack([row(Ri) for Ri in R_t])

@@ -33,6 +33,8 @@ mkdir -p cgols_logs
 # the one the env's editable install points at (a code copy or worktree would
 # otherwise run another checkout's library).
 export PYTHONPATH="$(cd ../../.. && pwd)${PYTHONPATH:+:$PYTHONPATH}"
+# The same result in every launch, as on HoreKa (--xla_gpu_autotune_level=0; at most 1 % per step).
+source ./_xla_reproducible.sh
 
 SERIES="${CGOLS_SERIES:-A}"
 P="${CGOLS_TAG_PREFIX:-}"   # run-tag prefix, e.g. _port

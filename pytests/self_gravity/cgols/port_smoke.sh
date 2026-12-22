@@ -111,6 +111,9 @@ if [ "$DEVICE" = cpu ]; then
     export CGOLS_PALLAS_INTERPRET=${CGOLS_PALLAS_INTERPRET:-1}
 else
     export CGOLS_PALLAS_INTERPRET=${CGOLS_PALLAS_INTERPRET:-0}
+    # As the runners: --xla_gpu_autotune_level=0. To test with XLA's default, where every process picks its own order of
+    # the sums, call with XLA_FLAGS=--xla_gpu_autotune_level=4.
+    source "$HERE/_xla_reproducible.sh"
 fi
 EMISSION=${EMISSION:-xy}
 if [ "$EMISSION" != 0 ] && ! "$PYTHON" -c "import importlib.util as u, sys; \
@@ -251,7 +254,8 @@ check_run() { check run "$@" --emission "$EMISSION"; }
 # check_frames DIR_A DIR_B: the frames of a restart (DIR_B) against the uninterrupted run's, maps within EMISSION_RTOL
 check_frames() { check frames "$@" --emission-rtol "$EMISSION_RTOL"; }
 
-echo "port_smoke: device $DEVICE, D=$DIM, end fraction $END, $NSNAP frames, emission frames '$EMISSION', runs: $ONLY" \
+echo "port_smoke: device $DEVICE, D=$DIM, end fraction $END, $NSNAP frames, emission frames '$EMISSION', runs: $ONLY," \
+    "XLA_FLAGS '${XLA_FLAGS:-}'" \
     | tee "$OUT/SUMMARY"
 
 # ---- model A (FD WENO5 + LSRK4, central wind) ----

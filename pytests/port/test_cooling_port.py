@@ -5,10 +5,11 @@ The cooling module on the port (``port/PORT_SPEC.md`` D2, D3, D4, F6, F25; task 
   results (``make_golden_cooling.py main``, main checkout in a separate process) on the fixed model-B problems of
   ``_cooling_cases.py``: KI02 + GF12 with FUV heating (line of sight + disk, with and without the cached factor,
   slab, Jeans, none), uniform heating, implicit, tabulated, the CGOLS CIE curve; float32, three cases also float64;
-  5 % of the cells start below the floor. The state is given as a grid without ghost cells, where the FUV gas columns
-  of the port are main's; on ghost cells they differ on purpose (``test_fuv_gas_column.py``). The time-step limit
-  reaches the step through ``source_time_step_limit`` with the same value. Bit for bit on the CPU, where the
-  references were made; on other hardware XLA rounds differently, see ``GOLDEN_OFF_CPU``.
+  5 % of the cells start below the floor. The FUV gas columns are summed as on main here (``mains_column``:
+  ``jnp.sum``); the port adds them in a fixed order, which moves the pressures by rounding (``PORT_SUM_ROUNDING``), and
+  leaves out the ghost cells, which this state does not have (``test_fuv_gas_column.py``). The time-step limit reaches
+  the step through ``source_time_step_limit`` with the same value. Bit for bit on the CPU, where the references
+  were made; on other hardware XLA rounds differently, see ``GOLDEN_OFF_CPU``.
 * ``test_upstream_options_*``: upstream's own curves and methods against upstream's module
   (``make_golden_cooling.py upstream``, 4096 cells). The port keeps the fork's rate formula (the cooling term with
   the precomputed density-convention prefactor, which model B and the Pallas kernel use), a few ulp from upstream's
@@ -54,6 +55,7 @@ import functools
 import importlib
 import os
 import re
+import sys
 
 # testing
 import pytest
@@ -119,7 +121,10 @@ from astronomix.data_classes.simulation_helper_data import _helper_data_requirem
 from astronomix.time_stepping import _step_params
 from astronomix.time_stepping._step_params import _place_params_on_mesh, prepare_step_params
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "port", "e2e"))
+
 import _cooling_cases as cases
+from revert_fuv_column import revert_fuv_column
 from make_golden_cooling import PALLAS_BLOCK_SHAPE
 
 # the module (the package re-exports the function under the same name)
@@ -157,6 +162,11 @@ GOLDEN_OFF_CPU = {
 }
 
 
+#: What the port's order of summation of the gas columns changes in the pressures of the model-B cases, relative
+#: (measured on the CPU: 4.0e-7 and 5.1e-16).
+PORT_SUM_ROUNDING = {"f32": 8e-7, "f64": 2e-15}
+
+
 def _assert_golden(actual, expected, kind, tag):
     """``actual`` equals the CPU reference ``expected``: bit for bit on the CPU, otherwise to the tolerance of
     ``GOLDEN_OFF_CPU[kind][tag]``."""
@@ -188,6 +198,21 @@ def fresh_traces():
     """Clear JAX's trace caches around a test that monkeypatches a function the jitted integration calls."""
     jax.clear_caches()
     yield
+    jax.clear_caches()
+
+
+@pytest.fixture
+def mains_column(monkeypatch):
+    """A function that puts the column of the fork's main in place for the rest of the test."""
+    for name in ("_gas_column", "fixed_order_sum"):  # restored after the test
+        monkeypatch.setattr(cooling, name, getattr(cooling, name))
+    jax.clear_caches()
+
+    def put_back():
+        revert_fuv_column()
+        jax.clear_caches()
+
+    yield put_back
     jax.clear_caches()
 
 
@@ -226,9 +251,14 @@ _MODEL_B_PARAMETERS = [(name, "f32") for name in cases.MODEL_B_CASES] + [(name, 
 
 
 @pytest.mark.parametrize("name, tag", _MODEL_B_PARAMETERS, ids=[f"{n}-{t}" for n, t in _MODEL_B_PARAMETERS])
-def test_equals_main_update_pressure_by_cooling(name, tag):
-    """Bit for bit the fork's pressure after one cooling update (same code, same XLA, same CPU); the state has cells
-    below the floor."""
+def test_equals_main_update_pressure_by_cooling(mains_column, name, tag):
+    """Bit for bit the fork's pressure after one cooling update (same code, same XLA, same CPU) with the gas columns
+    summed as on main; to rounding with the port's sum. The state has cells below the floor."""
+    if jax.default_backend() == "cpu":
+        with _precision(tag):
+            _, pressure = cases.evaluate_model_b_case(name, DTYPES[tag], update_without_ghost_cells)
+        np.testing.assert_allclose(pressure, GOLDEN_MAIN[f"{name}/{tag}/pressure"], rtol=PORT_SUM_ROUNDING[tag])
+    mains_column()
     with _precision(tag):
         state, pressure = cases.evaluate_model_b_case(name, DTYPES[tag], update_without_ghost_cells)
     _assert_golden(state, GOLDEN_MAIN[f"{name}/{tag}/state"], "limit", tag)
@@ -406,17 +436,20 @@ def _num_pallas_calls(function, argument):
 
 
 @pytest.mark.slow
-def test_operator_check_reference_subcycles():
+def test_operator_check_reference_subcycles(mains_column):
     """The converged reference of the operator check (20000 sub-cycles of 0.1 %) equals the fork's."""
     from make_golden_cooling import operator_check_results
 
+    mains_column()
     with jax.enable_x64(False):
         results = operator_check_results(update_without_ghost_cells)
     _assert_golden(results["operator/converged"], GOLDEN_MAIN["operator/converged"], "subcycled", "f32")
 
 
-def test_operator_check():
-    """``cgols_cooling_operator_check.py`` on the model-B problem (float32, as in production)."""
+def test_operator_check(mains_column):
+    """``cgols_cooling_operator_check.py`` on the model-B problem (float32, as in production), with the gas columns
+    summed as on main."""
+    mains_column()
     with jax.enable_x64(False):
         dtype = jnp.float32
         cooling_config, make_cooling_params = cases.model_b_case("b_fuv_los")

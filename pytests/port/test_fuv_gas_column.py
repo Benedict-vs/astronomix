@@ -17,11 +17,15 @@ replaces the column function of the library in this process. No configuration an
 * ``test_field_with_mhd_equals_the_field_without``: the same gas with and without a magnetic field.
 * ``test_run_does_not_depend_on_the_ghost_layers``: whole runs (finite differences with the operator split, VL2 with the
   cooling in the stages) on a grid with more ghost layers.
-* ``test_periodic_box_is_unchanged``, ``test_without_fuv_heating_nothing_changes``: without ghost cells the result, and
-  without FUV heating the traced program, are the ones of main's column.
+* ``test_periodic_box_is_unchanged``, ``test_without_fuv_heating_nothing_changes``: without ghost cells the result (to
+  rounding), and without FUV heating the traced program, are the ones of main's column.
 * ``test_a_column_needs_the_number_of_ghost_cells``: a caller that does not give the number of ghost cells is refused
   where a column enters, and only there.
 * ``test_on_four_devices``: equal to one device, and the compiled cooling communicates as with main's column.
+* ``test_fixed_order_sum``, ``test_no_reduction_in_the_program``: the columns are summed in an order that the program
+  fixes, without a reduction, for which XLA picks one of two orders per process on a GPU (PORT_SPEC D4); also on a mesh
+  split along z, where nothing is gathered.
+* ``test_two_processes_agree`` (GPU): two fresh processes give the same bytes, with XLA's default options.
 * ``test_driver_against_mains_column``: on the initial state of ``cgols.py`` main's field is never lower, the excess is
   confined to the columns outside the disk and has the size that the review of the chemistry's column measured.
 
@@ -29,9 +33,11 @@ replaces the column function of the library in this process. No configuration an
 """
 
 # general
+import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 
 # testing
@@ -40,6 +46,8 @@ import pytest
 # jax
 import jax
 import jax.numpy as jnp
+
+from jax.sharding import NamedSharding, PartitionSpec
 
 # numerics
 import numpy as np
@@ -91,12 +99,10 @@ from astronomix._modules._post_step_updates import post_step_updates
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _REPO = os.path.dirname(os.path.dirname(_HERE))
-for _path in (_HERE, os.path.join(_REPO, "port", "e2e")):
-    if _path not in sys.path:
-        sys.path.insert(0, _path)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
 
 import _cooling_cases as cases  # noqa: E402
-from revert_fuv_column import revert_fuv_column  # noqa: E402
 from test_cgols_shear_switch import _import_driver  # noqa: E402
 from test_cooling_port import (  # noqa: E402
     COMPOSITION_TOLERANCE,
@@ -109,6 +115,7 @@ from test_cooling_port import (  # noqa: E402
     _MODEL_B_PARAMETERS,
     _precision,
     _sharding,
+    mains_column,  # noqa: F401 (a fixture)
     time_integration_module,
 )
 
@@ -123,22 +130,8 @@ SHAPE = (8, 8, 16)
 DT, TIME = 2e-4, 0.7
 
 
-@pytest.fixture
-def mains_column(monkeypatch):
-    """A function that puts the column of the fork's main in place for the rest of the test."""
-    monkeypatch.setattr(cooling, "_gas_column", cooling._gas_column)  # restored after the test
-    jax.clear_caches()
-
-    def put_back():
-        revert_fuv_column()
-        jax.clear_caches()
-
-    yield put_back
-    jax.clear_caches()
-
-
 def _model_b(solver="fd", mhd=False, attenuation=FUV_ATTENUATION_LINE_OF_SIGHT, placement=COOLING_OPERATOR_SPLIT,
-             boundary=OPEN_BOUNDARY, layers=None, **options):
+             boundary=OPEN_BOUNDARY, layers=None, shape=SHAPE, **options):
     """A model-B box (dx = 10 kpc / 64) around the starburst: densities that fall from the midplane of the box to a
     tenth at its ends in z, times a random factor (surface densities of 20 to 60 Msun / pc^2, optical depths of order
     1), temperatures 300 .. 10^6 times the floor, velocities up to 50 km/s, a starburst of a hundredth of model B's (so
@@ -157,9 +150,9 @@ def _model_b(solver="fd", mhd=False, attenuation=FUV_ATTENUATION_LINE_OF_SIGHT, 
     else:
         scheme = dict(solver_mode=FINITE_VOLUME, solver_config=FVSolverConfig(time_integrator=VL2))
     axis = BoundarySettings1D(boundary, boundary)
-    extent = [n * cases.GRID_SPACING for n in SHAPE]
+    extent = [n * cases.GRID_SPACING for n in shape]
     settings = dict(
-        dimensionality=3, num_cells=StaticIntVector(*SHAPE), box_size=StaticFloatVector(*extent), mhd=mhd,
+        dimensionality=3, num_cells=StaticIntVector(*shape), box_size=StaticFloatVector(*extent), mhd=mhd,
         backend_config=BackendConfig(backend=NATIVE_JAX), boundary_settings=BoundarySettings(axis, axis, axis),
         progress_bar=False, fixed_timestep=True, num_timesteps=2,
         cooling_config=cases.model_b_cooling_config(fuv_attenuation=attenuation, cooling_placement=placement),
@@ -173,19 +166,19 @@ def _model_b(solver="fd", mhd=False, attenuation=FUV_ATTENUATION_LINE_OF_SIGHT, 
         source_positions=0.5 * jnp.array([extent]), luminosity_values=0.01 * source.luminosity_values
     ))  # fmt: skip
     rng = np.random.default_rng(3)
-    height = np.abs(np.linspace(-1.0, 1.0, SHAPE[2]))
-    density = jnp.asarray(30.0 * 10.0 ** (rng.uniform(-0.3, 0.3, SHAPE) - height))
-    temperature = jnp.asarray(cooling_params.floor_temperature * 10.0 ** rng.uniform(2.5, 6.0, SHAPE))
+    height = np.abs(np.linspace(-1.0, 1.0, shape[2]))
+    density = jnp.asarray(30.0 * 10.0 ** (rng.uniform(-0.3, 0.3, shape) - height))
+    temperature = jnp.asarray(cooling_params.floor_temperature * 10.0 ** rng.uniform(2.5, 6.0, shape))
     fields = dict(
         density=density,
         gas_pressure=cooling.get_pressure_from_temperature(
             density, temperature, cooling_params.hydrogen_mass_fraction, cooling_params.metal_mass_fraction
         ),
-        **{f"velocity_{name}": jnp.asarray(rng.uniform(-0.5, 0.5, SHAPE)) for name in "xyz"},
+        **{f"velocity_{name}": jnp.asarray(rng.uniform(-0.5, 0.5, shape)) for name in "xyz"},
     )
     if mhd:
         for name in "xyz":
-            fields[f"magnetic_field_{name}"] = fields[f"interface_magnetic_field_{name}"] = jnp.full(SHAPE, 0.1)
+            fields[f"magnetic_field_{name}"] = fields[f"interface_magnetic_field_{name}"] = jnp.full(shape, 0.1)
     state = construct_primitive_state(config=config, registered_variables=registered_variables, **fields)
     config = finalize_config(config, state.shape)
     if layers is not None:
@@ -353,12 +346,13 @@ def test_run_does_not_depend_on_the_ghost_layers(mains_column, solver, placement
 
 
 def test_periodic_box_is_unchanged(mains_column):
-    """A periodic box carries no ghost cells: the run is bit for bit the one with main's column."""
+    """A periodic box carries no ghost cells: the run is the one with main's column to rounding (the
+    sum is written in another way)."""
     problem = _model_b(boundary=PERIODIC_BOUNDARY)
     assert problem[1].num_ghost_cells == 0
     final = np.asarray(time_integration(*problem))
     mains_column()
-    np.testing.assert_array_equal(np.asarray(time_integration(*problem)), final)
+    assert _largest_relative_difference(time_integration(*problem), final) <= COMPOSITION_TOLERANCE
 
 
 @pytest.mark.parametrize("cooled", [True, False], ids=["uniform_heating", "no_cooling"])
@@ -414,6 +408,67 @@ def test_a_column_needs_the_number_of_ghost_cells(heating, attenuation, disk_sou
         np.testing.assert_array_equal(np.asarray(cooled()), np.asarray(given))
 
 
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize("length", [1, 2, 3, 7, 64, 127, 136, 800, 2041])
+def test_fixed_order_sum(length, dtype):
+    """The sum of an even or odd number of values equals ``jnp.sum`` to rounding, and exactly for whole numbers."""
+    rng = np.random.default_rng(length)
+    values = jnp.asarray(10.0 ** rng.uniform(-3.0, 3.0, (5, 3, length)), dtype)
+    total = cooling.fixed_order_sum(values)
+    assert total.shape == (5, 3, 1) and total.dtype == values.dtype
+    exact = np.sum(np.asarray(values, np.longdouble), axis=-1, keepdims=True)
+    # one rounding per level of the tree
+    levels = int(np.ceil(np.log2(length)))
+    assert np.max(np.abs(np.asarray(total, np.longdouble) / exact - 1.0)) <= levels * np.finfo(dtype).eps
+    whole = jnp.asarray(rng.integers(-1000, 1000, (5, 3, length)), dtype)
+    np.testing.assert_array_equal(
+        np.asarray(cooling.fixed_order_sum(whole)), np.asarray(jnp.sum(whole, axis=-1, keepdims=True))
+    )
+
+
+_REDUCTION = r"\b(?:reduce|reduce-window|reduce-scatter|all-reduce|all-gather|dot)(?:-start)?\("
+
+
+@pytest.mark.parametrize("attenuation", [FUV_ATTENUATION_LINE_OF_SIGHT, FUV_ATTENUATION_SLAB], ids=["los", "slab"])
+def test_no_reduction_in_the_program(mains_column, attenuation):
+    """The compiled cooling of a step holds no reduction (nor a matrix product, for which XLA has a choice as well),
+    so there is no order of a sum for the compiler to pick. With main's column there is one."""
+    state, config, params, registered_variables = _model_b(attenuation=attenuation)
+    padded, helper_data = _pad(state, config, params, registered_variables), _helper_data(config)
+
+    def program():
+        return jax.jit(
+            lambda padded: post_step_updates(padded, DT, config, params, helper_data, registered_variables, TIME)
+        ).lower(padded).compile().as_text()  # fmt: skip
+
+    assert not re.findall(_REDUCTION, program())
+    mains_column()
+    assert re.findall(_REDUCTION, program())
+
+
+@pytest.mark.devices(4)
+@pytest.mark.parametrize("split", [(2, 2, 1), (1, 2, 2), (1, 1, 4)], ids=str)
+def test_column_on_a_split_axis(split):
+    """The disk term on a mesh, also split along the column (no run does that): equal to one device bit for bit, and
+    the compiled program holds no reduction and gathers nothing. Split along z the finished column sits on one device
+    and reaches the others through an all-reduce in which they hold zeros: no order enters there."""
+    state, config, params, registered_variables = _model_b()
+    density = _pad(state, config, params, registered_variables)[registered_variables.density_index]
+    source = params.cooling_params.fuv_source_params
+
+    def disk(density):
+        return cooling.fuv_disk_field(density, source, cases.GRID_SPACING, config.num_ghost_cells)
+
+    whole = _sharding(split)
+    sharding = NamedSharding(whole.mesh, PartitionSpec(*whole.spec[1:]))
+    placed = jax.device_put(density, sharding)
+    compiled = jax.jit(disk, out_shardings=sharding).lower(placed).compile()
+    found = [line for line in compiled.as_text().splitlines() if re.search(_REDUCTION, line)]
+    assert len(found) == int(split[2] > 1)
+    assert all("all-reduce(" in line and "broadcast_in_dim" in line for line in found)
+    np.testing.assert_array_equal(np.asarray(compiled(placed)), np.asarray(jax.jit(disk)(density)))
+
+
 @pytest.mark.devices(4)
 def test_on_four_devices(mains_column):
     """The cooling of a step on a 2 x 2 split in x and y equals one device. The columns run along z, which is not
@@ -443,6 +498,53 @@ def test_on_four_devices(mains_column):
     assert not [message for message in of_the_box if message[1] != "collective-permute"]
     mains_column()
     assert messages(compile_split()) == of_the_box
+
+
+def print_hashes():
+    """The child of ``test_two_processes_agree``: hashes of the gas column and of one cooling update in float32 on 64 x
+    64 x 128 cells, and whether the compiled program holds a reduction."""
+    state, config, params, registered_variables = _model_b(shape=(64, 64, 128))
+    padded, helper_data = _pad(state, config, params, registered_variables), _helper_data(config)
+    layers = config.num_ghost_cells
+    compiled = jax.jit(
+        lambda padded: post_step_updates(padded, DT, config, params, helper_data, registered_variables, TIME)
+    ).lower(padded).compile()  # fmt: skip
+    results = dict(
+        input=padded,
+        column=jax.jit(lambda density: cooling._gas_column(density, cases.GRID_SPACING, layers))(padded[0]),
+        cooling=compiled(padded),
+    )
+    assert results["cooling"].dtype == jnp.float32
+    report = {name: hashlib.sha1(np.asarray(value).tobytes()).hexdigest() for name, value in results.items()}
+    report.update(reductions=len(re.findall(_REDUCTION, compiled.as_text())), backend=jax.default_backend())
+    print("RESULT", json.dumps(report))
+
+
+def _hashes_of_a_process():
+    # XLA's default options: with --xla_gpu_autotune_level=0 every sum is the same in every process
+    flags = re.sub(r"--xla_gpu_autotune_level=\d+", "", os.environ.get("XLA_FLAGS", ""))
+    environment = {
+        **os.environ, "XLA_FLAGS": flags, "XLA_PYTHON_CLIENT_PREALLOCATE": "false",
+        "PYTHONPATH": os.pathsep.join([_REPO, _HERE, os.environ.get("PYTHONPATH", "")]),
+    }  # fmt: skip
+    process = subprocess.run(
+        [sys.executable, "-c", "import test_fuv_gas_column; test_fuv_gas_column.print_hashes()"],
+        env=environment, capture_output=True, text=True, timeout=900,
+    )  # fmt: skip
+    assert process.returncode == 0, process.stderr[-2000:]
+    (line,) = re.findall(r"^RESULT (.*)$", process.stdout, re.MULTILINE)
+    return json.loads(line)
+
+
+@pytest.mark.gpu
+def test_two_processes_agree():
+    """The gas column and one cooling update of model B are the same bytes in two fresh processes. Two processes meet
+    XLA's other choice only now and then (with ``jnp.sum`` 1 of 10 for the column, 4 of 10 for the cooling), so the
+    test also checks the reason: no reduction in the compiled program."""
+    first, second = _hashes_of_a_process(), _hashes_of_a_process()
+    assert first["backend"] == "gpu"
+    assert first == second
+    assert first["reductions"] == 0
 
 
 # -------------------------------------------------------------

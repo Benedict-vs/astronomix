@@ -1,12 +1,18 @@
 """
 Does the FUV gas column come out the same in every process on a GPU, and which way of writing it does?
 
-Why: with the column of the box only (``_gas_column``: slice off the ghost cells, then ``jnp.sum``) a model-B restart
-was no longer bit-identical to the uninterrupted run in 2 of 3 repeats of the driver smoke on one H200, with main's
-column in 0 of 3. A known cause of such differences on this code (``run_horeka_launch_determinism.sh``, job 134433): XLA
-times two code generators for every fusion that holds a reduction and keeps the faster one, anew in every process; the
-two add in a different order. ``_site_env.sh`` therefore sets ``--xla_gpu_autotune_level=0`` on HoreKa; local runs and
-the smoke do not. This script measures whether that is the cause here. It changes nothing in the library.
+Why: with the box-only column written as slice off the ghost cells, then ``jnp.sum``, a model-B restart was no longer
+bit-identical to the uninterrupted run in 2 of 3 repeats of the driver smoke on one H200. The cause, known from
+``run_horeka_launch_determinism.sh`` (job 134433) and measured here: XLA times two code generators for every fusion that
+holds a reduction and keeps the faster one, anew in every process; the two add in a different order.
+
+Result (one H200, 2026-12-22, commit 8ee1dafb, 10 processes with default options): every form with a reduction gave two
+results, up to 2.0e-7 apart in the column and 3.2e-8 in the pressure after one cooling update (slice_sum: column 9 + 1
+processes, cooling 6 + 4, a short driver run 7 + 3), main's whole_sum as well (column 9 + 1; its cooling and its
+driver run were the same in this sample); the programs hold one of two generators accordingly. ``pairwise``, ``scan``
+and ``cumsum`` gave one result everywhere. The driver's table of the optical depth, built with ``jnp.mean``, came out in
+two variants (9 + 1). With ``--xla_gpu_autotune_level=0`` (3 processes) everything was the same. The library therefore
+sums with ``_cooling.fixed_order_sum`` (``pairwise``) since; ``library`` is the present state.
 
 It starts fresh processes one after the other (``--processes`` with the caller's XLA_FLAGS, then ``--controls`` with
 ``--xla_gpu_autotune_level=0`` added), all on the same input, and compares the bytes of their results. For every way of
@@ -19,9 +25,10 @@ writing the column (``CANDIDATES``), put in place of ``_cooling._gas_column``:
 * for the candidates of ``--full``: ``cooling``, the pressure after ``update_pressure_by_cooling``, and ``driver``, the
   state after a few steps (0.01 code units) of the driver's model B.
 
-``driver inputs`` (every process also builds the parameters of the driver itself): the optical-depth table and the
-potential hold sums and convolutions of their own, and a restart builds them anew. A difference there is not one of
-the column. The results above do not depend on it: they use the parameters of the first process.
+``driver inputs`` (every process also builds the parameters and the initial state of the driver itself): a restart builds
+the parameters anew. A difference there is not one of the column. The results above do not depend on it: they use the
+parameters of the first process. ``optical_depth``: the driver's table with the library's sum and with ``jnp.sum`` as
+before, and the field of model B with the latter.
 
 Reported per candidate and quantity: the number of distinct results over the processes, how many processes gave each,
 and the largest difference between two of them, relative to the largest value; then the same evaluation repeated in one
@@ -59,11 +66,11 @@ _CGOLS = os.path.join(_ROOT, "pytests", "self_gravity", "cgols")
 
 #: The candidates and what they are (the functions: ``_candidates``).
 CANDIDATES = {
-    "slice_sum": "(a) the library now: the ghost cells sliced off, then jnp.sum",
+    "library": "the library now: the ghost cells sliced off, then fixed_order_sum",
+    "slice_sum": "(a) the ghost cells sliced off, then jnp.sum (the library until 8ee1dafb)",
     "whole_sum": "(b) our main: jnp.sum of the whole axis, ghost cells included (revert_fuv_column.py)",
     "mask_sum": "(c) jnp.sum of the whole axis of density * mask",
     "minus_ghosts": "(d) sum of the whole axis minus the sums of the two ghost layers",
-    "pairwise": "(e) halves added elementwise until one cell is left: no reduction in the program",
     "scan": "(e) the z layers added one after the other in a loop: no reduction, fixed order",
     "cumsum": "(e) the last element of jnp.cumsum",
     "dot": "(e) matrix product with a vector of ones",
@@ -87,6 +94,9 @@ def _candidates():
     def box(density, ghost):
         return density[..., ghost:-ghost] if ghost else density
 
+    def slice_sum(density, spacing, ghost):
+        return jnp.sum(box(density, ghost), axis=-1, keepdims=True) * spacing
+
     def mask_sum(density, spacing, ghost):
         cells = density.shape[-1]
         inside = np.zeros(cells)
@@ -99,16 +109,6 @@ def _candidates():
             whole = whole - jnp.sum(density[..., :ghost], axis=-1, keepdims=True)
             whole = whole - jnp.sum(density[..., -ghost:], axis=-1, keepdims=True)
         return whole * spacing
-
-    def pairwise(density, spacing, ghost):
-        column = box(density, ghost)
-        while column.shape[-1] > 1:
-            half = column.shape[-1] // 2
-            rest = column[..., 2 * half :]  # the last cell of an odd number
-            column = column[..., :half] + column[..., half : 2 * half]
-            if rest.shape[-1]:
-                column = jnp.concatenate([column, rest], axis=-1)
-        return column * spacing
 
     def scan(density, spacing, ghost):
         cells = box(density, ghost)
@@ -125,8 +125,8 @@ def _candidates():
         cells = box(density, ghost)
         return (cells @ jnp.ones(cells.shape[-1], cells.dtype))[..., None] * spacing
 
-    return dict(slice_sum=_gas_column, whole_sum=main_gas_column, mask_sum=mask_sum, minus_ghosts=minus_ghosts,
-                pairwise=pairwise, scan=scan, cumsum=cumsum, dot=dot)  # fmt: skip
+    return dict(library=_gas_column, slice_sum=slice_sum, whole_sum=main_gas_column, mask_sum=mask_sum,
+                minus_ghosts=minus_ghosts, scan=scan, cumsum=cumsum, dot=dot)  # fmt: skip
 
 
 def _reduction_fusions(text):
@@ -232,6 +232,16 @@ def _child(arguments):
         with jax.enable_x64(True):
             evaluate(f"{name}.field_f64", field, density.astype(jnp.float64), pressure.astype(jnp.float64))
             evaluate(f"{name}.chemistry", *_chemistry_radiation())
+        if name == "library":
+            tables = {"library": cgols.build_fuv_los_tau_table()["los_tau_table"]}
+            in_fixed_order = cgols.fixed_order_sum
+            cgols.fixed_order_sum = lambda values: jnp.sum(values, axis=-1, keepdims=True)
+            tables["jnp_sum"] = cgols.build_fuv_los_tau_table()["los_tau_table"]
+            cgols.fixed_order_sum = in_fixed_order
+            results.update({f"optical_depth.{which}": np.asarray(table) for which, table in tables.items()})
+            results["optical_depth.field"] = np.asarray(jax.jit(
+                lambda rho, p, table: field(rho, p, helper_data, source._replace(los_tau_table=table))
+            )(density, pressure, tables["jnp_sum"]))  # fmt: skip
         if name not in full:
             continue
 
@@ -345,14 +355,16 @@ def _compare(folders, report):
             report(f"  {name:<24} {number}: {kind if kind != '{}' else 'none'}")
 
     # what the candidates change in the value (first process)
-    report("against slice_sum, first process, largest relative difference:")
+    report("against the library, first process, largest relative difference:")
     for name in CANDIDATES:
         texts = []
         for quantity in ("column", "field", "cooling", "driver"):
             if f"{name}.{quantity}" in results[0].files:
-                a, b = (results[0][f"{which}.{quantity}"].astype(np.float64) for which in ("slice_sum", name))
+                a, b = (results[0][f"{which}.{quantity}"].astype(np.float64) for which in ("library", name))
                 texts.append(f"{quantity} {np.max(np.abs(a - b)) / np.max(np.abs(a)):.1e}")
         report(f"  {name:<14}{', '.join(texts)}")
+    table, before = (results[0][f"optical_depth.{which}"].astype(np.float64) for which in ("library", "jnp_sum"))
+    report(f"  optical depth with jnp.sum: at most {np.max(np.abs(table - before)):.1e} of {np.max(table):.3g}")
 
 
 def main():
@@ -364,7 +376,7 @@ def main():
     parser.add_argument("--state", help="a final state of cgols.py (.npy, no ghost cells) at that grid")
     parser.add_argument("--time", type=float, default=0.6136, help="time of the state, code units (6 Myr)")
     parser.add_argument("--interval", type=float, default=0.01, help="length of the driver run, code units")
-    parser.add_argument("--full", default="slice_sum,whole_sum,pairwise", help="candidates with cooling and driver")
+    parser.add_argument("--full", default="library,slice_sum,whole_sum", help="candidates with cooling and driver")
     parser.add_argument("--child", help=argparse.SUPPRESS)
     arguments = parser.parse_args()
     if arguments.child:

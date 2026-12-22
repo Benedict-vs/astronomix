@@ -43,6 +43,8 @@ elif [ "$used" -gt 1000 ] || [ "$processes" -gt 0 ]; then
 fi
 
 cd "$HERE" || exit 1
+# The same result in every launch, as on HoreKa (--xla_gpu_autotune_level=0; at most 1 % per step).
+source ./_xla_reproducible.sh
 # autocvd_shim: the GPU is chosen here, so the script's own autocvd call must not wait for one.
 # No preallocation: the Warp kernel of the chemistry allocates outside the XLA pool.
 exec env CUDA_VISIBLE_DEVICES="$GPU" \

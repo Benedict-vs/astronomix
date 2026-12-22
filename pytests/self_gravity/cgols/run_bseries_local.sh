@@ -42,6 +42,9 @@ cd "$(dirname "$0")"
 # Disabling NVLS costs a little collective bandwidth and avoids the crash.
 export NCCL_NVLS_ENABLE=0
 
+# The same result in every launch, as on HoreKa (--xla_gpu_autotune_level=0; at most 1 % per step).
+source ./_xla_reproducible.sh
+
 export CGOLS_COOLING=1
 export CGOLS_COOLING_DT_LIMIT=0     # see the note above
 export CGOLS_COOLING_SUBCYCLES=32   # cheap insurance for intermediate dt/t_cool
