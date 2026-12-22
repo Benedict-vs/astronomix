@@ -300,8 +300,10 @@ Pairs at D=32, 50 steps, float32, wind-on start, adaptive (port `2972f6cc`; star
 - **Run again with the sums in a fixed order** (port `8d40918c`, `bcol/e2e2/runs`; PORT_SPEC D14: the gas columns and
   the optical-depth table no longer use `jnp.sum`; `revert_fuv_column.py` puts main's sums back as well). pp1r: B and
   Ccool bit-identical to main over 50 steps, as before. u4: B 6e-04 / 4e-03 / 8e-02, dt from s3 8e-08; Ccool 6e-04 /
-  3e-04 / 1e-03, dt from s3 7e-06. Only the value of B at step 10 moved (it was 1e-03). The other numbers of this
-  section are from `2972f6cc`.
+  3e-04 / 1e-03, dt from s3 7e-06. In the table only B at step 10 moved (it was 1e-03); the numbers of the
+  bullet above are from `2972f6cc` (B at step 50 now: density 2.6e-2, 159 cells above 1e-3, box mass 7e-6). The two u4
+  runs of B, which differ in the order of the sums only (rounding), are 1.4e-2 of the largest velocity and 9.9e-3 of
+  the largest density apart at step 50; those of Ccool 2.1e-3 and 1.9e-5. So this flow amplifies rounding to that size.
 - Tested with a perturbed run of main (review of the late changes, 3(g):
   `/export/scratch/bschuber/port_tools/review_late/REVIEW.md`):
   main's own B run (D=32, float32, 50 steps) with the start pressure times (1 + 1e-6 noise) differs from the unperturbed
